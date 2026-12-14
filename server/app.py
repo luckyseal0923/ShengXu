@@ -2,7 +2,8 @@ import hashlib, json, os, re, shutil, subprocess, threading, uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
 from fastapi import FastAPI, Header, HTTPException, Request as Incoming
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
+from server import drive
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -15,6 +16,7 @@ if len(TOKEN) < 16:
 app = FastAPI(title="聲緒")
 app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
 lock = threading.Lock()
+uploading = set()
 
 def auth(value):
     import hmac
@@ -92,6 +94,7 @@ def finish(meeting: str, body: Finish, authorization: str = Header(default="")):
                 with (d / "parts" / f"{i}.bin").open("rb") as src: shutil.copyfileobj(src, out)
         m.update(expected=body.expected, mime=body.mime, state="complete", error="")
         write(d, m)
+    queue_drive_upload(meeting)
     return m
 
 @app.get("/api/meetings/{meeting}/audio")
@@ -119,3 +122,69 @@ def summarize(meeting: str, body: Summary, authorization: str = Header(default="
     (d / "transcript.txt").write_text(body.transcript, encoding="utf-8")
     (d / "summary.txt").write_text(result, encoding="utf-8")
     return {"summary": result}
+
+
+def queue_drive_upload(meeting):
+    d = folder(meeting)
+    with lock:
+        m = read(d)
+        if m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or meeting in uploading:
+            return
+        if not drive.status()["connected"]:
+            m["drive"] = {"status": "not_connected"}
+            write(d, m)
+            return
+        uploading.add(meeting)
+        m["drive"] = {"status": "uploading"}
+        write(d, m)
+    def run():
+        try:
+            info = drive.upload(meeting, d / "recording.original", read(d).get("mime", ""))
+            result = {"status": "uploaded", "file_id": info["id"], "url": info.get("webViewLink")}
+        except Exception:
+            # Avoid logging credentials or remote request details.
+            result = {"status": "failed", "message": "上傳失敗，請確認 Google 授權與網路後重試"}
+        with lock:
+            m = read(d)
+            m["drive"] = result
+            write(d, m)
+            uploading.discard(meeting)
+    threading.Thread(target=run, daemon=True).start()
+
+
+@app.get("/api/drive/status")
+def drive_status(authorization: str = Header(default="")):
+    auth(authorization)
+    return drive.status()
+
+
+@app.post("/api/drive/connect")
+def drive_connect(authorization: str = Header(default="")):
+    auth(authorization)
+    try:
+        return {"url": drive.auth_url()}
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+
+
+@app.get("/api/drive/callback", response_class=HTMLResponse)
+def drive_callback(state: str = "", code: str = "", error: str = ""):
+    if error or not state or not code:
+        return HTMLResponse("Google 授權未完成。請關閉此頁，返回聲緒重試。", status_code=400)
+    try:
+        drive.finish_auth(state, code)
+    except Exception:
+        return HTMLResponse("Google 授權失敗或帳號不符。請返回聲緒，使用指定帳號重新授權。", status_code=400)
+    return HTMLResponse("Google Drive 已連接。請關閉此頁，返回聲緒重新整理狀態。")
+
+
+@app.post("/api/meetings/{meeting}/drive-upload")
+def drive_retry(meeting: str, authorization: str = Header(default="")):
+    auth(authorization)
+    if not drive.status()["connected"]:
+        raise HTTPException(409, "請先連接 Google Drive")
+    d = folder(meeting)
+    if read(d)["state"] != "complete":
+        raise HTTPException(409, "請先完成音檔合併")
+    queue_drive_upload(meeting)
+    return read(d)

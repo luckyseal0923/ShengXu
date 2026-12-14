@@ -41,3 +41,16 @@ bash start-mac.sh 192.168.1.100
 ## 現況與限制
 
 這是單人試用雛型，使用單一密碼，沒有多帳號、資料刪除 UI、完整稽核、錄音中斷復原或可保證連續背景錄音。勿用於病人資料或敏感會議，直到完成裝置、連線、資料保存及院內規範的評估與實機測試。Mac/iPhone 實機與 Safari 行為尚未驗證。
+
+
+## Google Drive 備份（待授權、實機驗證）
+
+新增 OAuth 授權與整段錄音上傳介面；需要 Google Cloud 專案啟用 Drive API，建立網頁應用程式 OAuth client。Coolify runtime 環境變數：
+
+- `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`：Google Cloud 建立的 OAuth 用戶端憑證，不可提交到 Git。
+- `GOOGLE_DRIVE_REDIRECT_URI`：聲緒正式 HTTPS 網址加 `/api/drive/callback`，應與 Google Cloud 白名單完全一致。
+- `SHENGXU_DRIVE_ACCOUNT`：使用者指定的 Google 帳號；授權完成後會核對 Google 回傳的已驗證電郵。
+
+需使用 `openid`、`userinfo.email` 和 `drive.file` 授權；只以此權限操作程式建立／選用的 Drive 檔案。使用者先輸入聲緒存取密碼，再按「連接 Google Drive」並以指定帳號完成 Google 授權。OAuth refresh token 將存於伺服器持久化 `/data/drive-token.json`，容器使用者限制檔案權限；請妥善管理伺服器和備份。授權流程在單一容器進行；目前不適用多副本。
+
+會議完成且合併成功後，上傳完整錄音至程式建立的 `聲緒錄音` 資料夾；不自動刪除伺服器原檔。未連接時或上傳失敗時，可於錄音清單按「上傳／重試 Drive」。處理狀態可透過重新整理清單更新；伺服器重啟中斷的上傳需手動重試。此功能尚未實際連上 Google Drive，勿用於敏感內容，待確認 Drive 授權、備份、權限、保存與院內規範後再使用。若 OAuth 同意畫面處於測試模式，Google 可能限制測試帳號且離線授權可能在 7 天後過期。
