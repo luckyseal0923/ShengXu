@@ -150,7 +150,7 @@ def upload(meeting_id, path, mime):
         service = build("drive", "v3", credentials=credentials(), cache_discovery=False)
         folder = _find(service, "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='shengxu' and value='recordings' }")
         if not folder:
-            folder = [service.files().create(body={"name": "聲緒錄音", "mimeType": "application/vnd.google-apps.folder", "appProperties": {"shengxu": "recordings"}}, fields="id,name,webViewLink").execute()]
+            folder = [service.files().create(body={"name": "聲緒ShengXu", "mimeType": "application/vnd.google-apps.folder", "appProperties": {"shengxu": "recordings"}}, fields="id,name,webViewLink").execute()]
         folder_id = folder[0]["id"]
         found = _find(service, "trashed = false and appProperties has { key='shengxuMeeting' and value='%s' }" % meeting_id)
         if found:
