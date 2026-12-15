@@ -1,5 +1,6 @@
 """Google Drive storage adapter. OAuth credentials stay on the server, never in Git."""
 import json
+import logging
 import os
 import secrets
 import threading
@@ -23,6 +24,24 @@ DATA = Path(os.environ.get("SHENGXU_DATA", str(Path(__file__).resolve().parent.p
 TOKEN_PATH = DATA / "drive-token.json"
 LOCK = threading.RLock()
 STATES = {}
+logger = logging.getLogger(__name__)
+
+
+class DriveAuthError(Exception):
+    """An OAuth failure with a safe diagnostic stage."""
+
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__(stage)
+
+
+def _auth_step(stage, operation):
+    try:
+        return operation()
+    except Exception as exc:
+        # Do not log exception messages: they can contain tokens or account data.
+        logger.warning("Google Drive OAuth failed: stage=%s error_type=%s", stage, type(exc).__name__)
+        raise DriveAuthError(stage) from exc
 
 
 def config():
@@ -55,24 +74,26 @@ def finish_auth(state, code):
     with LOCK:
         created = STATES.pop(state, None)
     if created is None or time.time() - created > 600:
-        raise ValueError("授權已逾時或驗證失敗，請重新連接")
-    client, redirect = config()
-    flow = Flow.from_client_config(client, scopes=SCOPES, state=state, redirect_uri=redirect)
-    flow.fetch_token(code=code)
+        raise DriveAuthError("state")
+    client, redirect = _auth_step("config", config)
+    flow = _auth_step("flow", lambda: Flow.from_client_config(client, scopes=SCOPES, state=state, redirect_uri=redirect))
+    _auth_step("token", lambda: flow.fetch_token(code=code))
     creds = flow.credentials
-    info = build("oauth2", "v2", credentials=creds, cache_discovery=False).userinfo().get().execute()
+    info = _auth_step("userinfo", lambda: build("oauth2", "v2", credentials=creds, cache_discovery=False).userinfo().get().execute())
     email = (info.get("email") or "").lower()
     if email != EXPECTED_EMAIL or not info.get("verified_email"):
-        raise ValueError("Google 授權帳號與指定帳號不一致；請改用指定帳號")
+        raise DriveAuthError("account")
     if not creds.refresh_token:
-        raise ValueError("Google 未提供離線授權，請重新連接並同意授權")
-    DATA.mkdir(parents=True, exist_ok=True)
-    value = json.loads(creds.to_json())
-    value["account_email"] = email
-    tmp = TOKEN_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(value), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, TOKEN_PATH)
+        raise DriveAuthError("refresh_token")
+    def save_token():
+        DATA.mkdir(parents=True, exist_ok=True)
+        value = json.loads(creds.to_json())
+        value["account_email"] = email
+        tmp = TOKEN_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(value), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, TOKEN_PATH)
+    _auth_step("save", save_token)
     return email
 
 

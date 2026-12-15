@@ -173,6 +173,8 @@ def drive_callback(state: str = "", code: str = "", error: str = ""):
         return HTMLResponse("Google 授權未完成。請關閉此頁，返回聲緒重試。", status_code=400)
     try:
         drive.finish_auth(state, code)
+    except drive.DriveAuthError as exc:
+        return HTMLResponse(f"Google 授權未完成（階段：{exc.stage}）。請返回聲緒重新連接。", status_code=400)
     except Exception:
         return HTMLResponse("Google 授權失敗或帳號不符。請返回聲緒，使用指定帳號重新授權。", status_code=400)
     return HTMLResponse("Google Drive 已連接。請關閉此頁，返回聲緒重新整理狀態。")
