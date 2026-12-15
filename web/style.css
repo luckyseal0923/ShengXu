@@ -14,3 +14,20 @@ footer {color:#546f68}
   .site-intro {gap:12px}
   .site-intro .mark {width:44px; height:44px; font-size:21px; border-radius:14px}
 }
+
+[hidden], #sessionMessage:empty {display:none !important}
+.access h2, .backup h2 {margin:0}
+.access .hint, .backup .hint {color:#4b6861; margin:6px 0 0}
+.remember {display:flex; align-items:center; gap:10px; font-size:15px; margin:14px 0 0; min-height:32px; cursor:pointer}
+.remember input {margin:0; padding:0; width:20px; height:20px; accent-color:#276b58}
+#token {font-size:16px}
+#connect {width:100%; margin-top:15px}
+#sessionMessage {color:#834131}
+.session {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px}
+.session h2 {display:flex; align-items:center; gap:8px; margin:0 0 4px}
+.session h2::before {content:""; width:9px; height:9px; background:#277858; border-radius:50%}
+#sessionInfo, #driveStatus {font-size:14px; color:#41625c; overflow-wrap:anywhere}
+#logout {padding:10px 14px; font-size:14px}
+#driveOptions summary {color:#205b50; padding:12px 0 2px; font-size:14px; cursor:pointer; font-weight:600}
+#driveOptions[open] summary {padding-bottom:12px}
+#driveRefresh {margin-top:8px}

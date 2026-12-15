@@ -1,9 +1,10 @@
-import hashlib, json, os, re, shutil, subprocess, threading, uuid
+import hashlib, hmac, json, os, re, shutil, subprocess, threading, uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
-from fastapi import FastAPI, Header, HTTPException, Request as Incoming
+from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive
+from server.sessions import COOKIE, DEVICE_SECONDS, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -18,10 +19,80 @@ app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
 lock = threading.Lock()
 uploading = set()
 
-def auth(value):
-    import hmac
-    if not hmac.compare_digest(value or "", "Bearer " + TOKEN):
-        raise HTTPException(401, "驗證失敗")
+sessions = Sessions(DATA, TOKEN)
+
+
+@app.middleware("http")
+async def private_responses(request: Incoming, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def check_password(request):
+    expected = ("Bearer " + TOKEN).encode()
+    if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
+        raise HTTPException(401, "存取密碼不正確")
+
+
+def browser_key(request):
+    # A custom header is required even for reads. Cross-origin forms cannot set
+    # it, and this server does not grant cross-origin preflights.
+    marker = request.headers.get("x-shengxu-session", "")
+    if not marker or request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        raise HTTPException(403, "請從聲緒網站操作")
+    device = marker == "device"
+    return (request.cookies.get(COOKIE) if device else marker), device
+
+
+def auth(request):
+    if "authorization" in request.headers:
+        return check_password(request)  # Existing clients can still use Bearer.
+    if not request.headers.get("x-shengxu-session") or not sessions.lookup(*browser_key(request)):
+        raise HTTPException(401, "連線已過期，請重新輸入存取密碼")
+
+
+def forget_session(request):
+    key, device = browser_key(request)
+    sessions.lookup(key, device, revoke=True)
+    return device
+
+
+def clear_cookie(response):
+    response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+
+
+@app.post("/api/session")
+def sign_in(request: Incoming, response: Response, remember: bool = False):
+    check_password(request)
+    if not forget_session(request):
+        sessions.lookup(request.cookies.get(COOKIE), True, revoke=True)
+    value, expires = sessions.issue(remember)
+    if remember:
+        response.set_cookie(COOKIE, value, max_age=DEVICE_SECONDS, path="/",
+                            secure=True, httponly=True, samesite="strict")
+    else:
+        clear_cookie(response)
+    return {"connected": True, "remembered": remember, "expires": expires,
+            "tab": None if remember else value}
+
+
+@app.get("/api/session")
+def session_status(request: Incoming):
+    value, device = browser_key(request)
+    expires = sessions.lookup(value, device)
+    return {"connected": bool(expires), "remembered": bool(expires and device), "expires": expires}
+
+
+@app.delete("/api/session")
+def sign_out(request: Incoming, response: Response):
+    if forget_session(request):
+        clear_cookie(response)
+    return {"connected": False}
+
 
 def folder(meeting):
     if not re.fullmatch(r"[0-9a-f]{32}", meeting): raise HTTPException(400, "無效編號")
@@ -50,25 +121,25 @@ def terms():
 
 
 @app.post("/api/meetings")
-def create(authorization: str = Header(default="")):
-    auth(authorization)
+def create(request: Incoming):
+    auth(request)
     d = DATA / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": ""}
     write(d, m); return m
 
 @app.get("/api/meetings")
-def listing(authorization: str = Header(default="")):
-    auth(authorization)
+def listing(request: Incoming):
+    auth(request)
     return [read(d) for d in sorted(DATA.iterdir(), reverse=True) if d.is_dir() and (d / "meeting.json").exists()]
 
 @app.get("/api/meetings/{meeting}")
-def status(meeting: str, authorization: str = Header(default="")):
-    auth(authorization); return read(folder(meeting))
+def status(meeting: str, request: Incoming):
+    auth(request); return read(folder(meeting))
 
 @app.put("/api/meetings/{meeting}/parts/{index}")
-async def part(meeting: str, index: int, request: Incoming, authorization: str = Header(default="")):
-    auth(authorization)
+async def part(meeting: str, index: int, request: Incoming):
+    auth(request)
     if index < 0 or index > 10000: raise HTTPException(400, "無效片段")
     d = folder(meeting); raw = await request.body()
     if not raw or len(raw) > 100 * 1024 * 1024: raise HTTPException(400, "音檔過大或空白")
@@ -89,8 +160,8 @@ class Finish(BaseModel):
     mime: str = ""
 
 @app.post("/api/meetings/{meeting}/finish")
-def finish(meeting: str, body: Finish, authorization: str = Header(default="")):
-    auth(authorization); d = folder(meeting)
+def finish(meeting: str, body: Finish, request: Incoming):
+    auth(request); d = folder(meeting)
     if body.expected < 1 or body.expected > 10001: raise HTTPException(400, "片段數量無效")
     with lock:
         m = read(d)
@@ -109,8 +180,8 @@ def finish(meeting: str, body: Finish, authorization: str = Header(default="")):
     return m
 
 @app.get("/api/meetings/{meeting}/audio")
-def audio(meeting: str, authorization: str = Header(default="")):
-    auth(authorization); d = folder(meeting); m = read(d)
+def audio(meeting: str, request: Incoming):
+    auth(request); d = folder(meeting); m = read(d)
     if m["state"] != "complete": raise HTTPException(409, "尚未完成")
     return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream", filename="recording")
 
@@ -119,8 +190,8 @@ class Summary(BaseModel):
     model: str = ""
 
 @app.post("/api/meetings/{meeting}/summary")
-def summarize(meeting: str, body: Summary, authorization: str = Header(default="")):
-    auth(authorization); d = folder(meeting)
+def summarize(meeting: str, body: Summary, request: Incoming):
+    auth(request); d = folder(meeting)
     if not body.transcript.strip() or len(body.transcript) > 200000: raise HTTPException(400, "逐字稿空白或過長")
     # This endpoint is deliberately restricted to a local Ollama service.
     model = body.model.strip() or os.environ.get("SHENGXU_OLLAMA_MODEL", "qwen3.5:9b")
@@ -164,14 +235,14 @@ def queue_drive_upload(meeting):
 
 
 @app.get("/api/drive/status")
-def drive_status(authorization: str = Header(default="")):
-    auth(authorization)
+def drive_status(request: Incoming):
+    auth(request)
     return drive.status()
 
 
 @app.post("/api/drive/connect")
-def drive_connect(authorization: str = Header(default="")):
-    auth(authorization)
+def drive_connect(request: Incoming):
+    auth(request)
     try:
         return {"url": drive.auth_url()}
     except RuntimeError as exc:
@@ -207,12 +278,12 @@ def drive_callback(request: Incoming, state: str = "", code: str = "", error: st
         return result(messages.get(exc.stage, "Google 授權未完成。") + f"（階段：{exc.stage}）")
     except Exception:
         return result("聲緒處理授權時發生錯誤，請檢查伺服器紀錄。", 500)
-    return result("Google Drive 已連接。請返回聲緒，按「更新連線狀態」確認帳號。", 200)
+    return result("Google Drive 已連接。返回聲緒後，系統會自動顯示已連接的帳號。", 200)
 
 
 @app.post("/api/meetings/{meeting}/drive-upload")
-def drive_retry(meeting: str, authorization: str = Header(default="")):
-    auth(authorization)
+def drive_retry(meeting: str, request: Incoming):
+    auth(request)
     if not drive.status()["connected"]:
         raise HTTPException(409, "請先連接 Google Drive")
     d = folder(meeting)
