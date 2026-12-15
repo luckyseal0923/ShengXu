@@ -168,16 +168,35 @@ def drive_connect(authorization: str = Header(default="")):
 
 
 @app.get("/api/drive/callback", response_class=HTMLResponse)
-def drive_callback(state: str = "", code: str = "", error: str = ""):
+def drive_callback(request: Incoming, state: str = "", code: str = "", error: str = ""):
+    # FastAPI already parsed these one-time values. Omit them from Uvicorn's access log.
+    request.scope["query_string"] = b""
+
+    def result(message, status=400):
+        return HTMLResponse(
+            '<meta charset="utf-8"><title>聲緒 · Google Drive</title>'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<script>history.replaceState(null, "", location.pathname)</script>'
+            f'<p>{message}</p><a href="/">返回聲緒</a>',
+            status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
     if error or not state or not code:
-        return HTMLResponse("Google 授權未完成。請關閉此頁，返回聲緒重試。", status_code=400)
+        return result("Google 授權未完成。請返回聲緒重試。")
     try:
         drive.finish_auth(state, code)
     except drive.DriveAuthError as exc:
-        return HTMLResponse(f"Google 授權未完成（階段：{exc.stage}）。請返回聲緒重新連接。", status_code=400)
+        messages = {
+            "state": "這次連線已過期或已使用。請從聲緒重新開始連線。",
+            "scope": "Google 回傳的權限與聲緒所需權限不符。請確認已允許聲緒存取其建立的 Drive 檔案。",
+            "account": "請使用聲緒指定且已驗證的 Google 帳號重新授權。",
+            "refresh_token": "Google 未提供離線授權。請返回聲緒重新連接。",
+            "save": "無法儲存授權。請檢查伺服器資料夾的寫入權限。",
+        }
+        return result(messages.get(exc.stage, "Google 授權未完成。") + f"（階段：{exc.stage}）")
     except Exception:
-        return HTMLResponse("Google 授權失敗或帳號不符。請返回聲緒，使用指定帳號重新授權。", status_code=400)
-    return HTMLResponse("Google Drive 已連接。請關閉此頁，返回聲緒重新整理狀態。")
+        return result("聲緒處理授權時發生錯誤，請檢查伺服器紀錄。", 500)
+    return result("Google Drive 已連接。請返回聲緒，按「更新連線狀態」確認帳號。", 200)
 
 
 @app.post("/api/meetings/{meeting}/drive-upload")

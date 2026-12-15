@@ -13,12 +13,9 @@ from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
-SCOPES = [
-    "openid",
-    "email",
-    "https://www.googleapis.com/auth/userinfo.email",
-    "https://www.googleapis.com/auth/drive.file",
-]
+EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+SCOPES = ["openid", EMAIL_SCOPE, DRIVE_SCOPE]
 EXPECTED_EMAIL = os.environ.get("SHENGXU_DRIVE_ACCOUNT", "").strip().lower()
 DATA = Path(os.environ.get("SHENGXU_DATA", str(Path(__file__).resolve().parent.parent / "data"))).resolve()
 TOKEN_PATH = DATA / "drive-token.json"
@@ -58,7 +55,8 @@ def config():
 
 def auth_url():
     client, redirect = config()
-    flow = Flow.from_client_config(client, scopes=SCOPES, redirect_uri=redirect)
+    flow = Flow.from_client_config(client, scopes=SCOPES, redirect_uri=redirect,
+                                   autogenerate_code_verifier=True)
     state = secrets.token_urlsafe(32)
     url, _ = flow.authorization_url(state=state, access_type="offline", prompt="consent", login_hint=EXPECTED_EMAIL)
     with LOCK:
@@ -70,34 +68,55 @@ def auth_url():
     return url
 
 
+def _exchange_code(flow, code):
+    # Compare the scopes returned by Google's token endpoint, not the browser.
+    # Google can return email, userinfo.email, or both for the same grant.
+    token = _auth_step("token", lambda: flow.fetch_token(code=code, timeout=20))
+    granted = token.get("scope") or []
+    if isinstance(granted, str):
+        granted = granted.split()
+    canonical = {EMAIL_SCOPE if s == "email" else s for s in granted}
+    if canonical != set(SCOPES):
+        logger.warning("Google Drive grant mismatch: openid=%s email=%s drive_file=%s extra=%s",
+                       "openid" in canonical, EMAIL_SCOPE in canonical,
+                       DRIVE_SCOPE in canonical, bool(canonical - set(SCOPES)))
+        raise DriveAuthError("scope")
+    flow.oauth2session.scope = SCOPES
+    return _auth_step("credentials", lambda: flow.credentials)
+
+
 def finish_auth(state, code):
     with LOCK:
         entry = STATES.pop(state, None)
-    if entry is None or time.time() - entry["created"] > 600:
+    if not entry or not entry["code_verifier"] or time.time() - entry["created"] > 600:
         raise DriveAuthError("state")
     client, redirect = _auth_step("config", config)
+    # Defer oauthlib's literal set comparison to _exchange_code's explicit check.
     flow = _auth_step("flow", lambda: Flow.from_client_config(
-        client, scopes=SCOPES, state=state, redirect_uri=redirect,
+        client, scopes=None, state=state, redirect_uri=redirect,
         code_verifier=entry["code_verifier"],
     ))
-    _auth_step("token", lambda: flow.fetch_token(code=code))
-    creds = flow.credentials
+    creds = _exchange_code(flow, code)
     info = _auth_step("userinfo", lambda: build("oauth2", "v2", credentials=creds, cache_discovery=False).userinfo().get().execute())
     email = (info.get("email") or "").lower()
-    if email != EXPECTED_EMAIL or not info.get("verified_email"):
+    if email != EXPECTED_EMAIL or info.get("verified_email") is not True:
         raise DriveAuthError("account")
     if not creds.refresh_token:
         raise DriveAuthError("refresh_token")
-    def save_token():
+    _auth_step("save", lambda: _save_credentials(creds, email))
+    return email
+
+
+def _save_credentials(creds, email):
+    with LOCK:
         DATA.mkdir(parents=True, exist_ok=True)
         value = json.loads(creds.to_json())
         value["account_email"] = email
         tmp = TOKEN_PATH.with_suffix(".tmp")
-        tmp.write_text(json.dumps(value), encoding="utf-8")
-        os.chmod(tmp, 0o600)
+        with os.fdopen(os.open(tmp, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600),
+                       "w", encoding="utf-8") as out:
+            json.dump(value, out)
         os.replace(tmp, TOKEN_PATH)
-    _auth_step("save", save_token)
-    return email
 
 
 def credentials():
@@ -110,11 +129,7 @@ def credentials():
         creds = Credentials.from_authorized_user_info(value, SCOPES)
         if not creds.valid:
             creds.refresh(Request())
-            value.update(json.loads(creds.to_json()))
-            temp = TOKEN_PATH.with_suffix(".tmp")
-            temp.write_text(json.dumps(value), encoding="utf-8")
-            os.chmod(temp, 0o600)
-            os.replace(temp, TOKEN_PATH)
+            _save_credentials(creds, EXPECTED_EMAIL)
         return creds
 
 
@@ -126,7 +141,7 @@ def status():
 
 
 def _find(service, query):
-    return service.files().list(q=query, spaces="drive", fields="files(id,name,webViewLink)", page_size=10).execute().get("files", [])
+    return service.files().list(q=query, spaces="drive", fields="files(id,name,webViewLink)", pageSize=10).execute().get("files", [])
 
 
 def upload(meeting_id, path, mime):

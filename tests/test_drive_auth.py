@@ -5,8 +5,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
+
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import HttpMockSequence
+from requests import Response
 
 from server import drive
 
@@ -25,26 +30,77 @@ class DriveAuthTests(unittest.TestCase):
         self.config.start()
         self.addCleanup(self.config.stop)
 
-    def test_pkce_verifier_is_preserved_for_token_exchange(self):
-        url = drive.auth_url()
-        query = parse_qs(urlparse(url).query)
+        self.path = Path(self.tmp.name) / "token.json"
+        settings = patch.multiple(drive, DATA=self.path.parent, TOKEN_PATH=self.path,
+                                  EXPECTED_EMAIL="test@example.com")
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def exchange(self, scope, email="test@example.com", verified=True, refresh="test-refresh"):
+        query = parse_qs(urlparse(drive.auth_url()).query)
         state = query["state"][0]
-        verifier = drive.STATES[state]["code_verifier"]
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        self.assertEqual(query["code_challenge"], [challenge])
-        creds = MagicMock(refresh_token="test-refresh")
-        creds.to_json.return_value = json.dumps({"token": "test"})
-        service = MagicMock()
-        service.userinfo.return_value.get.return_value.execute.return_value = {"email": "test@example.com", "verified_email": True}
-        seen = []
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertEqual(query["access_type"], ["offline"])
 
-        def fetch_token(flow, **kwargs):
-            seen.append(flow.code_verifier)
+        def respond(session, request, **kwargs):
+            # Exercise real request construction, PKCE and oauthlib's scope parser.
+            data = parse_qs(request.body)
+            self.assertEqual(data["code"], ["test-code"])
+            verifier = data["code_verifier"][0]
+            digest = hashlib.sha256(verifier.encode()).digest()
+            challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+            self.assertEqual(query["code_challenge"], [challenge])
+            response = Response()
+            response.status_code = 200
+            response.request = request
+            response._content = json.dumps({
+                "token_type": "Bearer", "access_token": "test", "expires_in": 3600,
+                "refresh_token": refresh, "scope": scope,
+            }).encode()
+            return response
 
-        with patch.object(drive, "DATA", Path(self.tmp.name)), patch.object(drive, "TOKEN_PATH", Path(self.tmp.name) / "token.json"), patch.object(drive, "EXPECTED_EMAIL", "test@example.com"), patch.object(drive, "build", return_value=service), patch.object(drive.Flow, "fetch_token", autospec=True, side_effect=fetch_token), patch.object(drive.Flow, "credentials", new_callable=lambda: property(lambda self: creds)):
+        with patch("requests.sessions.Session.send", respond), patch.object(drive, "build") as api:
+            api.return_value.userinfo.return_value.get.return_value.execute.return_value = {
+                "email": email, "verified_email": verified,
+            }
             self.assertEqual(drive.finish_auth(state, "test-code"), "test@example.com")
-        self.assertEqual(seen, [verifier])
         self.assertNotIn(state, drive.STATES)
+        with self.assertRaises(drive.DriveAuthError) as replay:
+            drive.finish_auth(state, "test-code")
+        self.assertEqual(replay.exception.stage, "state")
+
+    def test_email_aliases_pkce_and_credential_reload(self):
+        for email_scope in ("email", drive.EMAIL_SCOPE, "email " + drive.EMAIL_SCOPE):
+            with self.subTest(scope=email_scope):
+                self.exchange(f"{drive.DRIVE_SCOPE} openid {email_scope}")
+                self.assertTrue(drive.credentials().valid)
+                self.assertEqual(drive.status()["account"], "test@example.com")
+
+    def test_missing_or_unexpected_scopes_are_rejected(self):
+        for scope in ("openid email", "openid " + drive.DRIVE_SCOPE, None,
+                      " ".join(drive.SCOPES) + " https://www.googleapis.com/auth/drive"):
+            with self.subTest(scope=scope), self.assertRaises(drive.DriveAuthError) as failure:
+                self.exchange(scope)
+            self.assertEqual(failure.exception.stage, "scope")
+            self.assertFalse(self.path.exists())
+
+    def test_invalid_account_or_no_offline_grant(self):
+        for options, stage in (({"email": "other@example.com"}, "account"),
+                               ({"verified": False}, "account"), ({"refresh": None}, "refresh_token")):
+            with self.subTest(options=options), self.assertRaises(drive.DriveAuthError) as failure:
+                self.exchange(" ".join(drive.SCOPES), **options)
+            self.assertEqual(failure.exception.stage, stage)
+            self.assertFalse(self.path.exists())
+
+    def test_backup_finds_existing_file_using_drive_v3(self):
+        http = HttpMockSequence([
+            ({"status": "200"}, b'{"files":[{"id":"folder"}]}'),
+            ({"status": "200"}, b'{"files":[{"id":"existing"}]}'),
+        ])
+        service = build("drive", "v3", http=http, cache_discovery=False)
+        with patch.object(drive, "credentials", return_value=Credentials("dummy")), \
+                patch.object(drive, "build", return_value=service):
+            self.assertEqual(drive.upload("a" * 32, self.path, "audio/webm")["id"], "existing")
 
     def test_state_cannot_be_reused_or_expired(self):
         drive.STATES["expired"] = {"created": time.time() - 601, "code_verifier": "test"}
