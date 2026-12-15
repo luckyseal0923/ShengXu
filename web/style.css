@@ -1,1 +1,16 @@
 *{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#203d3a;font:16px -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif}main{max-width:680px;margin:auto;padding:28px 18px 55px}header{display:flex;align-items:center;gap:15px;margin-bottom:25px}h1{font-size:30px;letter-spacing:.16em;margin:0}header p{margin:5px 0;color:#68827c;font-size:14px}.mark{display:grid;place-items:center;background:#245c53;color:#fff;width:55px;height:55px;border-radius:18px;font-size:25px}.card{background:#fff;border:1px solid #e1ebe6;border-radius:19px;padding:21px;margin-bottom:15px;box-shadow:0 6px 24px #153d300a}h2{font-size:17px;margin:0 0 18px}.top{display:flex;justify-content:space-between;align-items:baseline}.badge{font-size:12px;background:#e7f3ea;padding:6px 10px;border-radius:20px}#timer{font-size:44px;font-weight:650;letter-spacing:.03em}#state,.hint{color:#708781;font-size:13px;line-height:1.7}.row{display:flex;gap:10px}button{border:0;background:#276b58;color:white;padding:13px 16px;border-radius:11px;font-weight:650;font-size:15px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.row button{flex:1}.stop{background:#9e5550}.secondary{background:#edf4ef;color:#245c53;margin-top:10px;width:100%}.small{font-size:12px;padding:7px 10px;background:#edf4ef;color:#245c53}label{display:block;font-size:13px;font-weight:600;margin:14px 0}input,textarea{display:block;width:100%;border:1px solid #d6e3dc;border-radius:10px;padding:11px;margin-top:7px;font:inherit;font-weight:400;color:#203d3a}textarea{resize:vertical}.item{border-top:1px solid #e8efeb;padding:13px 0;overflow-wrap:anywhere}.item button{margin:6px 5px 0 0;font-size:12px;padding:8px}footer{text-align:center;color:#91a29c;font-size:12px;margin-top:24px}
+
+.site-intro {align-items:flex-start; margin-bottom:18px}
+.site-intro .mark {flex:none; margin-top:3px}
+.site-intro h1 span {font-size:18px; font-weight:600; letter-spacing:.01em; color:#346b5c}
+.site-intro p, .drive-notice {font-size:14px; line-height:1.7; color:#44625c}
+.site-intro nav {display:flex; flex-wrap:wrap; gap:0 20px; font-size:14px}
+.site-intro a, .drive-notice a {display:inline-block; color:#1c6350; text-underline-offset:4px}
+.site-intro a {padding:5px 0}
+.drive-notice {margin:0 0 10px}
+#driveStatus {color:#44625c; margin-bottom:6px}
+footer {color:#546f68}
+@media (max-width:420px) {
+  .site-intro {gap:12px}
+  .site-intro .mark {width:44px; height:44px; font-size:21px; border-radius:14px}
+}

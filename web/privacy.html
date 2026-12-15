@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f6f4">
+  <meta name="description" content="了解聲緒 ShengXu 如何處理會議錄音、逐字稿與 Google Drive 備份，以及如何撤銷授權或申請刪除。">
+  <title>隱私權政策｜聲緒 ShengXu</title>
+  <link rel="canonical" href="https://shengxu.wfhai.org/privacy">
+  <link rel="stylesheet" href="/static/policies.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/" aria-label="聲緒 ShengXu 首頁"><span aria-hidden="true">聲</span>聲緒 ShengXu</a>
+    <nav aria-label="網站資訊">
+      <a href="/privacy" aria-current="page">隱私權政策</a>
+      <a href="/terms">服務條款</a>
+    </nav>
+  </header>
+  <main>
+    <div class="intro">
+      <div class="title">
+        <div>
+          <h1>隱私權政策</h1>
+          <p class="date">生效日期　<time datetime="2026-12-16">2026 年 12 月 16 日</time></p>
+        </div>
+        <svg viewBox="0 0 164 92" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" aria-hidden="true">
+          <path stroke="#79ad9c" d="M3 45v3m8-10v17m8-27v36m8-27v19m8-35v50m8-33v17m78-17v17m8-34v50m8-39v28m8-36v44m8-30v17m8-11v5"/>
+          <path d="M82 6c10 7 21 11 32 13v23c0 20-12 34-32 44-20-10-32-24-32-44V19C61 17 72 13 82 6Z" fill="#f9fcfa"/>
+          <path d="M63 43v5m8-13v20m11-30v39m10-27v15m9-12v7" stroke-width="4"/>
+        </svg>
+      </div>
+      <p class="lead">聲緒把會議錄音保存在伺服器。若已連接 Google Drive，會議結束並合併音檔後，聲緒會再上傳一份完整錄音。兩份檔案需要分開管理。</p>
+    </div>
+    <article aria-label="隱私權政策全文">
+      <section>
+        <h2>錄音和文字如何保存</h2>
+        <p>本政策適用於 <a href="/">聲緒 ShengXu</a> 的會議錄音、文字整理與備份服務。開啟首頁不會自動錄音。按下「開始錄音」並允許使用麥克風後，瀏覽器才會收音。</p>
+        <ul>
+          <li><strong>你的裝置</strong>會暫存待上傳的片段和進度，方便斷線後重試。伺服器確認收到片段後，瀏覽器會移除相應的暫存片段。聲緒存取密碼保存在目前分頁的工作階段中。</li>
+          <li><strong>聲緒伺服器</strong>會保存會議編號、音訊片段、合併後的完整錄音、檔案格式、校驗值及備份狀態，供你下載、檢查完整性和重試備份。</li>
+          <li><strong>文字整理</strong>由你主動送出逐字稿。若伺服器已配置本機模型，聲緒會將文字交由該模型處理，成功後保存逐字稿和摘要。這些文字不會隨錄音自動上傳到 Drive。</li>
+        </ul>
+      </section>
+      <section id="google">
+        <h2>Google 帳號和雲端硬碟權限</h2>
+        <p>Google Drive 備份由你選擇是否啟用。未連接時，仍可在聲緒錄音並下載伺服器上的完整音檔。</p>
+        <p>授權時，聲緒會透過 Google 取得帳號識別資訊、主要電子郵件地址及其驗證狀態，核對是否為本服務指定的備份帳號。聲緒在伺服器保存帳號電郵及授權權杖，以便顯示連線狀態並在你離開頁面後繼續備份。聲緒不會取得你的 Google 密碼。</p>
+        <p>聲緒使用 <strong>drive.file</strong> 權限，僅能存取透過本應用程式建立或選用的特定檔案。聲緒會查找或建立「聲緒ShengXu」資料夾，利用會議編號辨識先前的備份，並將合併的音檔傳給 Google Drive。伺服器會記錄檔案識別碼和連結，方便你開啟檔案並避免重複上傳。</p>
+      </section>
+      <section>
+        <h2>誰可以接觸資料</h2>
+        <p>聲緒目前共用一組存取密碼。持有密碼的人可以讀取錄音清單及下載音檔。伺服器管理人員在維護、處理故障或依你的請求辦理資料管理時，可能接觸所需資料。雲端備份由 Google 處理，能查看檔案的人取決於你的雲端硬碟共用設定。</p>
+        <p>網站和主機可能因提供服務與排除故障而記錄連線位址、時間、請求路徑及回應狀態。除提供上述功能、處理安全事件或依法必須提供外，聲緒不會將你的資料提供給其他第三方。</p>
+        <p>聲緒不出售 Google 使用者資料、不用於廣告，也不以這些資料訓練通用 AI 模型。聲緒使用及傳輸從 Google API 取得的資料，遵循 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服務使用者資料政策</a>，包括其中的有限使用要求。</p>
+      </section>
+      <section id="delete">
+        <h2>如何停止備份與刪除資料</h2>
+        <p>聲緒目前沒有自動到期清除機制。伺服器資料會保留至管理者刪除，Drive 備份則由雲端硬碟帳號管理。撤銷授權會停止後續存取，已存在的檔案和伺服器資料仍會保留。</p>
+        <ol>
+          <li><strong>停止備份。</strong>前往 <a href="https://myaccount.google.com/connections">Google 帳戶的第三方連結</a>，選取聲緒對應的應用程式並移除存取權。可再聯絡管理者清除伺服器儲存的授權資料。</li>
+          <li><strong>刪除雲端副本。</strong>在 Google Drive 找到對應的會議音檔，移至垃圾桶。如需立即永久刪除，請在垃圾桶中確認檔名後操作。</li>
+          <li><strong>刪除伺服器資料。</strong>請來信提供會議編號和希望刪除的項目。管理者確認身分後可清除片段、完整錄音、逐字稿、摘要及相關紀錄。請勿在信中附上密碼、權杖或錄音內容。</li>
+          <li><strong>清除本機暫存。</strong>關閉分頁並在瀏覽器中清除此網站的資料。清除前請確認所需片段均已上傳，以免遺失尚未同步的錄音。</li>
+        </ol>
+      </section>
+      <section>
+        <h2>聯絡與政策更新</h2>
+        <p>如需查詢、更正或刪除個人資料，請聯絡聲緒管理者 <a href="mailto:wfhai.org@gmail.com">wfhai.org@gmail.com</a>。政策更新時會在此頁標示生效日期。若 Google 資料的使用目的改變，我們會先說明變更並重新取得同意。</p>
+      </section>
+    </article>
+  </main>
+  <footer>
+    <a href="/">← 返回聲緒</a>
+    <a href="/terms">服務條款 →</a>
+  </footer>
+</body>
+</html>

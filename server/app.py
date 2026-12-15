@@ -38,6 +38,17 @@ def write(d, v):
 @app.get("/")
 def home(): return FileResponse(ROOT / "web" / "index.html", headers={"Cache-Control":"no-store"})
 
+
+@app.get("/privacy", include_in_schema=False)
+def privacy():
+    return FileResponse(ROOT / "web" / "privacy.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/terms", include_in_schema=False)
+def terms():
+    return FileResponse(ROOT / "web" / "terms.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.post("/api/meetings")
 def create(authorization: str = Header(default="")):
     auth(authorization)
