@@ -20,7 +20,7 @@ function inlineOptions() {
   const keys = [...available].sort((a,b)=>Number(!codes.has(a) && !used.has(a))-Number(!codes.has(b) && !used.has(b)));
   const options = keys.map(key=>{
     const name = voiceName(key);
-    const short = codes.get(key) || name.replace(/^發言者 ([A-Z]|\d+)$/,"$1");
+    const short = personName(key) || codes.get(key) || name;
     return {key,name,short,manual:key.startsWith("r") && codes.has(key)};
   });
   return {options,stamp:JSON.stringify([speechId,currentSpeech.final,options.map(o=>[o.key,o.manual,codes.get(o.key)])])};
@@ -28,8 +28,12 @@ function inlineOptions() {
 // Names can change while a turn is selected. Update only the affected labels.
 let inlineNames=new Map();
 function syncInlineNames({options}) {
-  const changed=new Map(options.filter(o=>inlineNames.has(o.key) && inlineNames.get(o.key)!==o.name).map(o=>[o.key,o]));
-  inlineNames=new Map(options.map(o=>[o.key,o.name]));
+  const changed=new Map();
+  for (const option of options) {
+    const old=inlineNames.get(option.key);
+    if (old && (old.name!==option.name || old.short!==option.short)) changed.set(option.key,option);
+  }
+  inlineNames=new Map(options.map(o=>[o.key,o]));
   if (!changed.size) return;
   for (const title of inlineList.querySelectorAll(".person-link")) {
     if (!changed.has(title.dataset.key)) continue;

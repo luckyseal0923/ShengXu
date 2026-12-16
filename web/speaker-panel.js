@@ -20,12 +20,6 @@ function copyNames(target,data) {
   target.aliasRevision=data.aliasRevision;
   target.unmappedNames=data.unmappedNames;
 }
-function personName(key) {
-  const saved=currentSpeech.aliases?.[key];
-  if (saved!==undefined) return saved;
-  if (key.startsWith("r") || isPreviewKey(key)) return "";
-  return currentSpeech.names?.[key.slice(1).split("_")[0]] || "";
-}
 function setPeopleOpen(open) {
   peopleOpen=open;
   $("speakerNames").hidden=!open;
@@ -35,12 +29,24 @@ function setPeopleOpen(open) {
   positionPeopleButton();
 }
 $("speakerToggle").onclick=()=>setPeopleOpen(true);
-$("foldPeople").onclick=()=>{
-  setPeopleOpen(false);
-  $("speakerToggle").focus({preventScroll:true});
+const savePeopleButton=$("savePeople");
+savePeopleButton.onclick=async()=>{
+  const scope=peopleScope;
+  savePeopleButton.disabled=true;
+  savePeopleButton.textContent="儲存中…";
+  try {
+    // Blur may have already started a request. Wait for its last queued edit too.
+    await Promise.all([...people.values()].map(savePerson));
+    if (scope!==peopleScope || [...people.values()].some(p=>p.error || p.dirty || p.writing || p.composing)) return;
+    setPeopleOpen(false);
+    $("speakerToggle").focus({preventScroll:true});
+  } finally {
+    savePeopleButton.disabled=false;
+    savePeopleButton.textContent="儲存";
+  }
 };
 rail.addEventListener("keydown",event=>{
-  if (event.key==="Escape" && !event.isComposing && peopleOpen) $("foldPeople").click();
+  if (event.key==="Escape" && !event.isComposing && peopleOpen) savePeopleButton.click();
 });
 compactPeople.addEventListener("change",()=>{
   if (!rail.contains(document.activeElement)) setPeopleOpen(!compactPeople.matches);
@@ -91,14 +97,22 @@ function nameStatus() {
     rows.some(p=>p.writing || p.dirty) ? "正在儲存姓名…" :
     rows.some(p=>p.saved) ? "✓ 姓名已儲存" : "姓名會自動儲存";
 }
-async function savePerson(p) {
+function savePerson(p) {
   clearTimeout(p.timer);
-  if (!p.dirty || p.composing || p.writing || p.epoch!==epoch) return;
-  p.writing=true;
+  if (p.writing) return p.writing;
+  if (!p.dirty || p.composing || p.epoch!==epoch) return;
   p.error="";
   const name=p.input.value.trim(), key=p.key;
   p.dirty=false;
+  p.writing=writePerson(p,name,key).finally(()=>{
+    p.writing=false;
+    if (p.epoch===epoch && p.id===speechId) nameStatus();
+    if (p.dirty && !p.error && !p.composing) return savePerson(p);
+  });
   nameStatus();
+  return p.writing;
+}
+async function writePerson(p,name,key) {
   try {
     const run=simulationRun;
     if (run?.seed && run.meeting?.id===p.id && !run.closing && !key.startsWith("r")) {
@@ -127,10 +141,6 @@ async function savePerson(p) {
   } catch (err) {
     if (!p.dirty) p.error="姓名未儲存。"+err.message;
     p.dirty=true;
-  } finally {
-    p.writing=false;
-    if (p.dirty && !p.error && !p.composing) void savePerson(p);
-    if (p.epoch===epoch && p.id===speechId) nameStatus();
   }
 }
 function refreshPersonLabels() {
@@ -140,6 +150,7 @@ function refreshPersonLabels() {
   renderVoiceChecks();
   renderMarkList();
   if (soundSession?.id===speechId && soundSession.ready && !currentSpeech.final) {
+    showSoundCounts(soundSession);
     for (const ref of new Set([...soundSession.tips.keys(),...soundSession.refs])) {
       if (currentSpeech.turns[ref-1]) drawSoundRow(soundSession,ref-1);
     }

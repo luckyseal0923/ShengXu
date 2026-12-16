@@ -149,18 +149,25 @@ function buildDirectory() {
   const available=new Set([...providers,...roles].sort((a,b)=>rank(a)-rank(b)));
   directory={scope,codes,used,available,waiting,checks};
 }
+function personName(key) {
+  if (!currentSpeech) return "";
+  const saved=currentSpeech.aliases?.[key];
+  if (saved!==undefined) return saved;
+  if (key.startsWith("r") || (currentSpeech.final && key.startsWith("v"))) return "";
+  return currentSpeech.names?.[key.slice(1).split("_")[0]] || "";
+}
 function voiceName(key) {
   if (!key) return "未區分";
   if (key==="new") return "新講者";
   if (directory?.waiting.has(key)) return "聲音比對中…";
   const code=directory?.codes.get(key);
-  const alias=currentSpeech?.aliases?.[key];
-  if (alias) return (code ? code+" " : "")+alias;
+  const name=personName(key);
+  if (name) return name;
   if (key.startsWith("r")) return code ? "發言者 "+code : planOf().roles[Number(key.slice(1))] || "待核對角色";
-  const [id,part] = key.slice(1).split("_");
+  const part = key.split("_")[1];
   const provisional = key.startsWith("v") && currentSpeech?.final;
   return (provisional?"暫稿 ":"")+(part?"第 "+part+" 段 ":"")+
-    ((!provisional && alias===undefined && currentSpeech?.names?.[id] && (code ? code+" " : "")+currentSpeech.names[id]) || (code ? "發言者 "+code : "待核對講者"));
+    (code ? "發言者 "+code : "待核對講者");
 }
 function pieces(t,index) {
   return currentSpeech.voices?.[index] || [{who:voiceKey(t),text:t.text}];

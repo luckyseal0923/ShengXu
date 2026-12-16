@@ -5,7 +5,7 @@ const path=require("node:path");
 const vm=require("node:vm");
 
 function setup() {
-  const el=()=>({append(){},addEventListener(){},classList:{add(){},toggle(){}}});
+  const el=()=>({append(){},setAttribute(){},focus(){},addEventListener(){},classList:{add(){},toggle(){}}});
   class Observer { observe(){} }
   const fields={}, requests=[], timers=new Set();
   const speech={turns:[],voices:{},final:false,aliasRevision:0};
@@ -13,7 +13,7 @@ function setup() {
     $:key=>fields[key]??=el(), element:el, smallButton:el, document:{createElement:el},
     window:el(), matchMedia:el, ResizeObserver:Observer, IntersectionObserver:Observer,
     speechId:"one", currentSpeech:speech, epoch:1, simulationRun:null,
-    directory:{available:new Set(["v0"])},
+    personName:()=>"",directory:{available:new Set(["v0"])},
     pieces:(t,i)=>speech.voices[i] || [{who:"v0"}],
     setTimeout(fn){timers.add(fn);return fn;}, clearTimeout(fn){timers.delete(fn);},
     async api(url,options){
@@ -56,4 +56,33 @@ test("Chinese composition and a second name during a save keep the latest value"
   assert.equal(speech.aliases.v0,"林老師");
   assert.ok(requests.every(r=>r.url==="/api/meetings/one/speaker-name" && r.key==="v0"));
   assert.equal(run("p.dirty || p.writing"),false);
+});
+
+test("Save waits for blur and the last edit before closing the panel",async()=>{
+  const {run,speech,requests}=setup();
+  const input=run('const p=createPerson("v0");people.set("v0",p);p.input');
+  input.value="王";
+  input.oninput();
+  input.onblur();
+  input.value="王老師";
+  input.oninput();
+  const saving=run("savePeopleButton.onclick()");
+  assert.equal(run("peopleOpen && savePeopleButton.disabled"),true);
+  await saving;
+  assert.equal(speech.aliases.v0,"王老師");
+  assert.equal(requests.length,2);
+  assert.equal(run("peopleOpen || savePeopleButton.disabled"),false);
+});
+
+test("failed Save stays open and allows retry",async()=>{
+  const {run,speech}=setup();
+  const input=run('const original=api;api=async()=>{throw Error("offline")};const p=createPerson("v0");people.set("v0",p);p.input');
+  input.value="主持人";
+  input.oninput();
+  await run("savePeopleButton.onclick()");
+  assert.equal(run("peopleOpen && p.dirty && !savePeopleButton.disabled"),true);
+  assert.match(run('$("namesStatus").textContent'),/未儲存/);
+  await run("api=original;savePeopleButton.onclick()");
+  assert.equal(speech.aliases.v0,"主持人");
+  assert.equal(run("peopleOpen"),false);
 });

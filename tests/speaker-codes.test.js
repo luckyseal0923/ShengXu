@@ -129,3 +129,20 @@ test("after three confirmations only the review queue gets uncertain results",()
   assert.equal(run("directory.checks.size"),0);
   assert.doesNotMatch(line(1),/待核對/);
 });
+
+test("saved names replace codes on old and new rows without changing speaker keys",()=>{
+  const {run,speech,append,labels,line}=setup();
+  append(7);
+  speech.aliases={v7:"林老師",r0:"主持人"};
+  append(7);
+  append(4);
+  assert.deepEqual(labels(),["林老師","主持人","C"]);
+  assert.equal(line(0),"00  林老師");
+  assert.equal(line(1),"00  林老師");
+  assert.equal(run("voiceLines(currentSpeech.turns[0],0)[0].key"),"v7");
+  speech.names={7:"原姓名"};
+  speech.aliases.v7="";
+  assert.deepEqual(labels(),["A","主持人","C"]);
+  delete speech.aliases.v7;
+  assert.deepEqual(labels(),["原姓名","主持人","C"]);
+});

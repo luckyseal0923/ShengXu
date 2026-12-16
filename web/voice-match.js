@@ -147,6 +147,10 @@ function reviewText(reason) {
     similarity:"這句與樣本的相似度未達自動校正門檻"
   })[reason] || "講者資料已更新";
 }
+function showSoundCounts(s) {
+  if (s.counts) $("soundProgress").textContent=Object.entries(s.counts)
+    .map(([who,n])=>voiceName(who)+" "+n+"/3").join("　·　");
+}
 function receiveSound(s,msg) {
   const previous=s.refs;
   const ref=msg.ref || s.inflight?.ref;
@@ -158,8 +162,10 @@ function receiveSound(s,msg) {
     if (!s.refs.length) soundStatus("樣本已移除。請重新指定一段清楚的發言。");
   }
   $("soundTitle").textContent="本場聲音比對 · "+s.refs.length+" 段樣本";
-  if (msg.counts) $("soundProgress").textContent=Object.entries(msg.counts)
-    .map(([who,n])=>voiceName(who)+" "+n+"/3").join("　·　");
+  if (msg.counts) {
+    s.counts=msg.counts;
+    showSoundCounts(s);
+  }
   if (msg.reset?.length) soundStatus("已清除 "+msg.reset.map(voiceName).join("、")+" 的樣本。重新確認 3 段後才能再自動校正。");
   if (msg.action==="learn") {
     if (msg.learned) {

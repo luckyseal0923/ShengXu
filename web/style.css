@@ -201,7 +201,7 @@ footer {color:#546f68}
 .inline-btn {font-size:13px;line-height:1.25;min-height:33px;min-width:34px;padding:6px 9px;
   color:#325f53;border:1px solid #d7e5df;border-radius:9px;background:#fff;overflow-wrap:anywhere}
 .inline-btn:focus-visible {outline:2px solid #0c7861;outline-offset:2px}
-.inline-bar [data-action="speaker"] {background:#eef5f1;border-color:#eef5f1}
+.inline-bar [data-action="speaker"] {max-width:100%;background:#eef5f1;border-color:#eef5f1}
 .inline-bar [data-value="new"] {background:#fff;border:1px dashed #74a897}
 .inline-bar .inline-btn[aria-pressed=true],.inline-editor [data-action=write] {color:white;background:#216751;border-color:#216751}
 .inline-tags {display:grid;grid-template-columns:1.15fr .9fr 1.1fr 1.1fr .85fr 1.35fr .85fr .85fr}
@@ -270,7 +270,7 @@ footer {color:#546f68}
 .people-top {display:flex;gap:8px;align-items:center;padding:14px 14px 0}
 #speechPanel #peopleTitle {font-size:17px;margin:0}
 .people-top .badge {font-weight:600;color:#245c53;padding:4px 9px}
-#foldPeople {margin-left:auto;min-height:32px}
+#savePeople {margin-left:auto;min-height:36px;padding:8px 16px;font-size:14px;color:white;background:#216751}
 .people-help,.name-footer {font-size:13px;color:#49665e;line-height:1.55;padding:8px 14px 12px}
 .name-footer {border-top:1px solid #dce9e2;padding-block:11px}
 #unmappedNames {margin:6px 0 0;color:#8c4719;max-height:12vh;overflow:auto}
@@ -311,7 +311,7 @@ footer {color:#546f68}
   #speakerRail {position:fixed;top:auto;bottom:max(12px,env(safe-area-inset-bottom));right:12px;width:min(430px,calc(100% - 24px));z-index:10}
   #speakerRail:not(.in-view) {visibility:hidden}
   #speakerRail.folded {width:auto}
-  #speakerRail.folded.avoid-tags {top:max(12px,env(safe-area-inset-top));bottom:auto}
+  #speakerRail:not(.folded), #speakerRail.folded.avoid-tags {top:max(12px,env(safe-area-inset-top));bottom:auto}
   #speakerNames {max-height:min(62dvh,540px);width:min(100%,430px);margin-left:auto;
     box-shadow:0 6px 40px #153d3040;border-color:#b5d2c5}
   #speakerToggle {border-radius:30px;padding:11px 16px;min-height:46px}
