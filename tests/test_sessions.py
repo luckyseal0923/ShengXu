@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from server.sessions import COOKIE, DEVICE_SECONDS, Sessions
+from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 
 
 WEB = {"X-ShengXu-Session": "device"}
@@ -77,13 +77,84 @@ class SessionTests(unittest.TestCase):
         self.assertIsNone(self.sessions.lookup(first, True))
         self.assertNotEqual(first, key)
         self.assertIsNone(self.sessions.lookup(key, False))
-        self.assertEqual(DEVICE_SECONDS, 30 * 86400)
+        self.assertEqual(LEGACY_DEVICE_SECONDS, 30 * 86400)
+        legacy = self.client.get("/api/session", headers=WEB)
+        self.assertFalse(legacy.json()["persistent"])
+        self.assertNotIn("set-cookie", legacy.headers)
         expires = self.sessions.lookup(key, True)
         self.assertGreaterEqual(expires, r.json()["expires"])
         with patch("server.sessions.time.time", return_value=expires - 1):
             self.assertEqual(self.sessions.lookup(key, True), expires)
         with patch("server.sessions.time.time", return_value=expires):
             self.assertIsNone(self.sessions.lookup(key, True))
+
+    def keep(self, headers=None):
+        r = self.client.post("/api/session?persistent=true", headers=headers or {**WEB, **self.auth})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"connected": True, "remembered": True,
+                                    "persistent": True, "expires": None, "tab": None})
+        self.assertNotIn(self.password, r.text)
+        key = self.client.cookies.get(COOKIE)
+        self.assertNotIn(key, r.text)
+        self.assertNotIn(key.encode(), self.sessions.path.read_bytes())
+        return key
+
+    def test_permanent_device_restores_renews_and_revokes(self):
+        key = self.keep()
+        self.assertEqual(COOKIE_SECONDS, 400 * 86400)
+        self.assertIsNone(self.sessions.lookup(key, False))
+        self.assertIsNone(Sessions(self.data, "a different passphrase").lookup(key, True))
+        with patch.object(self.server, "sessions", Sessions(self.data, self.password)):
+            r = self.client.get("/api/session", headers=WEB)
+            self.assertTrue(r.json()["persistent"])
+            self.assertTrue(r.json()["connected"])
+            self.assertIsNone(r.json()["expires"])
+            self.assertEqual(r.headers["cache-control"], "no-store")
+            for part in ("max-age=34560000", "secure", "httponly", "samesite=strict", "path=/"):
+                self.assertIn(part, r.headers["set-cookie"].lower())
+            self.assertNotIn("domain=", r.headers["set-cookie"].lower())
+            self.assertEqual(self.client.get("/api/meetings", headers=WEB).status_code, 200)
+            self.assertEqual(self.client.get("/api/drive/status", headers=WEB).status_code, 200)
+            self.assertEqual(self.client.delete("/api/session", headers=WEB).status_code, 200)
+        self.assertIsNone(self.client.cookies.get(COOKIE))
+        self.assertIsNone(self.sessions.lookup(key, True))
+        r = self.client.get("/api/session", headers={**WEB, "Cookie": COOKIE + "=" + key})
+        self.assertFalse(r.json()["connected"])
+        self.assertNotIn("set-cookie", r.headers)
+
+    def test_permanent_no_server_deadline_and_cleanups(self):
+        key = self.keep()
+        temporary, _ = self.sessions.issue(False)
+        legacy, expiry = self.sessions.issue(True)
+        with patch("server.sessions.time.time", return_value=expiry + 10 * 365 * 86400):
+            restarted = Sessions(self.data, self.password)
+            restarted.issue(False)
+            self.assertEqual(restarted.lookup(key, True), PERMANENT)
+            self.assertIsNone(restarted.lookup(temporary, False))
+            self.assertIsNone(restarted.lookup(legacy, True))
+        with self.assertRaises(ValueError):
+            self.sessions.issue(False, persistent=True)
+
+    def test_existing_session_requires_explicit_password_to_upgrade(self):
+        self.login()
+        previous = self.client.cookies.get(COOKIE)
+        for headers, code in ((WEB, 401), ({**WEB, "Authorization": "Bearer incorrect"}, 401),
+                              ({**WEB, **self.auth, "Sec-Fetch-Site": "cross-site"}, 403)):
+            r = self.client.post("/api/session?persistent=true", headers=headers)
+            self.assertEqual(r.status_code, code)
+            self.assertNotIn("set-cookie", r.headers)
+        self.assertGreater(self.sessions.lookup(previous, True), 0)
+        self.assertNotEqual(self.keep(), previous)
+        self.assertIsNone(self.sessions.lookup(previous, True))
+
+    def test_tab_upgrade_and_isolated_device_logout(self):
+        tab = self.login(False).json()["tab"]
+        other, _ = self.sessions.issue(True, persistent=True)
+        device = self.keep({"X-ShengXu-Session": tab, **self.auth})
+        self.assertIsNone(self.sessions.lookup(tab, False))
+        self.assertEqual(self.client.delete("/api/session", headers=WEB).status_code, 200)
+        self.assertIsNone(self.sessions.lookup(device, True))
+        self.assertEqual(self.sessions.lookup(other, True), PERMANENT)
 
     def test_closed_to_anonymous_and_cross_origin(self):
         bad = {**WEB, "Authorization": "Bearer incorrect"}
@@ -102,13 +173,13 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/session", headers=WEB).json()["connected"])
 
     def test_automatic_drive_status_and_recording(self):
-        self.login()
+        self.keep()
         with patch.object(self.server.drive, "auth_url", side_effect=AssertionError("unrequested OAuth")):
             self.server.drive.TOKEN_PATH.write_text('{"account_email":"example@example.com"}')
             self.assertTrue(self.client.get("/api/drive/status", headers=WEB).json()["connected"])
             self.client.delete("/api/session", headers=WEB)
             self.assertTrue(self.server.drive.TOKEN_PATH.exists())
-            self.login()
+            self.keep()
         with patch.object(self.server, "queue_drive_upload") as queue:
             post = self.client.post("/api/meetings", headers=WEB).json()
             path = "/api/meetings/" + post["id"]

@@ -5,7 +5,8 @@ let recorder = null, active = null, sequence = 0, writes = Promise.resolve(), dr
 const dbPromise = new Promise((resolve,reject) => { const r=indexedDB.open("shengxu",1); r.onupgradeneeded=()=>{r.result.createObjectStore("parts",{keyPath:"key"});r.result.createObjectStore("sessions",{keyPath:"id"})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error) });
 async function dbop(store, mode, operation) { const db=await dbPromise; return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode);let result;try{const r=operation(tx.objectStore(store));r.onsuccess=()=>result=r.result;r.onerror=()=>reject(r.error)}catch(e){reject(e)}tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}) }
 const put=(s,v)=>dbop(s,"readwrite",o=>o.put(v)); const all=s=>dbop(s,"readonly",o=>o.getAll()); const del=(s,k)=>dbop(s,"readwrite",o=>o.delete(k));
-let signedIn = false, remembered = false, expiryTimer, epoch = 0;
+let signedIn = false, remembered = false, persistent = false, expiryTimer, epoch = 0;
+let lastCheck = 0, signingIn = false;
 let tabKey = "";
 const deviceOption = location.protocol === "https:" ||
   (window.isSecureContext && location.hostname === "localhost");
@@ -29,19 +30,24 @@ function saveTab(key) {
 
 function controls() {
   const busy = !!timer;
-  $("logout").disabled = busy;
-  $("start").disabled = !signedIn || busy;
-  $("driveConnect").disabled = !signedIn || busy;
+  $("logout").disabled = busy || signingIn;
+  $("keep").disabled = busy || signingIn;
+  $("start").disabled = !signedIn || busy || signingIn;
+  $("driveConnect").disabled = !signedIn || busy || signingIn;
   for (const id of ["driveRefresh", "refresh", "retry", "summarize"]) $(id).disabled = !signedIn;
 }
 
 function resetLogin(text = "") {
   epoch++;
-  signedIn = remembered = false;
+  signedIn = remembered = persistent = false;
   clearTimeout(expiryTimer);
   saveTab("");
   $("signIn").hidden = false;
   $("signedIn").hidden = true;
+  $("backup").hidden = true;
+  $("upgrade").hidden = true;
+  $("upgrade").open = false;
+  $("confirmToken").value = "";
   $("token").value = "";
   $("remember").checked = false;
   $("sessionMessage").textContent = text;
@@ -62,7 +68,9 @@ async function api(path, options = {}) {
   if (epoch !== current) throw Error("登入狀態已變更");
   if (!r.ok) {
     const info = await r.json().catch(() => ({}));
-    if (r.status === 401 && path !== "/api/session") resetLogin("連線已過期，請重新登入。");
+    if (r.status === 401 && path.split("?")[0] !== "/api/session") {
+      resetLogin("連線已過期，請重新登入。");
+    }
     throw Error(typeof info.detail === "string" ? info.detail : "請稍後再試（" + r.status + "）");
   }
   return r;
@@ -70,6 +78,7 @@ async function api(path, options = {}) {
 
 function watchExpiry(expires) {
   clearTimeout(expiryTimer);
+  if (persistent) return;
   const remaining = expires * 1000 - Date.now();
   if (remaining <= 0) return resetLogin("連線已過期，請重新登入。");
   // Browser timers cannot represent a full 30 days.
@@ -79,12 +88,19 @@ function watchExpiry(expires) {
 async function enter(session) {
   signedIn = true;
   remembered = session.remembered;
+  persistent = session.persistent === true;
+  lastCheck = Date.now();
   $("token").value = "";
+  $("confirmToken").value = "";
   $("signIn").hidden = true;
   $("signedIn").hidden = false;
+  $("upgrade").open = false;
+  $("upgrade").hidden = persistent || !deviceOption;
+  $("backup").hidden = false;
   $("sessionMessage").textContent = "";
-  const date = new Date(session.expires * 1000).toLocaleDateString("zh-TW");
-  $("sessionInfo").textContent = remembered ? "此瀏覽器已記住登入，至 " + date : "僅限此分頁，最長 24 小時";
+  $("sessionInfo").textContent = persistent ? "此瀏覽器已啟用永久登入"
+    : remembered ? "登入有效至 " + new Date(session.expires * 1000).toLocaleDateString("zh-TW")
+    : "僅限此分頁，最長 24 小時";
   $("logout").textContent = remembered ? "登出並忘記此裝置" : "登出";
   controls();
   watchExpiry(session.expires);
@@ -96,6 +112,7 @@ async function enter(session) {
 }
 
 async function restore() {
+  if (signingIn || timer) return;
   $("connect").disabled = true;
   try {
     let status = await (await api("/api/session")).json();
@@ -104,35 +121,52 @@ async function restore() {
       status = await (await api("/api/session")).json();
     }
     if (status.connected) await enter(status);
-    else if (signedIn) resetLogin();
-    else $("sessionMessage").textContent = "";
+    else resetLogin();
   } catch {
+    if (!signedIn) $("signIn").hidden = false;
     $("sessionMessage").textContent = "無法檢查連線，請確認網路後重新整理。";
   } finally { $("connect").disabled = false; }
 }
 
-$("signIn").onsubmit = async event => {
+async function signIn(event) {
   event.preventDefault();
-  if ($("connect").disabled || signedIn) return;
+  const upgrade = event.currentTarget === $("keepSignedIn");
+  if ($("connect").disabled || signingIn || timer || signedIn !== upgrade) return;
+  const input = upgrade ? $("confirmToken") : $("token");
+  const keep = deviceOption && (upgrade || $("remember").checked);
+  signingIn = true;
   $("connect").disabled = true;
+  controls();
   $("sessionMessage").textContent = "正在連線…";
   try {
-    const remember = deviceOption && $("remember").checked;
-    const result = await (await api("/api/session?remember=" + remember, {
-      method:"POST", headers:{Authorization:"Bearer " + $("token").value}
+    const result = await (await api("/api/session?persistent=" + keep, {
+      method:"POST", headers:{Authorization:"Bearer " + input.value}
     })).json();
-    $("token").value = "";
+    input.value = "";
     saveTab(result.tab);
-    if (remember) {
+    if (keep) {
       const status = await (await api("/api/session")).json();
-      if (!status.connected || !status.remembered) {
+      if (!status.connected || !status.persistent) {
         resetLogin("瀏覽器未接受登入 Cookie。請允許 Cookie，或取消勾選後再登入。");
         return;
       }
+      notices?.postMessage("remembered");
     }
     await enter(result);
-  } catch (e) { $("sessionMessage").textContent = "連線失敗：" + e.message; }
-  finally { $("connect").disabled = false; }
+  } catch (e) {
+    input.value = "";
+    $("sessionMessage").textContent = (upgrade ? "未變更登入方式，" : "連線失敗，") + e.message;
+  }
+  finally {
+    signingIn = false;
+    $("connect").disabled = false;
+    controls();
+  }
+}
+$("signIn").onsubmit = signIn;
+$("keepSignedIn").onsubmit = signIn;
+$("upgrade").ontoggle = () => {
+  if (!$("upgrade").open) $("confirmToken").value = "";
 };
 
 $("logout").onclick = async () => {
@@ -148,9 +182,15 @@ $("logout").onclick = async () => {
 };
 if (notices) notices.onmessage = event => {
   if (remembered && event.data === "forgot") resetLogin("此裝置已登出。");
+  if (event.data === "remembered" && !tabKey && !timer) void restore();
 };
 window.addEventListener("pageshow", event => {
   if (event.persisted && !timer) void restore();
+});
+// Refresh a returning browser's cookie without prompting for Google consent.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && persistent && !timer &&
+      Date.now() - lastCheck > 86400000) void restore();
 });
 function message(t){$("state").textContent=t}
 function clock(){const n=Math.floor((Date.now()-started)/1000);$("timer").textContent=String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0")}

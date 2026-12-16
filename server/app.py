@@ -4,7 +4,7 @@ from urllib.request import Request, urlopen
 from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive
-from server.sessions import COOKIE, DEVICE_SECONDS, Sessions
+from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -51,7 +51,7 @@ def browser_key(request):
 def auth(request):
     if "authorization" in request.headers:
         return check_password(request)  # Existing clients can still use Bearer.
-    if not request.headers.get("x-shengxu-session") or not sessions.lookup(*browser_key(request)):
+    if not request.headers.get("x-shengxu-session") or sessions.lookup(*browser_key(request)) is None:
         raise HTTPException(401, "連線已過期，請重新輸入存取密碼")
 
 
@@ -65,26 +65,42 @@ def clear_cookie(response):
     response.delete_cookie(COOKIE, path="/", secure=True, httponly=True, samesite="strict")
 
 
+def set_device_cookie(response, value, lifetime):
+    response.set_cookie(COOKIE, value, max_age=lifetime, path="/",
+                        secure=True, httponly=True, samesite="strict")
+
+
+def session_info(device, expires):
+    connected = expires is not None
+    persistent = device and expires == PERMANENT
+    return {"connected": connected, "remembered": device and connected,
+            "persistent": persistent, "expires": None if persistent else expires}
+
+
 @app.post("/api/session")
-def sign_in(request: Incoming, response: Response, remember: bool = False):
+def sign_in(request: Incoming, response: Response, remember: bool = False, persistent: bool = False):
     check_password(request)
+    # Only the new explicit opt-in can request a permanent login. Old pages
+    # advertising 30 days still send just remember=true.
+    device = remember or persistent
     if not forget_session(request):
         sessions.lookup(request.cookies.get(COOKIE), True, revoke=True)
-    value, expires = sessions.issue(remember)
-    if remember:
-        response.set_cookie(COOKIE, value, max_age=DEVICE_SECONDS, path="/",
-                            secure=True, httponly=True, samesite="strict")
+    value, expires = sessions.issue(device, persistent=persistent)
+    if device:
+        set_device_cookie(response, value, COOKIE_SECONDS if persistent else LEGACY_DEVICE_SECONDS)
     else:
         clear_cookie(response)
-    return {"connected": True, "remembered": remember, "expires": expires,
-            "tab": None if remember else value}
+    return {**session_info(device, expires), "tab": None if device else value}
 
 
 @app.get("/api/session")
-def session_status(request: Incoming):
+def session_status(request: Incoming, response: Response):
     value, device = browser_key(request)
     expires = sessions.lookup(value, device)
-    return {"connected": bool(expires), "remembered": bool(expires and device), "expires": expires}
+    if device and expires == PERMANENT:
+        # Browsers cap cookie lifetimes. Renew only an existing, valid device.
+        set_device_cookie(response, value, COOKIE_SECONDS)
+    return session_info(device, expires)
 
 
 @app.delete("/api/session")
