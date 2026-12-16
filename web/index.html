@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-driveadmin1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -138,7 +138,7 @@
   <div class="modes" role="group" aria-label="選擇錄音來源">
     <button type="button" id="liveMode" aria-controls="livePanel" aria-pressed="true">
       <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
-      即時錄音
+      智慧錄音
     </button>
     <button type="button" id="fileMode" aria-controls="filePanel" aria-pressed="false">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -166,17 +166,14 @@
     <p class="hint" id="soundInfo">即時轉錄和模擬會議預設啟用，會中可停用。</p>
   </div>
   <div id="livePanel">
-    <div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div>
+    <div class="top"><h2>智慧錄音</h2><span id="badge" class="badge">尚未開始</span></div>
     <div id="timer">00:00</div>
-    <p class="hint">錄音前請取得與會者同意。若已開啟備份，管理者可查看雲端音檔。</p>
-    <p id="state" role="status">準備好後，開始記錄你的討論。</p>
-    <label class="remember"><input type="checkbox" id="autoSpeech" disabled aria-describedby="speechHint">即時轉錄這場會議</label>
-    <p id="speechHint" class="hint">登入後可查看 Deepgram 設定。</p>
-    <div class="notes-choice">
-      <label class="remember"><input type="checkbox" id="autoMinutes" disabled aria-describedby="minutesHint">用 Gemini 自動整理這場會議</label>
-      <p id="minutesHint" class="hint">登入後可查看設定。</p>
-    </div>
-    <div class="row"><button disabled id="start">● 開始錄音</button><button id="stop" class="stop" disabled>■ 結束錄音</button></div>
+    <p id="smartSummary">即時產生逐字稿，約每 5 分鐘更新摘要，會後自動整理完整會議紀錄。</p>
+    <p class="hint" id="smartNotice">錄音與摘要會使用雲端服務及額度，請先取得與會者同意。若已開啟備份，管理者可查看雲端音檔。</p>
+    <p id="smartStatus" role="status">正在讀取智慧錄音設定…</p>
+    <button type="button" class="small" id="retrySettings" hidden>重新讀取設定</button>
+    <p id="state" role="status"></p>
+    <div class="row"><button disabled id="start" aria-describedby="smartSummary smartNotice smartStatus">● 開始錄音</button><button id="stop" class="stop" disabled>■ 結束錄音</button></div>
     <div id="captureTools" hidden>
       <button id="lastFifteen" type="button">★ 標記剛才 15 秒</button>
       <button id="backLive" class="small" type="button">回到即時文字 ↓</button>
@@ -382,4 +379,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261217-driveadmin1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-smart1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

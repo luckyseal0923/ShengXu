@@ -250,12 +250,11 @@ function controls() {
   const blocked = busy();
   updateModes();
   $("preFields").querySelectorAll("input,textarea").forEach(el=>el.disabled=blocked || !signedIn);
-  $("autoSpeech").disabled = !signedIn || blocked || signingIn || !speechReady;
-  $("autoMinutes").disabled = $("autoSpeech").disabled || !minutesReady;
+  $("retrySettings").disabled = !signedIn || blocked || signingIn;
   updateSoundOption();
   $("logout").disabled = blocked || signingIn;
   $("keep").disabled = blocked || signingIn;
-  $("start").disabled = !signedIn || blocked || signingIn;
+  $("start").disabled = !signedIn || blocked || signingIn || !speechReady || !minutesReady;
   $("driveConnect").disabled = !signedIn || blocked || signingIn;
   for (const id of ["driveRefresh", "refresh", "retry"]) $(id).disabled = !signedIn;
 }
@@ -538,35 +537,33 @@ async function drain() {
     if (changed && signedIn) void refresh().catch(() => {});
   }
 }
-$("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)return;
+$("start").onclick = async () => {
+  if (!signedIn || signingIn || busy() || $("livePanel").hidden || !speechReady || !minutesReady) return;
   const plan = preflightPlan();
   if (plan === false) return;
   const match=soundRequested();
-  const notices=[];
-  if (match) notices.push(soundNotice,"即時錄音會暫存最近 3 分鐘音訊，並使用 Deepgram 雲端轉錄額度。");
-  if ($("autoMinutes").checked && hasMeetingContext(plan)) notices.push("主題、議程、上次紀錄將與逐字稿一併送 Google Gemini 整理，會使用額度。");
-  if (notices.length && !confirm(notices.join("\n")+"\n請確認已取得與會者同意且無個資或機密。開始錄音？")) return;
+  const notices = [
+    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。逐字稿、標記、校正、備註及已填的主題、議程與上次紀錄會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
+  ];
+  if (match) notices.push(soundNotice, "聲音比對會暫存最近 3 分鐘的音訊。");
+  notices.push("請確認已取得與會者同意，且內容不含病人資料、個資或機密。開始智慧錄音？");
+  if (!confirm(notices.join("\n\n"))) return;
   starting = true;
   const generation = epoch;
   controls();
   let stream;
-  const audio = $("autoSpeech").checked ? openAudio() : null;
+  const audio = openAudio();
   try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (generation !== epoch) throw Error("登入狀態已變更");
-  const automatic = signedIn && speechReady && $("autoSpeech").checked;
-  const summarize = automatic && minutesReady && $("autoMinutes").checked;
-  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  const m = await (await api(`/api/meetings?transcribe=true&summarize=true&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
   resetDriveLabel();
   active=m.id;
 
-  $("autoSpeech").checked = $("autoMinutes").checked = false;
   const recordingQueue=dbPromise;
   sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType},recordingQueue);recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data},recordingQueue)).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType},recordingQueue);await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
-  if (automatic) {
-    void watchSpeech(m, false);
-    void startStreaming(m, stream, audio);
-  } else if (audio) void audio.close();
+  void watchSpeech(m, false);
+  void startStreaming(m, stream, audio);
   } catch(e){if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
@@ -712,35 +709,41 @@ function resetSpeech() {
   clearMinutes();
   resetMarks();
   resetVoicePanel();
-  $("autoMinutes").checked = false;
-  $("minutesHint").textContent = "登入後可查看設定。";
+  $("retrySettings").hidden = true;
+  $("smartStatus").textContent = "";
   speechId = speechVersion = "";
   currentSpeech = null;
-  $("autoSpeech").checked = false;
-  $("speechHint").textContent = "登入後可查看 Deepgram 設定。";
   $("speechPanel").hidden = true;
   for (const id of ["speechTitle","speechState","turns","nameFields","namesStatus"]) $(id).replaceChildren();
 }
 
 async function speechSettings() {
   const generation = epoch;
+  speechReady = minutesReady = soundReady = false;
+  $("retrySettings").hidden = true;
+  $("smartStatus").textContent = "正在讀取智慧錄音設定…";
+  controls();
   try {
     const settings = await (await api("/api/transcription")).json();
     if (generation !== epoch) return;
-    speechReady = settings.configured;
+    speechReady = !!settings.configured;
     minutesReady = !!settings.gemini;
     soundReady=!!settings.voice_match;
-    $("minutesHint").textContent = minutesReady
-      ? "勾選後會一併啟用轉錄。每約 5 分鐘將逐字稿、會前參考資料、標記、校正和備註送 Google 更新重點，標記有變動時會重讀目前全稿，會後再核對整場。會使用額度，請先取得同意。"
-      : "尚未設定 Gemini，可先保留逐字稿。";
-    $("speechHint").textContent = speechReady
-      ? "勾選後，即時將音訊送 Deepgram 辨識，連線中斷時改為分段轉錄，會後再送整場統一標記發言者。兩次都會用到額度。請先取得同意，勿傳病人資料。"
-      : "尚未設定 Deepgram 金鑰，仍可錄音，之後再選擇轉錄。";
-    controls();
+    const missing = [!speechReady && "Deepgram 轉錄", !minutesReady && "Gemini 摘要"].filter(Boolean);
+    $("smartStatus").textContent = missing.length
+      ? "智慧錄音暫時無法開始，請聯絡管理者設定" + missing.join("及") + "。" : "";
   } catch {
-    if (generation === epoch) $("speechHint").textContent = "無法確認轉錄設定，仍可錄音。";
+    if (generation === epoch) $("smartStatus").textContent = "無法讀取智慧錄音設定，請檢查網路後重試。";
+  } finally {
+    if (generation === epoch) {
+      $("retrySettings").hidden = speechReady && minutesReady;
+      controls();
+    }
   }
 }
+$("retrySettings").onclick = () => {
+  if (signedIn && !busy() && !$("retrySettings").hidden) void speechSettings();
+};
 
 const speechLabels = {idle:"等待音訊", working:"轉錄中…", preview:"會中暫稿", complete:"整場轉錄完成",
                       waiting:"等候可解碼的片段", failed:"轉錄失敗"};
@@ -864,14 +867,6 @@ $("downloadText").onclick = () => {
   a.download = (currentSpeech.final ? "逐字稿-" : "暫稿-") + speechId + ".txt";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-};
-$("autoSpeech").onchange = () => {
-  if (!$("autoSpeech").checked) $("autoMinutes").checked = false;
-  updateSoundOption();
-};
-$("autoMinutes").onchange = () => {
-  if ($("autoMinutes").checked) $("autoSpeech").checked = true;
-  updateSoundOption();
 };
 
 let notesDownload = "";

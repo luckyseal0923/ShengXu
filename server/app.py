@@ -323,11 +323,11 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
            plan: marks.Plan | None = None, match: bool = False):
     owner = auth(request)
     if summarize and not transcribe:
-        raise HTTPException(400, "請先選擇自動轉錄。")
+        raise HTTPException(400, "自動摘要需要同時啟用轉錄。")
     if summarize and not gemini.configured():
-        raise HTTPException(503, "尚未設定 Gemini 金鑰，請取消自動摘要。")
+        raise HTTPException(503, "智慧錄音尚未設定 Gemini，請聯絡管理者。")
     if transcribe and not transcription.configured():
-        raise HTTPException(503, "Deepgram 尚未設定，請取消自動轉錄後再錄音。")
+        raise HTTPException(503, "智慧錄音尚未設定 Deepgram，請聯絡管理者。")
     with storage.guard(owner):
         storage.require(recording_root(owner), sessions.quota(owner), 1)
     d = recording_root(owner) / uuid.uuid4().hex

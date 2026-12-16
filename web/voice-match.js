@@ -6,17 +6,16 @@ let soundReady=false, soundSession=null;
 function updateSoundOption() {
   const live=!$("livePanel").hidden;
   $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy();
-  $("soundBadge").textContent=!soundReady || (live && !speechReady) ? "暫不可用" :
-    live && !$("autoSpeech").checked ? "隨即時轉錄啟用" : "自動啟用";
+  const waiting = live && (!speechReady || !minutesReady);
+  $("soundBadge").textContent=!soundReady || waiting ? "暫不可用" : "自動啟用";
   $("soundInfo").textContent=!soundReady ? "聲音模型尚未就緒，仍可手動校正講者。" :
-    live && !speechReady ? "即時轉錄尚未設定。已有逐字稿的模擬仍可比對。" :
-    (live && !$("autoSpeech").checked ? "只錄音時不比對。" : "")+
+    waiting ? "智慧錄音尚未就緒。已有逐字稿的模擬仍可比對。" :
     "手動校正後自動取樣，每位講者滿 3 段有效樣本後會自動校正高相似發言。請先取得同意，會中可停用並清除樣本。";
 }
 // Matching follows the selected mode. It must never enable a paid service.
 function soundRequested() {
   return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
-    (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && $("autoSpeech").checked));
+    (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && minutesReady));
 }
 const soundNotice="本場聲音比對已開啟。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
 function soundStatus(text) {
