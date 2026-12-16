@@ -373,3 +373,7 @@ def drive_retry(meeting: str, request: Incoming):
         raise HTTPException(409, "請先完成音檔合併")
     queue_drive_upload(meeting)
     return read(d)
+
+# Temporary production verification, removed after this release.
+from server import sx_probe
+sx_probe.once(DATA)
