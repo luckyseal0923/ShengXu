@@ -197,7 +197,7 @@ function controls() {
   $("keep").disabled = blocked || signingIn;
   $("start").disabled = !signedIn || blocked || signingIn;
   $("driveConnect").disabled = !signedIn || blocked || signingIn;
-  for (const id of ["driveRefresh", "refresh", "retry", "summarize"]) $(id).disabled = !signedIn;
+  for (const id of ["driveRefresh", "refresh", "retry"]) $(id).disabled = !signedIn;
 }
 
 function resetLogin(text = "") {
@@ -227,7 +227,6 @@ function resetLogin(text = "") {
   $("driveStatus").textContent = "連線後自動讀取備份狀態。";
   $("driveOptions").open = false;
   $("meetings").textContent = "連線後顯示紀錄";
-  for (const id of ["meetingId", "transcript", "summary"]) $(id).value = "";
   controls();
 }
 
@@ -448,11 +447,6 @@ function meetingRow(m) {
   const id = document.createElement("div");
   id.textContent = m.id;
   row.append(badge, title, info, id);
-  const choose = document.createElement("button");
-  choose.className = "small";
-  choose.textContent = "選擇此會議";
-  choose.onclick = () => { $("meetingId").value = m.id; };
-  row.append(choose);
   speechRow(m, row);
   if (m.state !== "complete") return row;
   const download = document.createElement("button");
@@ -519,7 +513,6 @@ async function refresh(rechecks = 5) {
   }
 }
 $("refresh").onclick=()=>refresh().catch(e=>message(e.message));
-$("summarize").onclick=async()=>{try{$("summarize").disabled=true;message("本機 AI 正在整理，請稍候…");const r=await api(`/api/meetings/${encodeURIComponent($("meetingId").value)}/summary`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:$("model").value,transcript:$("transcript").value})});$("summary").value=(await r.json()).summary;message("整理完成，請人工核對。") }catch(e){message("整理失敗："+e.message)}finally{$("summarize").disabled=!signedIn}};
 
 
 async function driveStatus() {
@@ -738,15 +731,6 @@ $("downloadText").onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
-$("useText").onclick = () => {
-  if ($("transcript").value && !confirm("取代下方已輸入的逐字稿？")) return;
-  $("meetingId").value = speechId;
-  $("transcript").value = speechText();
-  $("summary").value = "";
-  $("localAI").scrollIntoView({block:"start"});
-};
-
-
 $("autoSpeech").onchange = () => {
   if (!$("autoSpeech").checked) $("autoMinutes").checked = false;
 };
@@ -757,7 +741,7 @@ $("autoMinutes").onchange = () => {
 let notesDownload = "";
 function clearMinutes() {
   $("notesPanel").hidden = true;
-  $("makeNotes").hidden = $("downloadNotes").hidden = true;
+  $("speechNotes").hidden = $("makeNotes").hidden = $("downloadNotes").hidden = true;
   $("notesBody").replaceChildren();
   $("notesMeeting").textContent = $("notesState").textContent = notesDownload = "";
 }
@@ -775,7 +759,11 @@ function renderMinutes(result, meeting) {
   $("notesTitle").textContent = ready ? "會後摘要" : "會中暫定重點";
   $("notesMeeting").textContent = $("speechTitle").textContent;
   $("makeNotes").hidden = !ready || !minutesReady || working || !!notes;
-  $("makeNotes").textContent = failed ? "重試摘要" : "產生會議摘要";
+  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : "用 Gemini 產生摘要";
+  const action = $("speechNotes");
+  action.hidden = $("makeNotes").hidden && !notes && !working;
+  action.textContent = !$("makeNotes").hidden ? $("makeNotes").textContent
+    : working ? "查看摘要進度" : ready ? "查看 Gemini 摘要" : "查看暫定摘要";
   $("notesState").textContent = working
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
@@ -849,11 +837,21 @@ function renderMinutes(result, meeting) {
   $("downloadNotes").hidden = false;
 }
 
+$("speechNotes").onclick = () => {
+  if ($("makeNotes").hidden) {
+    $("notesPanel").scrollIntoView({block:"start"});
+    return;
+  }
+  $("makeNotes").click();
+};
+
 $("makeNotes").onclick = async () => {
-  if (!currentSpeech?.final || !minutesReady ||
+  if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
       !confirm("確認與會者同意後，將整場逐字稿送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
-  $("makeNotes").disabled = true;
+  $("speechNotes").disabled = $("makeNotes").disabled = true;
+  $("notesState").textContent = "正在送出 Gemini 摘要請求…";
+  $("notesPanel").scrollIntoView({block:"start"});
   try {
     const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
     if (generation !== epoch || speechId !== id) return;
@@ -861,7 +859,7 @@ $("makeNotes").onclick = async () => {
     await refresh();
   } catch (err) {
     if (generation === epoch && id === speechId) $("notesState").textContent = err.message;
-  } finally { $("makeNotes").disabled = false; }
+  } finally { $("speechNotes").disabled = $("makeNotes").disabled = false; }
 };
 
 $("downloadNotes").onclick = () => {

@@ -66,6 +66,18 @@ class MinutesTests(unittest.TestCase):
     def finish(self):
         self.client.post(self.base + "/finish", json={"expected":1})
 
+    def test_retired_form_never_forwards_local_text(self):
+        self.create()
+        res = self.client.post(self.base + "/summary", json={"transcript": "僅限原本本機處理"})
+        self.assertEqual(res.status_code, 410)
+        self.assertNotIn("僅限原本本機處理", res.text)
+        self.post.assert_not_called()
+        self.transcribe.assert_not_called()
+        home = self.client.get("/").text
+        self.assertIn('id="speechNotes"', home)
+        self.assertNotIn("帶入本機整理", home)
+        self.assertNotIn("Ollama", home)
+
     def test_consent_and_auth(self):
         self.create("?transcribe=true")
         with TestClient(self.client.app) as anon:

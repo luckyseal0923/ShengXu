@@ -1,6 +1,5 @@
 import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
-from urllib.request import Request, urlopen
 from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, uploads, transcription, gemini, minutes
@@ -290,25 +289,11 @@ def speakers(meeting: str, names: dict[str, str], request: Incoming):
         raise HTTPException(409, str(exc))
 
 
-class Summary(BaseModel):
-    transcript: str
-    model: str = ""
-
-@app.post("/api/meetings/{meeting}/summary")
-def summarize(meeting: str, body: Summary, request: Incoming):
-    auth(request); d = folder(meeting)
-    if not body.transcript.strip() or len(body.transcript) > 200000: raise HTTPException(400, "逐字稿空白或過長")
-    # This endpoint is deliberately restricted to a local Ollama service.
-    model = body.model.strip() or os.environ.get("SHENGXU_OLLAMA_MODEL", "qwen3.5:9b")
-    prompt = "請根據以下逐字稿以臺灣繁體中文整理：重點、明確決議、待辦（負責人與期限）、待確認事項。不確定請標示待確認，不得編造。\n\n" + body.transcript
-    payload = json.dumps({"model": model, "prompt": prompt, "stream": False}).encode()
-    try:
-        req = Request("http://127.0.0.1:11434/api/generate", data=payload, headers={"Content-Type":"application/json"})
-        with urlopen(req, timeout=300) as res: result = json.load(res).get("response", "")
-    except Exception as exc: raise HTTPException(502, "無法連接本機 Ollama，請確認服務與模型已啟動：" + str(exc))
-    (d / "transcript.txt").write_text(body.transcript, encoding="utf-8")
-    (d / "summary.txt").write_text(result, encoding="utf-8")
-    return {"summary": result}
+@app.post("/api/meetings/{meeting}/summary", include_in_schema=False)
+def retired_local_summary(meeting: str, request: Incoming):
+    # Old tabs promised local processing. Never forward that text to Google.
+    auth(request)
+    raise HTTPException(410, "本機整理已停用。請先複製保留編輯內容，再重新整理頁面，選用 Gemini 摘要。")
 
 
 def queue_drive_upload(meeting):
