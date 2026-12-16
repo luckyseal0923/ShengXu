@@ -12,6 +12,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+from server.uploads import MIME
 
 EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -155,7 +156,9 @@ def upload(meeting_id, path, mime):
         found = _find(service, "trashed = false and appProperties has { key='shengxuMeeting' and value='%s' }" % meeting_id)
         if found:
             return found[0]
-        suffix = ".m4a" if "mp4" in mime else ".webm" if "webm" in mime else ".audio"
+        suffix = next((ext for ext, kind in MIME.items() if kind == mime), None)
+        if not suffix:
+            suffix = ".m4a" if "mp4" in mime else ".webm" if "webm" in mime else ".audio"
         media = MediaFileUpload(str(path), mimetype=mime or "application/octet-stream", resumable=True, chunksize=5 * 1024 * 1024)
         req = service.files().create(body={"name": "聲緒-" + meeting_id + suffix, "parents": [folder_id], "appProperties": {"shengxuMeeting": meeting_id}}, media_body=media, fields="id,name,webViewLink")
         response = None

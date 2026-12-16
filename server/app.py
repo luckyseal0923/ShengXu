@@ -1,9 +1,10 @@
-import hashlib, hmac, json, os, re, shutil, subprocess, threading, uuid
+import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
 from urllib.request import Request, urlopen
 from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive
+from server import drive, uploads
+from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -141,13 +142,30 @@ def create(request: Incoming):
     auth(request)
     d = DATA / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
-    m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": ""}
+    m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
+         "source": "live", "created_at": time.time()}
     write(d, m); return m
+
+
+@app.put("/api/uploads/{key}")
+async def import_recording(key: str, offset: int, size: int, request: Incoming):
+    auth(request)
+    name = uploads.filename(request.headers.get("x-shengxu-filename", ""))
+    data = await uploads.chunk(request, key, offset, size)
+    try:
+        received, created = await run_in_threadpool(uploads.save, DATA, key, name, offset, size, data)
+    except OSError:
+        raise HTTPException(503, "伺服器無法儲存檔案，請確認剩餘空間再重試")
+    if created:
+        await run_in_threadpool(queue_drive_upload, key)
+    return {"id": key, "received": received, "complete": received == size}
+
 
 @app.get("/api/meetings")
 def listing(request: Incoming):
     auth(request)
-    return [read(d) for d in sorted(DATA.iterdir(), reverse=True) if d.is_dir() and (d / "meeting.json").exists()]
+    items = [read(d) for d in DATA.iterdir() if (d / "meeting.json").is_file()]
+    return sorted(items, key=lambda m: (m.get("created_at", 0), m["id"]), reverse=True)
 
 @app.get("/api/meetings/{meeting}")
 def status(meeting: str, request: Incoming):
@@ -199,7 +217,8 @@ def finish(meeting: str, body: Finish, request: Incoming):
 def audio(meeting: str, request: Incoming):
     auth(request); d = folder(meeting); m = read(d)
     if m["state"] != "complete": raise HTTPException(409, "尚未完成")
-    return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream", filename="recording")
+    return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream",
+                        filename=m.get("filename", "recording"))
 
 class Summary(BaseModel):
     transcript: str

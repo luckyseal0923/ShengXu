@@ -20,6 +20,166 @@ if (!deviceOption) {
   $("rememberHint").textContent = "請透過 HTTPS 開啟聲緒，才能記住此裝置。";
 }
 
+const BLOCK = 4 * 1024 * 1024;
+const MAX_FILE = 1024 ** 3;
+let selected = null;
+let sending = null;
+let starting = false;
+let listVersion = 0;
+let listTimer;
+
+function busy() {
+  return !!(timer || starting || sending);
+}
+
+function updateModes() {
+  $("liveMode").disabled = !!sending;
+  $("fileMode").disabled = starting || !!timer;
+  const blocked = !signedIn || signingIn || busy();
+  $("pickFile").disabled = blocked;
+  $("removeFile").disabled = !!sending;
+  $("uploadFile").disabled = blocked || !selected;
+  if (!signedIn && !selected) fileMessage("請先在上方連線，再選擇錄音檔。");
+  else if (signedIn && !selected && !sending && !$("fileStatus").className) fileMessage("");
+}
+
+function switchMode(file) {
+  if (busy()) return;
+  $("liveMode").setAttribute("aria-pressed", String(!file));
+  $("fileMode").setAttribute("aria-pressed", String(file));
+  $("livePanel").hidden = file;
+  $("filePanel").hidden = !file;
+  $("sharedStatus").hidden = true;
+  if (!file) $("preview").pause();
+}
+$("liveMode").onclick = () => switchMode(false);
+$("fileMode").onclick = () => switchMode(true);
+
+function fileMessage(text, kind = "") {
+  $("fileStatus").textContent = text;
+  $("fileStatus").className = kind;
+}
+
+function clearFile() {
+  const preview = $("preview");
+  preview.pause();
+  preview.removeAttribute("src");
+  preview.load();
+  if (selected) URL.revokeObjectURL(selected.url);
+  selected = null;
+  $("audioFile").value = "";
+  $("fileName").textContent = $("fileSize").textContent = "";
+  $("chosen").hidden = $("previewHint").hidden = $("fileProgress").hidden = true;
+  $("fileProgress").value = 0;
+  $("pickFile").hidden = $("formats").hidden = false;
+  $("uploadFile").textContent = "開始上傳";
+  fileMessage("");
+  updateModes();
+}
+
+function fileSize(bytes) {
+  return bytes < 1024 * 1024 ? Math.ceil(bytes / 1024) + " KB" : (bytes / 1024 ** 2).toFixed(1) + " MB";
+}
+
+function newKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function selectRecording(files) {
+  if (!signedIn || busy() || $("filePanel").hidden || !files.length) return;
+  const file = files[0];
+  const count = files.length;
+  clearFile();
+  if (count !== 1) return fileMessage("一次請選擇一份錄音。", "error");
+  if (!/\.(m4a|mp3|wav|aac|flac|ogg|opus|webm)$/i.test(file.name)) {
+    return fileMessage("不支援此副檔名，請選擇上方列出的錄音格式。", "error");
+  }
+  if (!file.size || file.size > MAX_FILE) {
+    return fileMessage(file.size ? "單檔上限 1 GB，請選擇較小的錄音。" : "這是空白檔案，請重新選擇。", "error");
+  }
+  selected = {file, url:URL.createObjectURL(file), key:newKey(), offset:0};
+  $("fileName").textContent = file.name;
+  $("fileSize").textContent = fileSize(file.size);
+  $("chosen").hidden = false;
+  $("pickFile").hidden = $("formats").hidden = true;
+  $("preview").src = selected.url;
+  fileMessage("已選擇檔案，可先試聽。");
+  updateModes();
+}
+
+$("preview").onerror = () => {
+  if (selected) $("previewHint").hidden = false;
+};
+$("pickFile").onclick = () => $("audioFile").click();
+$("audioFile").onchange = event => selectRecording(event.target.files);
+$("removeFile").onclick = clearFile;
+$("pickFile").ondragover = event => {
+  event.preventDefault();
+  if (!$("pickFile").disabled) $("pickFile").classList.add("drag");
+};
+$("pickFile").ondragleave = () => $("pickFile").classList.remove("drag");
+$("pickFile").ondrop = event => {
+  event.preventDefault();
+  $("pickFile").classList.remove("drag");
+  if (!$("pickFile").disabled) selectRecording(event.dataTransfer.files);
+};
+
+$("uploadFile").onclick = async () => {
+  if (!signedIn || signingIn || busy() || !selected) return;
+  const job = selected;
+  const {file, key} = job;
+  const controller = new AbortController();
+  sending = controller;
+  controls();
+  $("preview").pause();
+  $("fileProgress").hidden = false;
+  $("uploadFile").textContent = "上傳中…";
+  try {
+    while (job.offset < file.size) {
+      const end = Math.min(file.size, job.offset + BLOCK);
+      const pct = Math.floor(100 * job.offset / file.size);
+      fileMessage("已上傳 " + pct + "%，請保持頁面開啟。" + (end === file.size ? "傳完後將檢查音檔。" : ""));
+      const path = `/api/uploads/${key}?offset=${job.offset}&size=${file.size}`;
+      const r = await api(path, {
+        method:"PUT", signal:controller.signal,
+        headers:{"X-ShengXu-Filename":encodeURIComponent(file.name), "Content-Type":"application/octet-stream"},
+        body:file.slice(job.offset, end)
+      });
+      const result = await r.json();
+      if (controller !== sending) return;
+      if (result.id !== key || !Number.isInteger(result.received) || result.received < end ||
+          result.received > file.size || result.complete !== (result.received === file.size)) {
+        throw Error("未能確認進度，請重試。");
+      }
+      job.offset = result.received;
+      $("fileProgress").value = Math.floor(100 * job.offset / file.size);
+    }
+    clearFile();
+    fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
+    try { await refresh(); }
+    catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
+  } catch (error) {
+    if (controller !== sending) return;
+    if ([400, 409, 413, 415, 422].includes(error.status)) {
+      clearFile();
+      fileMessage(error.message + "。請重新選擇檔案。", "error");
+    } else {
+      if (error.status === 410) {
+        job.offset = 0;
+        $("fileProgress").value = 0;
+      }
+      $("uploadFile").textContent = "重試上傳";
+      fileMessage((error instanceof TypeError ? "網路或檔案讀取中斷。" : error.message + "。") +
+        "請保留此分頁，確認連線後重試。", "error");
+    }
+  } finally {
+    if (controller === sending) {
+      sending = null;
+      controls();
+    }
+  }
+};
+
 function saveTab(key) {
   tabKey = key || "";
   try {
@@ -29,16 +189,24 @@ function saveTab(key) {
 }
 
 function controls() {
-  const busy = !!timer;
-  $("logout").disabled = busy || signingIn;
-  $("keep").disabled = busy || signingIn;
-  $("start").disabled = !signedIn || busy || signingIn;
-  $("driveConnect").disabled = !signedIn || busy || signingIn;
+  const blocked = busy();
+  updateModes();
+  $("logout").disabled = blocked || signingIn;
+  $("keep").disabled = blocked || signingIn;
+  $("start").disabled = !signedIn || blocked || signingIn;
+  $("driveConnect").disabled = !signedIn || blocked || signingIn;
   for (const id of ["driveRefresh", "refresh", "retry", "summarize"]) $(id).disabled = !signedIn;
 }
 
 function resetLogin(text = "") {
   epoch++;
+  listVersion++;
+  clearTimeout(listTimer);
+  sending?.abort();
+  sending = null;
+  clearFile();
+  $("sharedStatus").hidden = true;
+  $("sharedStatus").textContent = "";
   signedIn = remembered = persistent = false;
   clearTimeout(expiryTimer);
   saveTab("");
@@ -71,7 +239,9 @@ async function api(path, options = {}) {
     if (r.status === 401 && path.split("?")[0] !== "/api/session") {
       resetLogin("連線已過期，請重新登入。");
     }
-    throw Error(typeof info.detail === "string" ? info.detail : "請稍後再試（" + r.status + "）");
+    const error = Error(typeof info.detail === "string" ? info.detail : "請稍後再試（" + r.status + "）");
+    error.status = r.status;
+    throw error;
   }
   return r;
 }
@@ -112,7 +282,7 @@ async function enter(session) {
 }
 
 async function restore() {
-  if (signingIn || timer) return;
+  if (signingIn || busy()) return;
   $("connect").disabled = true;
   try {
     let status = await (await api("/api/session")).json();
@@ -131,7 +301,7 @@ async function restore() {
 async function signIn(event) {
   event.preventDefault();
   const upgrade = event.currentTarget === $("keepSignedIn");
-  if ($("connect").disabled || signingIn || timer || signedIn !== upgrade) return;
+  if ($("connect").disabled || signingIn || busy() || signedIn !== upgrade) return;
   const input = upgrade ? $("confirmToken") : $("token");
   const keep = deviceOption && (upgrade || $("remember").checked);
   signingIn = true;
@@ -192,13 +362,108 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && persistent && !timer &&
       Date.now() - lastCheck > 86400000) void restore();
 });
-function message(t){$("state").textContent=t}
+function message(t) {
+  if ($("livePanel").hidden) {
+    $("sharedStatus").textContent = t;
+    $("sharedStatus").hidden = false;
+  } else $("state").textContent = t;
+}
 function clock(){const n=Math.floor((Date.now()-started)/1000);$("timer").textContent=String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0")}
 async function drain(){if(!signedIn)return;if(draining){await drainTask;return drain()}draining=true;let done;drainTask=new Promise(r=>done=r);try{for(const p of (await all("parts")).sort((a,b)=>a.index-b.index)){try{await api(`/api/meetings/${p.id}/parts/${p.index}`,{method:"PUT",body:p.blob});await del("parts",p.key)}catch(e){message("片段已保存在手機，等待重試："+e.message);return}}for(const s of await all("sessions")){if(s.finished){const remain=(await all("parts")).filter(p=>p.id===s.id);if(remain.length)continue;try{await api(`/api/meetings/${s.id}/finish`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expected:s.expected,mime:s.mime})});await del("sessions",s.id);message("錄音上傳與合併完成。") }catch(e){message("等待完成合併："+e.message)}}}}finally{draining=false;done()}}
-$("start").onclick=async()=>{if(!signedIn)return;let stream;try{$("start").disabled=true;$("logout").disabled=true;if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true}); const m=await (await api("/api/meetings",{method:"POST"})).json();active=m.id;sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active;writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。") }catch(e){stream?.getTracks().forEach(t=>t.stop());controls();message("無法開始："+e.message)}};
+$("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)return;
+  starting = true;
+  const generation = epoch;
+  controls();
+  let stream;
+  try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  if (generation !== epoch) throw Error("登入狀態已變更");
+  const m=await (await api("/api/meetings",{method:"POST"})).json();active=m.id;sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active;writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。") }catch(e){stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
+  finally {starting = false; controls();}
+};
 $("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;recorder.stop();message("正在儲存最後片段…") }};
 $("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>message(e.message))};window.addEventListener("online",()=>drain());
-async function refresh(){const list=await (await api("/api/meetings")).json();if(!signedIn)return;const box=$("meetings");box.replaceChildren();if(!list.length){box.textContent="目前沒有錄音";return}for(const m of list){const row=document.createElement("div");row.className="item";const t=document.createElement("div");t.textContent=`${m.id} · ${m.state==="complete"?"已完成":"錄音中或待補傳"} · ${Object.keys(m.parts).length} 段`;row.append(t);const choose=document.createElement("button");choose.className="small";choose.textContent="選擇此會議";choose.onclick=()=>{$("meetingId").value=m.id};row.append(choose);if(m.state==="complete"){const download=document.createElement("button");download.className="small";download.textContent="下載完整錄音";download.onclick=async()=>{try{const b=await (await api(`/api/meetings/${m.id}/audio`)).blob();const url=URL.createObjectURL(b);const a=document.createElement("a");a.href=url;a.download="shengxu-"+m.id+(m.mime.includes("mp4")?".m4a":m.mime.includes("webm")?".webm":".audio");a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}catch(e){message(e.message)}};row.append(download);const dr=document.createElement("span");dr.className="hint";dr.textContent=" 雲端備份："+({uploaded:"已上傳",uploading:"上傳中",failed:"上傳失敗",not_connected:"尚未連接"}[m.drive?.status]||"待處理");row.append(dr);if(m.drive?.url){const link=document.createElement("a");link.href=m.drive.url;link.textContent=" 開啟 Drive";link.target="_blank";link.rel="noopener noreferrer";row.append(link)}else{const retry=document.createElement("button");retry.className="small";retry.textContent="上傳／重試 Drive";retry.onclick=async()=>{try{await api(`/api/meetings/${m.id}/drive-upload`,{method:"POST"});await refresh()}catch(e){message(e.message)}};row.append(retry)}}box.append(row)}}
+function meetingRow(m) {
+  const row = document.createElement("div");
+  row.className = "item";
+  const imported = m.source === "upload";
+  const badge = document.createElement("span");
+  badge.className = imported ? "badge import" : "badge";
+  badge.textContent = imported ? "上傳錄音檔" : "即時錄音";
+  const title = document.createElement("strong");
+  title.textContent = imported ? m.filename : "會議錄音";
+  const info = document.createElement("div");
+  const date = m.created_at ? new Date(m.created_at * 1000).toLocaleString("zh-TW") + " · " : "";
+  const amount = imported ? fileSize(m.size) : Object.keys(m.parts).length + " 段";
+  info.textContent = date + amount + " · " + (m.state === "complete" ? "已完成" : "錄音中或待補傳");
+  const id = document.createElement("div");
+  id.textContent = m.id;
+  row.append(badge, title, info, id);
+  const choose = document.createElement("button");
+  choose.className = "small";
+  choose.textContent = "選擇此會議";
+  choose.onclick = () => { $("meetingId").value = m.id; };
+  row.append(choose);
+  if (m.state !== "complete") return row;
+  const download = document.createElement("button");
+  download.className = "small";
+  download.textContent = "下載完整錄音";
+  download.onclick = async () => {
+    download.disabled = true;
+    try {
+      const blob = await (await api(`/api/meetings/${m.id}/audio`)).blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const ext = m.mime.includes("mp4") ? ".m4a" : m.mime.includes("webm") ? ".webm" : ".audio";
+      a.download = imported ? m.filename : "shengxu-" + m.id + ext;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { message(e.message); }
+    finally { download.disabled = false; }
+  };
+  row.append(download);
+  const dr = document.createElement("div");
+  const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
+  dr.textContent = "雲端備份：" + (status[m.drive?.status] || "待處理");
+  row.append(dr);
+  if (m.drive?.url) {
+    const link = document.createElement("a");
+    link.href = m.drive.url;
+    link.textContent = " 開啟 Drive";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    dr.append(link);
+  } else {
+    const retry = document.createElement("button");
+    retry.className = "small";
+    retry.textContent = "上傳／重試 Drive";
+    retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        await api(`/api/meetings/${m.id}/drive-upload`, {method:"POST"});
+        await refresh();
+      } catch (e) { message(e.message); }
+      finally { retry.disabled = false; }
+    };
+    dr.append(" ", retry);
+  }
+  return row;
+}
+
+async function refresh(rechecks = 5) {
+  const version = ++listVersion;
+  clearTimeout(listTimer);
+  const list = await (await api("/api/meetings")).json();
+  if (!signedIn || version !== listVersion) return;
+  const box = $("meetings");
+  box.replaceChildren(...list.map(meetingRow));
+  if (!list.length) box.textContent = "目前沒有錄音";
+  if (rechecks && list.some(m => m.drive?.status === "uploading")) {
+    listTimer = setTimeout(() => {
+      if (signedIn) refresh(rechecks - 1).catch(() => {});
+    }, 5000);
+  }
+}
 $("refresh").onclick=()=>refresh().catch(e=>message(e.message));
 $("summarize").onclick=async()=>{try{$("summarize").disabled=true;message("本機 AI 正在整理，請稍候…");const r=await api(`/api/meetings/${encodeURIComponent($("meetingId").value)}/summary`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:$("model").value,transcript:$("transcript").value})});$("summary").value=(await r.json()).summary;message("整理完成，請人工核對。") }catch(e){message("整理失敗："+e.message)}finally{$("summarize").disabled=!signedIn}};
 
@@ -207,7 +472,7 @@ async function driveStatus() {
   try {
     const r = await (await api("/api/drive/status")).json();
     if (!signedIn) return;
-    $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，錄音合併後自動備份。"
+    $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，即時錄音和上傳的音檔都會自動備份。"
       : (r.configured ? "尚未連接 Google Drive。" : "Google Drive 尚未完成系統設定。");
     $("driveConnect").textContent = r.connected ? "重新授權 Google Drive" : "連接 Google Drive";
     $("driveOptions").open = !r.connected;

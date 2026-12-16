@@ -31,3 +31,38 @@ footer {color:#546f68}
 #driveOptions summary, #upgrade summary {color:#205b50; padding:12px 0 2px; font-size:14px; cursor:pointer; font-weight:600}
 #driveOptions[open] summary {padding-bottom:12px}
 #driveRefresh {margin-top:8px}
+
+.capture svg {width:21px; height:21px; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; fill:none}
+.modes {display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:5px; border-radius:15px; background:#edf4ef; margin-bottom:22px}
+.modes button {display:flex; align-items:center; justify-content:center; gap:8px; padding:13px 4px; color:#235b4e; background:transparent; font-size:16px}
+.modes button[aria-pressed="true"] {background:#245c53; color:white; box-shadow:0 2px 5px #123c2c1f}
+.modes button[aria-pressed="false"]:enabled:hover {background:#dfece5}
+.capture button:focus-visible {outline:3px solid #b86c16; outline-offset:2px}
+.capture .hint, #state {color:#516f66}
+.capture .hint:last-child {margin-bottom:0}
+#pickFile {width:100%; display:flex; flex-direction:column; align-items:center; gap:6px; border:1.5px dashed #75a391; padding:24px 10px; background:#f6faf7; color:#1e604d; font-size:17px}
+#pickFile .hint {font-weight:400}
+#pickFile svg {width:36px; height:36px; margin-bottom:6px; color:#397c65; stroke-width:2}
+#pickFile:enabled:hover, #pickFile.drag {background:#e9f5ee; border-color:#245c53}
+#formats {margin:10px 0 14px}
+#chosen {border:1px solid #d7e6df; background:#f7faf8; border-radius:13px; padding:14px}
+#chosen .top {align-items:center; gap:12px}
+#fileName {overflow-wrap:anywhere}
+#removeFile {flex:none; background:white; border:1px solid #d7e6df; font-size:14px}
+#preview, #fileProgress {display:block; width:100%; margin:12px 0 0; accent-color:#276b58}
+#uploadFile {width:100%}
+#fileStatus {font-size:14px; line-height:1.6; color:#245c53; overflow-wrap:anywhere}
+#fileStatus:empty {display:none}
+#fileStatus.error {color:#973e33}
+.item strong {font-size:15px; font-weight:600; color:#203d3a}
+.item .badge {display:inline-block; margin:0 8px 5px 0; padding:3px 9px; color:#215e50}
+.item .import {background:#e8f0fa; color:#315578}
+.item a {color:#1c6350}
+@media(max-width:440px) {
+  .capture {padding:15px}
+  .modes button {font-size:15px; gap:5px}
+  .capture .row button {padding-inline:5px}
+}
+@media(max-width:350px) {
+  .modes button {flex-direction:column; font-size:14px}
+}
