@@ -29,12 +29,14 @@ let listVersion = 0;
 let listTimer;
 
 function busy() {
-  return !!(timer || starting || sending);
+  return !!(timer || starting || sending || simulationRun);
 }
 
 function updateModes() {
-  $("liveMode").disabled = !!sending;
-  $("fileMode").disabled = starting || !!timer;
+  $("simMode").disabled = busy();
+  $("liveMode").disabled = !!sending || !!simulationRun || starting;
+  $("fileMode").disabled = starting || !!timer || !!simulationRun;
+  updateSimControls();
   const blocked = !signedIn || signingIn || busy();
   $("pickFile").disabled = blocked;
   $("removeFile").disabled = !!sending;
@@ -43,11 +45,13 @@ function updateModes() {
   else if (signedIn && !selected && !sending && !$("fileStatus").className) fileMessage("");
 }
 
-function switchMode(file) {
+function switchMode(file, sim = false) {
   if (busy()) return;
-  $("liveMode").setAttribute("aria-pressed", String(!file));
+  $("liveMode").setAttribute("aria-pressed", String(!file && !sim));
   $("fileMode").setAttribute("aria-pressed", String(file));
-  $("livePanel").hidden = file;
+  $("livePanel").hidden = file || sim;
+  $("simMode").setAttribute("aria-pressed", String(sim));
+  $("simPanel").hidden = !sim;
   $("filePanel").hidden = !file;
   $("sharedStatus").hidden = true;
   if (!file) $("preview").pause();
@@ -204,6 +208,7 @@ function resetLogin(text = "") {
   epoch++;
   listVersion++;
   clearTimeout(listTimer);
+  clearSimulation();
   stopStreaming();
   pendingMarks.clear();
   resetSpeech();
@@ -442,21 +447,28 @@ $("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>
 function meetingRow(m) {
   const row = document.createElement("div");
   row.className = "item";
-  const imported = m.source === "upload";
+  const practice = m.source === "simulation";
+  const imported = m.source === "upload" || practice;
   const badge = document.createElement("span");
   badge.className = imported ? "badge import" : "badge";
-  badge.textContent = imported ? "上傳錄音檔" : "即時錄音";
+  badge.textContent = practice ? (m.mode === "replay" ? "模擬 · 省額度" : "模擬 · 串流") : m.practice ? "練習音檔" : imported ? "上傳錄音檔" : "即時錄音";
   const title = document.createElement("strong");
   title.textContent = imported ? m.filename : "會議錄音";
   const info = document.createElement("div");
   const date = m.created_at ? new Date(m.created_at * 1000).toLocaleString("zh-TW") + " · " : "";
   const amount = imported ? fileSize(m.size) : Object.keys(m.parts).length + " 段";
-  info.textContent = date + amount + " · " + (m.state === "complete" ? "已完成" : "錄音中或待補傳");
+  info.textContent = date + amount + " · " + (m.state === "complete" ? "已完成" : practice ? (m.state === "stopped" ? "提前結束" : "模擬中或未結束") : "錄音中或待補傳");
   const id = document.createElement("div");
   id.textContent = m.id;
   row.append(badge, title, info, id);
-  speechRow(m, row);
+  const canChoose = !busy() || simulationRun?.finished;
+  if (!simulationRun || canChoose || simulationRun.meeting?.id === m.id) speechRow(m, row);
+  if (practice && m.state === "simulating" && canChoose) {
+    row.append(smallButton("結束未完成的模擬",()=>closeInterrupted(m)));
+  }
   if (m.state !== "complete") return row;
+  if (canChoose) row.append(smallButton("用此音檔模擬", () => chooseSaved(m.id)));
+  if (practice) return row;
   const download = document.createElement("button");
   download.className = "small";
   download.textContent = "下載完整錄音";
@@ -477,7 +489,7 @@ function meetingRow(m) {
   row.append(download);
   const dr = document.createElement("div");
   const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
-  dr.textContent = "雲端備份：" + (status[m.drive?.status] || "待處理");
+  dr.textContent = "雲端備份：" + (status[m.drive?.status] || (m.practice ? "練習音檔不自動備份" : "待處理"));
   row.append(dr);
   if (m.drive?.url) {
     const link = document.createElement("a");
@@ -508,11 +520,12 @@ async function refresh(rechecks = 5) {
   clearTimeout(listTimer);
   const list = await (await api("/api/meetings")).json();
   if (!signedIn || version !== listVersion) return;
+  loadSimList(list);
   const box = $("meetings");
   box.replaceChildren(...list.map(meetingRow));
   if (!list.length) box.textContent = "目前沒有錄音";
   const shown = list.find(m => m.id === speechId);
-  if (shown && speechVersion !== speechStamp(shown)) void watchSpeech(shown, false);
+  if (shown && speechVersion !== speechStamp(shown) && (!simulationRun || simulationRun.meeting?.id === shown.id)) void watchSpeech(shown, false);
   if ((shown?.stream && shown.state === "recording" && !isStreaming(shown.id) && Date.now()/1000 - shown.created_at < 28800) ||
       list.some(m => m.speech?.status === "working" || m.speech?.minutes?.status === "working") ||
       (rechecks > 0 && list.some(m => m.drive?.status === "uploading"))) {
@@ -528,7 +541,7 @@ async function driveStatus() {
   try {
     const r = await (await api("/api/drive/status")).json();
     if (!signedIn) return;
-    $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，即時錄音和上傳的音檔都會自動備份。"
+    $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，即時錄音和一般上傳會自動備份。模擬會議除外。"
       : (r.configured ? "尚未連接 Google Drive。" : "Google Drive 尚未完成系統設定。");
     $("driveConnect").textContent = r.connected ? "重新授權 Google Drive" : "連接 Google Drive";
     $("driveOptions").open = !r.connected;
@@ -589,9 +602,10 @@ const speechPath = id => "/api/meetings/" + id + "/transcription";
 function speechRow(m, row) {
   const state = m.speech?.status || "idle";
   const finished = m.state === "complete";
-  if (!finished && !m.auto_transcribe) return;
+  if (!finished && !m.auto_transcribe && m.source !== "simulation") return;
   const status = document.createElement("div");
-  if (state !== "idle" || m.auto_transcribe) {
+  if (m.state === "stopped") status.textContent = "僅保留已播進度與標記";
+  else if (state !== "idle" || m.auto_transcribe) {
     status.textContent = finished && ["idle","preview","waiting"].includes(state)
       ? "整場轉錄尚未完成" : speechLabels[state];
     if (m.speech?.message && state !== "working") status.textContent += " · " + m.speech.message;
@@ -601,10 +615,11 @@ function speechRow(m, row) {
   if (notesStatus === "complete") status.textContent += finished && state === "complete" ? " · 會後摘要已完成" : " · 暫定摘要已更新";
   if (notesStatus === "failed") status.textContent += " · 摘要待重試";
   row.append(status);
-  if (m.speech?.has_text || state === "complete" || state === "working") {
+  if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
     view.className = "small";
-    view.textContent = notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
+    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看時間標記" :
+      notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
       (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生摘要" : "查看逐字稿");
     view.onclick = () => watchSpeech(m, true);
     row.append(view);
@@ -633,6 +648,7 @@ function speechRow(m, row) {
 }
 
 async function watchSpeech(m, scroll) {
+  if (simulationRun && simulationRun.meeting?.id !== m.id) return;
   const request = ++speechRequest;
   const same = speechId === m.id;
   if (!same) {
@@ -687,6 +703,7 @@ async function watchSpeech(m, scroll) {
     $("speakerNames").hidden = !$("nameFields").childElementCount;
     renderTurns();
     if (isStreaming(m.id)) showPartial();
+    if (m.source === "simulation") refreshSimulationSpeech(m);
   } catch (err) {
     if (request === speechRequest) {
       speechVersion = "";

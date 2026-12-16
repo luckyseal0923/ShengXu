@@ -1,11 +1,11 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-live2"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-sim1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
     <h1>聲緒 <span>ShengXu</span></h1>
-    <p>即時錄下會議，或上傳已有的錄音檔。兩種方式都能備份到 Google Drive。</p>
+    <p>即時記錄會議、上傳錄音，或用音檔練習標記與整理。</p>
     <nav aria-label="網站資訊">
       <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
@@ -44,6 +44,10 @@
     <button type="button" id="fileMode" aria-controls="filePanel" aria-pressed="false">
       <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
       上傳錄音檔
+    </button>
+    <button type="button" id="simMode" aria-controls="simPanel" aria-pressed="false">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>
+      模擬即時會議
     </button>
   </div>
   <div id="livePanel">
@@ -86,6 +90,55 @@
     <button type="button" id="uploadFile" disabled>開始上傳</button>
     <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。已連接 Google Drive 時會自動備份。請勿上傳病人資料或未經授權的錄音。</p>
   </div>
+  <div id="simPanel" hidden>
+    <div class="top"><h2>模擬即時會議</h2><span class="badge">不用麥克風</span></div>
+    <div id="simSetup">
+      <label for="simSource">選擇已儲存的錄音</label>
+      <select id="simSource"><option value="">請選擇錄音</option></select>
+      <input type="file" id="simFile" accept=".m4a,.mp3,.wav,.aac,.flac,.ogg,.opus,.webm,audio/*" hidden>
+      <button id="simPick" class="secondary" type="button">或從裝置選擇音檔</button>
+      <p id="simName" class="hint"></p>
+      <fieldset id="simWays">
+        <legend>模擬方式</legend>
+        <label><input type="radio" name="practice" value="replay" id="simReplay" checked>
+          <span><strong>省額度重播</strong><small>逐句顯示已有的完整逐字稿，不呼叫 Deepgram。</small></span>
+        </label>
+        <label><input type="radio" name="practice" value="stream" id="simStream">
+          <span><strong>真實串流</strong><small>播放時送 Deepgram，結束時再轉錄整份原檔，兩次都會使用額度。</small></span>
+        </label>
+      </fieldset>
+      <label class="remember"><input id="simGemini" type="checkbox">用 Gemini 整理這次模擬</label>
+      <p id="simGemHint" class="hint">依音檔時間每約 5 分鐘送出已播放的逐字稿、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。</p>
+      <p class="hint">新音檔會儲存於聲緒，限 1 GB、8 小時以內。模擬另存紀錄，保留原會議，不自動備份至 Drive。請保持分頁開啟，僅使用已獲授權且不含病人或機密資料的音檔。</p>
+    </div>
+    <div id="simDeck">
+      <audio id="simPlayer" preload="metadata" playsinline></audio>
+      <strong id="simNow">尚未選擇音檔</strong>
+      <div class="sim-clock"><span id="simTime">00:00:00</span><span id="simLength">--:--:--</span></div>
+      <progress id="simProgress" value="0" max="1" aria-label="模擬播放進度"></progress>
+      <div class="speed" role="group" aria-label="播放速度">
+        <button type="button" data-rate="0.5" aria-pressed="false">0.5×</button>
+        <button type="button" data-rate="1" aria-pressed="true">1×</button>
+        <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
+        <button type="button" data-rate="2" aria-pressed="false">2×</button>
+      </div>
+    </div>
+    <p id="simStatus" class="hint" role="status"></p>
+    <button type="button" id="simBegin" disabled>開始模擬</button>
+    <div id="simRun" hidden>
+      <div class="row">
+        <button type="button" id="simToggle">暫停</button>
+        <button type="button" id="simEnd" class="stop">結束模擬</button>
+      </div>
+      <div id="simDecision" hidden>
+        <p class="hint" id="simEndHint"></p>
+        <div class="row">
+          <button type="button" id="simSave" class="small">只保留已播進度</button>
+          <button type="button" id="simFinish">完成整場核對</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <p class="hint" id="sharedStatus" role="status" hidden></p>
 </section>
 <section class="card backup" id="backup" hidden>
@@ -96,7 +149,7 @@
     <p class="drive-notice">聲緒會核對你的 Google 電子郵件地址，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
     <button id="driveConnect" class="secondary" disabled>連接 Google Drive</button>
     <button id="driveRefresh" class="small" disabled>更新連線狀態</button>
-    <p class="hint">連接後，會自動備份完成的即時錄音和上傳的錄音檔，伺服器仍保留原檔。登出聲緒後，備份設定仍會保留。</p>
+    <p class="hint">連接後會自動備份即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
   </details>
 </section>
 <section class="card"><div class="top"><h2>錄音清單</h2><button disabled id="refresh" class="small">重新整理</button></div><div id="meetings" class="hint">連線後顯示紀錄</div></section>
@@ -150,4 +203,4 @@
   </div>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-live2"></script><script src="/static/live.js?v=20261216-live2"></script></body></html>
+</main><script src="/static/app.js?v=20261216-sim1"></script><script src="/static/live.js?v=20261216-sim1"></script><script src="/static/simulation.js?v=20261216-sim1"></script></body></html>

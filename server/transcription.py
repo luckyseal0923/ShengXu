@@ -117,6 +117,16 @@ def commit_stream(d, turns):
         return len(state["turns"]), state["updated"]
 
 
+def snapshot_replay(d, turns, names, final):
+    with _guard:
+        state = load(d)
+        if final or len(turns) != len(state["turns"]):
+            state.update(turns=turns, names=names, final=final, updated=time.time(),
+                         status="complete" if final else "preview", message="")
+            save(d, state)
+        return state
+
+
 def status(d):
     with _guard:
         data = load(d)

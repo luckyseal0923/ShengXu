@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, uploads, transcription, gemini, minutes, live, marks
+from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -155,17 +155,36 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
 
 
 @app.put("/api/uploads/{key}")
-async def import_recording(key: str, offset: int, size: int, request: Incoming):
+async def import_recording(key: str, offset: int, size: int, request: Incoming, practice: bool = False):
     auth(request)
     name = uploads.filename(request.headers.get("x-shengxu-filename", ""))
     data = await uploads.chunk(request, key, offset, size)
     try:
-        received, created = await run_in_threadpool(uploads.save, DATA, key, name, offset, size, data)
+        received, created = await run_in_threadpool(uploads.save, DATA, key, name, offset, size, data, practice)
     except OSError:
         raise HTTPException(503, "伺服器無法儲存檔案，請確認剩餘空間再重試")
-    if created:
+    if created and not practice:
         await run_in_threadpool(queue_drive_upload, key)
     return {"id": key, "received": received, "complete": received == size}
+
+
+@app.post("/api/meetings/{meeting}/simulate", status_code=201)
+def simulate(meeting: str, body: simulation.Options, request: Incoming):
+    auth(request)
+    source = folder(meeting)
+    d = DATA / uuid.uuid4().hex
+    with lock:
+        meta, seed = simulation.prepare(source, read(source), d, body)
+        write(d, meta)
+    return {"meeting": meta, "seed": seed}
+
+
+@app.post("/api/meetings/{meeting}/simulate/progress")
+def simulation_progress(meeting: str, body: simulation.Progress, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    with lock:
+        return simulation.advance(d, read(d), body, write)
 
 
 @app.get("/api/meetings")
@@ -176,7 +195,7 @@ def listing(request: Incoming):
         if (d / "meeting.json").is_file():
             m = read(d)
             speech = transcription.brief(d)
-            if speech["status"] != "idle":
+            if speech["status"] != "idle" or speech["marks_version"]:
                 m["speech"] = speech
             items.append(m)
     return sorted(items, key=lambda m: (m.get("created_at", 0), m["id"]), reverse=True)
@@ -215,6 +234,8 @@ def finish(meeting: str, body: Finish, request: Incoming):
     if body.expected < 1 or body.expected > 10001: raise HTTPException(400, "片段數量無效")
     with lock:
         m = read(d)
+        if m.get("source") == "simulation":
+            raise HTTPException(409, "模擬會議請用結束模擬。")
         missing = [i for i in range(body.expected) if str(i) not in m["parts"]]
         if missing: raise HTTPException(409, {"missing": missing})
         if len(m["parts"]) != body.expected: raise HTTPException(409, "片段數量不一致")
@@ -265,6 +286,8 @@ def start_transcription(meeting: str, request: Incoming, summarize: bool = False
         m = read(d)
         if m["state"] != "complete":
             raise HTTPException(409, "請先完成錄音或檔案上傳")
+        if m.get("mode") == "replay":
+            raise HTTPException(409, "省額度重播不呼叫 Deepgram。")
         transcription.enqueue(d, {**m, "auto_minutes": summarize}, retry=True)
     return transcription.brief(d)
 
@@ -318,7 +341,7 @@ async def stream_audio(meeting: str, ws: WebSocket):
 
         def allowed():
             m = read(d)
-            return (m.get("stream") and m.get("auto_transcribe") and m["state"] == "recording"
+            return (m.get("stream") and m.get("auto_transcribe") and m["state"] in ("recording", "simulating")
                     and sessions.lookup(token, device) is not None)
 
         with lock:
@@ -326,7 +349,10 @@ async def stream_audio(meeting: str, ws: WebSocket):
         if not claimed:
             await ws.close(code=1008)
             return
-        await live.relay(ws, d, allowed)
+        if read(d).get("source") == "simulation":
+            await live.relay(ws, d, allowed, playback=simulation.feed)
+        else:
+            await live.relay(ws, d, allowed)
     except Exception:
         # Upstream errors can contain provider headers. Only signal fallback.
         pass
@@ -359,7 +385,7 @@ def queue_drive_upload(meeting):
     d = folder(meeting)
     with lock:
         m = read(d)
-        if m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or meeting in uploading:
+        if m.get("source") == "simulation" or m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or meeting in uploading:
             return
         if not drive.status()["connected"]:
             m["drive"] = {"status": "not_connected"}
@@ -436,6 +462,8 @@ def drive_retry(meeting: str, request: Incoming):
     if not drive.status()["connected"]:
         raise HTTPException(409, "請先連接 Google Drive")
     d = folder(meeting)
+    if read(d).get("source") == "simulation":
+        raise HTTPException(409, "模擬會議不會重複備份。")
     if read(d)["state"] != "complete":
         raise HTTPException(409, "請先完成音檔合併")
     queue_drive_upload(meeting)

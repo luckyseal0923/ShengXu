@@ -295,7 +295,7 @@ async function saveChange(id, mark, remove = false) {
       }
       reportMark(remove ? "已移除標記" : "已儲存「" + mark.tag + "」" + (mark.spans.length > 1 ? " · 共 " + mark.spans.length + " 段" : ""));
     }
-    if (id === capture?.meeting.id && !remove) {
+    if (!simulationRun && id === capture?.meeting.id && !remove) {
       $("streamStatus").textContent = (capture.running ? "即時轉錄" : "分段轉錄") +
         " · 已標記 " + displayClock(mark.spans[0].start) + "「" + mark.tag + "」";
     }
@@ -314,11 +314,12 @@ function retryMarks() {
 }
 window.addEventListener("online",retryMarks);
 $("retry").addEventListener("click",retryMarks);
-$("jumpToStop").onclick = () => $("stop").scrollIntoView({block:"center"});
+$("jumpToStop").onclick = () => $(simulationRun ? "simDeck" : "stop").scrollIntoView({block:"center"});
 $("quickFlag").onclick = () => $("lastFifteen").click();
 $("lastFifteen").onclick = () => {
   if (!capture) return;
-  const end = Math.max(.1,(Date.now()-started)/1000);
+  const end = simulationRun ? $("simPlayer").currentTime : Math.max(.1,(Date.now()-started)/1000);
+  if (end <= 0) return reportMark("開始播放後才能標記。");
   void saveChange(capture.meeting.id,newMark("重點",[{start:Math.max(0,end-15),end}]));
 };
 function applyMark(tag,note = "") {
@@ -348,4 +349,3 @@ $("saveMark").onclick = () => {
   if (!text) return reportMark("請填寫內容。");
   if (editTag) applyMark(editTag,text);
 };
-void restore();

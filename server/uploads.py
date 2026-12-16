@@ -81,11 +81,12 @@ def verify(audio, extension):
         raise HTTPException(503, "暫時無法檢查錄音，請稍後重試")
 
 
-def save(root, key, name, offset, size, data):
+def save(root, key, name, offset, size, data, practice=False):
     stage = root / ".uploads" / key
     final = root / key
     extension = Path(name).suffix.lower()
     with _lock:
+        identity = [name, size] + ([True] if practice else [])
         published = final.exists()
         d = final if published else stage
         audio = d / "recording.original"
@@ -95,7 +96,7 @@ def save(root, key, name, offset, size, data):
             if offset:
                 raise HTTPException(410, "暫存已清除，請從頭上傳")
             d.mkdir(parents=True)
-            (d / "upload.json").write_text(json.dumps([name, size]), encoding="utf-8")
+            (d / "upload.json").write_text(json.dumps(identity), encoding="utf-8")
         info = d / ("meeting.json" if published else "upload.json")
         if not info.exists():
             raise HTTPException(409, "請重新選擇錄音檔")
@@ -103,8 +104,8 @@ def save(root, key, name, offset, size, data):
         if published:
             if meta.get("source") != "upload":
                 raise HTTPException(409, "此編號已使用")
-            meta = [meta["filename"], meta["size"]]
-        if meta != [name, size]:
+            meta = [meta["filename"], meta["size"]] + ([True] if meta.get("practice") else [])
+        if meta != identity:
             raise HTTPException(409, "檔案已變更，請重新選擇")
         received = audio.stat().st_size if audio.exists() else 0
         if received < offset:
@@ -131,6 +132,8 @@ def save(root, key, name, offset, size, data):
         meeting = {"id": key, "source": "upload", "filename": name, "size": size,
                    "created_at": time.time(), "state": "complete", "parts": {},
                    "expected": 0, "mime": MIME[extension], "error": ""}
+        if practice:
+            meeting["practice"] = True
         (d / "meeting.json").write_text(json.dumps(meeting, ensure_ascii=False), encoding="utf-8")
         os.rename(d, final)
         (final / "upload.json").unlink(missing_ok=True)

@@ -16,7 +16,7 @@ URL = "wss://api.deepgram.com/v1/listen?" + urlencode(dict(
 ))
 
 
-async def relay(ws, directory, authorized):
+async def relay(ws, directory, authorized, *, playback=None):
     key = os.environ["DEEPGRAM_API_KEY"].strip()
     async with connect(URL, additional_headers={"Authorization": "Token " + key},
                        open_timeout=8, close_timeout=2, compression=None) as upstream:
@@ -24,6 +24,8 @@ async def relay(ws, directory, authorized):
         start = time.monotonic()
 
         async def upload():
+            if playback:
+                return await playback(ws, upstream, directory, authorized)
             sent = 0
             check_at = start
             while True:
