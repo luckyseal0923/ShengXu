@@ -219,6 +219,8 @@ async function loadAccounts() {
 }
 $("accountPanel").ontoggle=()=>{
   $("accountRows").replaceChildren();
+  if ($("accountPanel").open) void driveStatus();
+  else $("driveOptions").open=false;
   void loadAccounts();
 };
 $("reloadAccounts").onclick=()=>void loadAccounts();

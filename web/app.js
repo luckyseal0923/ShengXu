@@ -677,28 +677,29 @@ $("refresh").onclick=()=>refresh().catch(e=>message(e.message));
 
 
 async function driveStatus() {
-  if (!signedIn || accountOwner!=="shengxu") return;
+  if (!signedIn || accountOwner!=="shengxu" || !$("accountPanel").open) return;
   const version=epoch;
   $("driveStatus").textContent = "正在讀取備份狀態…";
   try {
     const r = await (await api("/api/drive/status")).json();
     if (version!==epoch || !signedIn) return;
-    $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，即時錄音和一般上傳會自動備份。模擬會議除外。"
+    $("driveStatus").textContent = r.connected ? "已連接 " + r.account
       : (r.configured ? "尚未連接 Google Drive。" : "Google Drive 尚未完成系統設定。");
     $("driveConnect").textContent = r.connected ? "重新授權 Google Drive" : "連接 Google Drive";
   } catch {
     if (version===epoch && signedIn) $("driveStatus").textContent = "備份狀態讀取失敗，請稍後更新連線狀態。";
   }
 }
-$("driveOptions").ontoggle = () => {
-  if ($("driveOptions").open) void driveStatus();
-};
 $("driveRefresh").onclick = driveStatus;
 $("driveConnect").onclick = async () => {
+  if (!signedIn || accountOwner!=="shengxu" || !$("accountPanel").open || busy()) return;
+  const version=epoch;
   try {
     const r = await (await api("/api/drive/connect", {method:"POST"})).json();
-    window.location.assign(r.url);
-  } catch (e) { $("driveStatus").textContent = "無法連接：" + e.message; }
+    if (version===epoch && signedIn && $("accountPanel").open) window.location.assign(r.url);
+  } catch (e) {
+    if (version===epoch && signedIn) $("driveStatus").textContent = "無法連接：" + e.message;
+  }
 };
 
 let minutesReady = false;

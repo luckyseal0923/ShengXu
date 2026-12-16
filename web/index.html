@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-storage1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-driveadmin1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -32,16 +32,6 @@
         <button type="button" id="chooseBackup" disabled>讀取中…</button>
         <p class="hint" id="choiceStatus" role="status"></p>
       </section>
-      <div class="backup" id="backup" hidden>
-        <details id="driveOptions">
-          <summary>Google Drive 備份</summary>
-          <p id="driveStatus" class="hint" role="status"></p>
-          <p class="drive-notice">聲緒會核對你的 Google 電子郵件地址，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
-          <button id="driveConnect" class="secondary" disabled>連接 Google Drive</button>
-          <button id="driveRefresh" class="small" disabled>更新連線狀態</button>
-          <p class="hint">連接後會分別備份管理者與已同意使用者的即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
-        </details>
-      </div>
       <button type="button" class="small" id="logout">登出</button>
     </div>
   </details>
@@ -107,7 +97,7 @@
   <summary hidden>管理後台</summary>
   <div class="admin-head">
     <div><h2 id="adminHeading" tabindex="-1">管理後台</h2>
-    <p>審核帳號申請、調整錄音容量及查看雲端備份狀態。</p></div>
+    <p>審核帳號申請、調整錄音容量及管理 Google Drive 備份。</p></div>
     <button class="small" id="reloadAccounts" type="button">重新整理名單</button>
   </div>
   <div class="admin-stats" aria-label="帳號統計">
@@ -116,6 +106,18 @@
     <button type="button" data-filter="disabled"><span>已停用</span><strong id="statDisabled">—</strong></button>
     <div><span>錄音已用空間</span><strong id="statUsed">—</strong></div>
   </div>
+  <section class="backup" id="backup" aria-labelledby="driveHeading" hidden>
+    <details id="driveOptions">
+      <summary id="driveHeading">Google Drive 備份與授權</summary>
+      <p class="drive-notice">聲緒會核對指定的 Google 帳號，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
+      <p class="hint">僅備份管理者及已同意會員的新錄音與一般上傳，依帳號分開存放。伺服器保留原檔，模擬與練習音檔不自動備份。登出不會解除授權。</p>
+      <div class="drive-actions">
+        <button id="driveConnect" type="button" disabled>連接 Google Drive</button>
+        <button id="driveRefresh" type="button" class="small" disabled>更新連線狀態</button>
+      </div>
+    </details>
+    <p id="driveStatus" class="hint" role="status"></p>
+  </section>
   <div class="member-toolbar">
     <h3>帳號管理 <span id="resultCount"></span></h3>
     <input id="accountSearch" type="search" aria-label="搜尋帳號" placeholder="搜尋帳號、姓名或單位" autocomplete="off">
@@ -157,7 +159,7 @@
     <label>檔名簡稱<input id="driveLabel" maxlength="32" autocomplete="off" placeholder="例如 教學小組例會" aria-describedby="backupExample"></label>
     <button type="button" id="useTopic" class="small">帶入會議主題</button>
     <p class="hint" id="backupExample"></p>
-    <p class="hint">採用臺灣的錄音開始或上傳完成時間。留空時省略簡稱。此處只設定檔名，備份開關在「帳號設定」。請勿填入個資。</p>
+    <p class="hint">採用臺灣的錄音開始或上傳完成時間。留空時省略簡稱。設定檔名不會啟用備份。請勿填入個資。</p>
   </details>
   <div id="soundSetup">
     <strong>本場聲音比對</strong> <span class="badge" id="soundBadge">自動啟用</span>
@@ -380,4 +382,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261217-password2"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-password2"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-driveadmin1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

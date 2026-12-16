@@ -71,16 +71,19 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 .device-tools {position:absolute;right:0;top:100%;width:min(320px,calc(100vw - 40px));padding:14px;
   border-radius:14px;border:1px solid #dce9e2;background:white;box-shadow:0 8px 28px #153d3029;
   max-height:75dvh;overflow:auto}
-.device-tools #upgrade, .device-tools .backup {margin-bottom:14px}
+.device-tools #upgrade {margin-bottom:14px}
 #logout {padding:10px 14px;font-size:14px;width:100%}
 @media(max-width:540px) {
   .site-intro {position:relative}
   .site-intro h1 {padding-right:96px}
   #signedIn {position:absolute;right:0;top:0}
 }
-#driveOptions summary, #upgrade summary {color:#205b50; padding:12px 0 2px; font-size:14px; cursor:pointer; font-weight:600}
-#driveOptions[open] summary {padding-bottom:12px}
-#driveRefresh {margin-top:8px}
+#upgrade summary {color:#205b50; padding:12px 0 2px; font-size:14px; cursor:pointer; font-weight:600}
+#accountPanel .backup {background:white;border:1px solid #dce9e2;border-radius:16px;padding:14px clamp(14px,2vw,22px);margin:0 0 24px}
+#accountPanel #driveHeading {font-size:16px;padding-block:6px}
+#driveOptions .drive-notice {margin:8px 0 4px}
+.drive-actions {display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+.drive-actions button {font-size:14px;min-height:42px}
 
 .capture svg {width:21px; height:21px; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; fill:none}
 .modes {display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:5px; border-radius:15px; background:#edf4ef; margin-bottom:22px}

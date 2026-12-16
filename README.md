@@ -136,7 +136,7 @@ bash start-mac.sh 192.168.1.100
 - `GOOGLE_DRIVE_REDIRECT_URI`：聲緒正式 HTTPS 網址加 `/api/drive/callback`，應與 Google Cloud 白名單完全一致。
 - `SHENGXU_DRIVE_ACCOUNT`：使用者指定的 Google 帳號；授權完成後會核對 Google 回傳的已驗證電郵。
 
-需使用 `openid`、`userinfo.email` 和 `drive.file` 授權；只以此權限操作程式建立／選用的 Drive 檔案。管理者登入後，在「帳號設定」展開「Google Drive 備份」，按「連接 Google Drive」並以指定帳號完成 Google 授權。OAuth refresh token 將存於伺服器持久化 `/data/drive-token.json`，容器使用者限制檔案權限；請妥善管理伺服器和備份。授權流程在單一容器進行；目前不適用多副本。
+需使用 `openid`、`userinfo.email` 和 `drive.file` 授權；只以此權限操作程式建立／選用的 Drive 檔案。管理者登入後，在「管理後台」查看連線狀態，展開「Google Drive 備份與授權」，按「連接 Google Drive」並以指定帳號完成 Google 授權。OAuth refresh token 將存於伺服器持久化 `/data/drive-token.json`，容器使用者限制檔案權限；請妥善管理伺服器和備份。授權流程在單一容器進行；目前不適用多副本。
 
 一般帳號預設關閉，須在「帳號設定」確認管理者可以讀取備份並主動開啟，管理帳號沿用原授權。只處理開啟之後開始的新錄音及一般上傳。關閉會停止後續備份與尚未執行的排程，進行中的傳輸可能完成，原有備份保留。手動重試同樣檢查同意時間。符合條件的即時錄音合併或一般上傳音檔檢查完成後，聲緒會把完整錄音備份到 Google Drive，並保留伺服器原檔。聲緒會依專屬標記找到原資料夾，即使你在 Drive 改名也會繼續使用它。找不到原資料夾時，才會建立 `聲緒ShengXu`。
 

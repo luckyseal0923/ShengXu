@@ -825,7 +825,7 @@ def drive_callback(request: Incoming, state: str = "", code: str = "", error: st
             '<meta charset="utf-8"><title>聲緒 · Google Drive</title>'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<script>history.replaceState(null, "", location.pathname)</script>'
-            f'<p>{message}</p><a href="/">返回聲緒</a>',
+            f'<p>{message}</p><a href="/admin">返回聲緒管理後台</a>',
             status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
@@ -844,7 +844,7 @@ def drive_callback(request: Incoming, state: str = "", code: str = "", error: st
         return result(messages.get(exc.stage, "Google 授權未完成。") + f"（階段：{exc.stage}）")
     except Exception:
         return result("聲緒處理授權時發生錯誤，請檢查伺服器紀錄。", 500)
-    return result("Google Drive 已連接。返回聲緒後，系統會自動顯示已連接的帳號。", 200)
+    return result("Google Drive 已連接。返回管理後台即可查看已連接的帳號。", 200)
 
 
 @app.post("/api/meetings/{meeting}/drive-upload")
