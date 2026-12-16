@@ -63,7 +63,7 @@ new ResizeObserver(positionPeopleButton).observe($("turns"));
 new IntersectionObserver(([entry])=>{
   if (entry.isIntersecting) positionPeopleButton();
   rail.classList.toggle("in-view",entry.isIntersecting);
-}).observe($("speechPanel"));
+}).observe($("turns"));
 function focusPerson(key) {
   const person=people.get(key);
   if (!person) return;

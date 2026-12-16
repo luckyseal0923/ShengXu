@@ -400,6 +400,14 @@ def listing(request: Incoming):
                 m["speech"] = speech
             if m["state"] == "complete":
                 m["backup_allowed"] = eligible(m, since)
+                # Queue state does not survive process restarts. Do not replay
+                # any upload without the normal consent checks on retry.
+                if m.get("drive", {}).get("status") == "uploading":
+                    with lock:
+                        if (owner, d.name) not in uploading:
+                            latest = read(d).get("drive", {})
+                            m["drive"] = ({"status": "interrupted"}
+                                          if latest.get("status") == "uploading" else latest)
             items.append(m)
     return sorted(items, key=lambda m: (m.get("created_at", 0), m["id"]), reverse=True)
 

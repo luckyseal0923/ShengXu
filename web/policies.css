@@ -60,3 +60,9 @@ footer {padding: 22px 4px; font-size: 15px}
   header {align-items: flex-start; flex-direction: column; gap: 6px}
   .title svg {display: none}
 }
+
+.contents {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:6px 16px;padding:18px clamp(22px,6vw,62px);border-bottom:1px solid var(--line)}
+.contents a,.back {font-size:15px;font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:4px;padding:6px 0}
+.back {display:inline-block;margin-top:12px}
+section:target h2 {text-decoration:underline;text-decoration-color:#78b69d;text-underline-offset:6px}
+@media(max-width:540px){.contents {gap:2px}.date {font-size:14px}}

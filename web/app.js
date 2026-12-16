@@ -1,13 +1,13 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let recorder = null, active = null, sequence = 0, writes = Promise.resolve(), draining = false, drainTask = null, started = 0, timer = null;
+let recorder = null, draining = false, drainTask = null, started = 0, timer = null;
 
 let dbPromise, accountOwner="", accountUsername="";
 function openRecordingQueue(owner) {
   return new Promise((resolve,reject) => { const r=indexedDB.open(owner==="shengxu" ? "shengxu" : "shengxu-"+owner,1); r.onupgradeneeded=()=>{r.result.createObjectStore("parts",{keyPath:"key"});r.result.createObjectStore("sessions",{keyPath:"id"})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error) });
 }
 async function dbop(store, mode, operation, queue=dbPromise) { const db=await queue; return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode);let result;try{const r=operation(tx.objectStore(store));r.onsuccess=()=>result=r.result;r.onerror=()=>reject(r.error)}catch(e){reject(e)}tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}) }
-const put=(s,v,queue)=>dbop(s,"readwrite",o=>o.put(v),queue); const all=s=>dbop(s,"readonly",o=>o.getAll()); const del=(s,k)=>dbop(s,"readwrite",o=>o.delete(k));
+const put=(s,v,queue)=>dbop(s,"readwrite",o=>o.put(v),queue); const all=(s,q)=>dbop(s,"readonly",o=>o.getAll(),q); const del=(s,k,q)=>dbop(s,"readwrite",o=>o.delete(k),q);
 let signedIn = false, remembered = false, persistent = false, expiryTimer, epoch = 0;
 let lastCheck = 0, signingIn = false;
 let tabKey = "";
@@ -294,6 +294,7 @@ function resetLogin(text = "") {
   $("driveConnect").textContent = "連接 Google Drive";
   $("driveStatus").textContent = "";
   $("driveOptions").open = false;
+  library.clear();
   $("meetings").textContent = "登入後顯示紀錄";
   resetReplacement();
   portal.firstPage();
@@ -494,49 +495,70 @@ function message(t) {
 function clock(){const n=Math.floor((Date.now()-started)/1000);$("timer").textContent=String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0")}
 async function drain() {
   if (!signedIn) return;
+  const generation=epoch;
   if (draining) {
     await drainTask;
-    return drain();
+    if (generation===epoch) return drain();
+    return;
   }
-  const generation=epoch;
-  draining = true;
-  let changed = false, done;
-  drainTask = new Promise(resolve => { done = resolve; });
+  const queue=dbPromise;
+  const failed=new Set();
+  let changed=false, completed=0, done, error="";
+  draining=true;
+  drainTask=new Promise(resolve=>{done=resolve});
   try {
-    for (const part of (await all("parts")).sort((a,b) => a.index - b.index)) {
+    const parts=await all("parts",queue);
+    for (const part of parts.sort((a,b)=>a.index-b.index)) {
       if (generation!==epoch) return;
+      if (failed.has(part.id)) continue;
       try {
-        await api(`/api/meetings/${part.id}/parts/${part.index}?last=${!!part.last}`, {
-          method:"PUT", body:part.blob
-        });
-        await del("parts", part.key);
-        changed = true;
+        await api('/api/meetings/'+part.id+'/parts/'+part.index+'?last='+!!part.last,
+          {method:"PUT",body:part.blob});
+        await del("parts",part.key,queue);
+        changed=true;
       } catch (err) {
+        if (generation!==epoch) return;
+        failed.add(part.id);
         if (err.status===507) void refreshStorage();
-        message("片段已暫存在這台裝置，請勿清除網站資料。"+err.message+" 恢復後按「重試待上傳片段」。");
-        return;
+        error="片段暫存在這台裝置，請勿清除網站資料。"+err.message;
+        // Skip only this meeting unless the connection itself is unavailable.
+        if (err instanceof TypeError) return;
       }
     }
-    for (const session of await all("sessions")) {
+    const sessions=await all("sessions",queue);
+    const waiting=new Set((await all("parts",queue)).map(p=>p.id));
+    for (const session of sessions) {
       if (generation!==epoch) return;
-      if (!session.finished || (await all("parts")).some(p => p.id === session.id)) continue;
-      if (generation!==epoch) return;
+      if (!session.finished || failed.has(session.id) || waiting.has(session.id)) continue;
       try {
-        await api(`/api/meetings/${session.id}/finish`, {
-          method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({expected:session.expected, mime:session.mime})
+        await api('/api/meetings/'+session.id+'/finish',{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({expected:session.expected,mime:session.mime})
         });
-        await del("sessions", session.id);
-        changed = true;
-        message("錄音上傳與合併完成。");
-      } catch (err) { message("等待完成合併：" + err.message); }
+        await del("sessions",session.id,queue);
+        changed=true;
+        completed++;
+      } catch (err) {
+        failed.add(session.id);
+        error="等待完成合併。"+err.message;
+      }
     }
   } finally {
-    draining = false;
+    draining=false;
     done();
-    if (changed && signedIn) void refresh().catch(() => {});
+    if (signedIn && generation===epoch) {
+      if (error) message(error+" 恢復後按「重試待上傳片段」。");
+      else if (completed) message("錄音上傳與合併完成。");
+      if (changed) void refresh().catch(()=>{});
+    }
   }
 }
+
+function warnWhileRecording(event) {
+  event.preventDefault();
+  event.returnValue="";
+}
+
 $("start").onclick = async () => {
   if (!signedIn || signingIn || busy() || $("livePanel").hidden || !speechReady || !minutesReady) return;
   const plan = preflightPlan();
@@ -558,10 +580,57 @@ $("start").onclick = async () => {
   const m = await (await api(`/api/meetings?transcribe=true&summarize=true&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
   resetDriveLabel();
-  active=m.id;
 
   const recordingQueue=dbPromise;
-  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType},recordingQueue);recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data},recordingQueue)).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType},recordingQueue);await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
+  const id=m.id;
+  const current=new MediaRecorder(stream);
+  recorder=current;
+  let sequence=0, writes=Promise.resolve(), saveError=null;
+  await put("sessions",{id,finished:false,mime:current.mimeType},recordingQueue);
+  if (generation!==epoch) throw Error("登入狀態已變更");
+  current.ondataavailable=e=>{
+    if (!e.data.size) return;
+    const index=sequence++, last=current.state==="inactive";
+    writes=writes.then(async()=>{
+      await put("parts",{key:id+":"+index,id,index,last,blob:e.data},recordingQueue);
+      if (generation===epoch) void drain().catch(()=>message("暫存片段讀取失敗，請保留此頁並重試。"));
+    }).catch(err=>{
+      saveError=err;
+      message("儲存失敗，請勿關閉頁面。"+err.message);
+    });
+  };
+  current.onerror=e=>message("錄音發生錯誤，請檢查麥克風。"+(e.error?.message||"未知原因"));
+  current.onstop=async()=>{
+    stopStreaming();
+    stream.getTracks().forEach(t=>t.stop());
+    clearInterval(timer);
+    try {
+      await writes;
+      if (saveError) throw saveError;
+      if (!sequence) throw Error("沒有收到音訊片段");
+      await put("sessions",{id,finished:true,expected:sequence,mime:current.mimeType},recordingQueue);
+      if (generation===epoch) await drain();
+      if (generation===epoch) await refresh();
+    } catch(e) {
+      message("錄音尚未完成，請保留本頁並檢查。"+e.message);
+    } finally {
+      window.removeEventListener("beforeunload",warnWhileRecording);
+      timer=null;
+      controls();
+      $("stop").disabled=true;
+      $("badge").textContent="已停止";
+    }
+  };
+  current.start(300000);
+  window.addEventListener("beforeunload",warnWhileRecording);
+  started=Date.now();
+  clock();
+  timer=setInterval(clock,1000);
+  controls();
+  $("badge").textContent="錄音中";
+  $("start").disabled=true;
+  $("stop").disabled=false;
+  message("錄音中，請保持頁面開啟。約每 5 分鐘保存片段。");
   void watchSpeech(m, false);
   void startStreaming(m, stream, audio);
   } catch(e){if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
@@ -572,6 +641,7 @@ $("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>
 function meetingRow(m) {
   const row = document.createElement("div");
   row.className = "item";
+  row.dataset.id=m.id;
   const practice = m.source === "simulation";
   const imported = m.source === "upload" || practice;
   const badge = document.createElement("span");
@@ -584,15 +654,22 @@ function meetingRow(m) {
   const amount = imported ? fileSize(m.size) : Object.keys(m.parts).length + " 段";
   info.textContent = (imported && m.speech?.topic ? m.filename+" · " : "") + date + amount + " · " + (m.state === "complete" ? "已完成" : practice ? (m.state === "stopped" ? "提前結束" : "模擬中或未結束") : "錄音中或待補傳");
   const id = document.createElement("div");
-  id.textContent = m.id;
-  row.append(badge, title, info, id);
+  id.textContent = "會議編號 "+m.id;
+  const meta=element("div","","recording-meta");
+  const tools=element("div","","recording-tools");
+  const extra=element("details","","recording-extra");
+  extra.dataset.id=m.id;
+  extra.append(element("summary","更多操作"),id);
+  meta.append(badge,title,info);
+  row.append(meta,tools);
+  tools.append(extra);
   const canChoose = !busy() || simulationRun?.finished;
-  if (!simulationRun || canChoose || simulationRun.meeting?.id === m.id) speechRow(m, row);
+  if (!simulationRun || canChoose || simulationRun.meeting?.id === m.id) speechRow(m, meta, tools);
   if (practice && m.state === "simulating" && canChoose) {
-    row.append(smallButton("結束未完成的模擬",()=>closeInterrupted(m)));
+    tools.prepend(smallButton("結束未完成的模擬",()=>closeInterrupted(m)));
   }
   if (m.state !== "complete") return row;
-  if (canChoose) row.append(smallButton("用此音檔模擬", () => chooseSaved(m.id)));
+  if (canChoose) extra.append(smallButton("用此音檔模擬", () => chooseSaved(m.id)));
   if (practice) return row;
   const download = document.createElement("button");
   download.className = "small";
@@ -611,19 +688,21 @@ function meetingRow(m) {
     } catch (e) { message(e.message); }
     finally { download.disabled = false; }
   };
-  row.append(download);
+  extra.append(download);
   if (m.practice) {
-    row.append(element("div","練習音檔不自動備份。","hint"));
+    meta.append(element("div","練習音檔不自動備份。","hint"));
     return row;
   }
   if (!m.backup_allowed && m.drive?.status!=="uploaded") {
-    row.append(element("div","此錄音未納入雲端備份。","hint"));
+    meta.append(element("div","此錄音未納入雲端備份。","hint"));
     return row;
   }
   const dr = document.createElement("div");
-  const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
+  const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接", interrupted:"備份中斷，請重試"};
   dr.textContent = "雲端備份：" + (status[m.drive?.status] || (m.practice ? "練習音檔不自動備份" : "待處理"));
-  row.append(dr);
+  dr.className="backup-line";
+  if (["failed","not_connected","interrupted"].includes(m.drive?.status)) dr.classList.add("needs-attention");
+  meta.append(dr);
   if (m.drive?.name) dr.append(" · "+m.drive.name);
   if (m.drive?.message) dr.append(" · "+m.drive.message);
   if (accountOwner==="shengxu" && m.drive?.url) {
@@ -657,9 +736,7 @@ async function refresh(rechecks = 5) {
   const list = await (await api("/api/meetings")).json();
   if (!signedIn || version !== listVersion) return;
   loadSimList(list);
-  const box = $("meetings");
-  box.replaceChildren(...list.map(meetingRow));
-  if (!list.length) box.textContent = "目前沒有錄音";
+  library.update(list);
   const shown = list.find(m => m.id === speechId);
   if (shown && speechVersion !== speechStamp(shown) && (!simulationRun || simulationRun.meeting?.id === shown.id)) void watchSpeech(shown, false);
   if ((shown?.stream && shown.state === "recording" && !isStreaming(shown.id) && Date.now()/1000 - shown.created_at < 28800) ||
@@ -750,7 +827,7 @@ const speechLabels = {idle:"等待音訊", working:"轉錄中…", preview:"會�
 const speechStamp = m => [m.id, m.state, m.speech?.status, m.speech?.updated, m.speech?.marks_version, m.speech?.minutes?.status, m.speech?.minutes?.updated].join("/");
 const speechPath = id => "/api/meetings/" + id + "/transcription";
 
-function speechRow(m, row) {
+function speechRow(m, row, tools) {
   const state = m.speech?.status || "idle";
   const finished = m.state === "complete";
   if (!finished && !m.auto_transcribe && m.source !== "simulation") return;
@@ -765,15 +842,16 @@ function speechRow(m, row) {
   if (notesStatus === "working") status.textContent += " · 摘要整理中";
   if (notesStatus === "complete") status.textContent += finished && state === "complete" ? " · 會後摘要已完成" : " · 暫定摘要已更新";
   if (notesStatus === "failed") status.textContent += " · 摘要待重試";
+  status.className=state==="failed" || notesStatus==="failed" ? "needs-attention" : "transcript-status";
   row.append(status);
   if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
-    view.className = "small";
+    view.className = "recording-open";
     view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看會議資料與標記" :
       notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
       (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生摘要" : "查看逐字稿");
     view.onclick = () => watchSpeech(m, true);
-    row.append(view);
+    tools.insertBefore(view,tools.lastChild);
   }
   if (!finished || !speechReady || ["working","complete"].includes(state)) return;
   function offer(summarize) {
@@ -792,7 +870,7 @@ function speechRow(m, row) {
       } catch (err) { status.textContent = err.message; }
       finally { start.disabled = false; }
     };
-    row.append(start);
+    tools.insertBefore(start,tools.lastChild);
   }
   if (minutesReady) offer(true);
   offer(false);
@@ -836,7 +914,10 @@ async function watchSpeech(m, scroll) {
     currentSpeech = data;
     if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
-    if (scroll) ($("notesPanel").hidden ? $("speechPanel") : $("notesPanel")).scrollIntoView({block:"start"});
+    if (scroll && !busy()) {
+      $("speechPanel").before($("notesPanel"));
+      library.jump($("notesPanel").hidden ? "speechPanel" : "notesPanel");
+    } else if (scroll) library.jump("speechPanel");
     $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
       (data.status !== "working" && data.message ? data.message : data.final
         ? (data.turns.length ? "點講者代號可命名，請核對發言內容。" : "未辨識到語音。")
@@ -849,6 +930,7 @@ async function watchSpeech(m, scroll) {
     if (request === speechRequest) {
       speechVersion = "";
       $("speechState").textContent = "讀取失敗，請重新整理。" + err.message;
+      if (scroll) library.jump("speechPanel");
     }
   }
 }

@@ -37,9 +37,9 @@ def status(d, speech, *, brief=False):
         data.setdefault("status", "idle")
         if d in _jobs and _jobs[d]["final"] == speech.get("final"):
             data.update(status="working", message="")
-        data["stale"] = bool(data.get("notes") and data.get("version", 0) != _feedback(d)["version"])
         if brief:
             return {"status": data["status"], "updated": data.get("updated")}
+        data["stale"] = bool(data.get("notes") and data.get("version", 0) != _feedback(d)["version"])
         return data
 
 

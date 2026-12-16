@@ -59,6 +59,20 @@ class Accounts(unittest.TestCase):
         self.login(client,name).raise_for_status()
         return url
 
+    def test_interrupted_drive_job_does_not_stay_uploading(self):
+        key=self.admin.post("/api/meetings").json()["id"]
+        d=self.root/key
+        m=self.app.read(d)
+        m.update(state="complete",drive={"status":"uploading"})
+        self.app.write(d,m)
+        def status():
+            return self.admin.get("/api/meetings").json()[0]["drive"]["status"]
+        self.assertEqual(status(),"interrupted")
+        with patch.object(self.app,"uploading",{("shengxu",key)}):
+            self.assertEqual(status(),"uploading")
+        self.assertEqual(self.app.read(d)["drive"]["status"],"uploading")
+        self.queue.assert_not_called()
+
     def test_contacts_required_and_private(self):
         data = dict(password=self.pw,**self.profile)
         for key in self.profile:

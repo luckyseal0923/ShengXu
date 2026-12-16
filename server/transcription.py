@@ -1,5 +1,6 @@
 """Single-process background transcription. No implicit resubmission of old meetings."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -135,13 +136,30 @@ def status(d):
         return data
 
 
+@lru_cache(maxsize=1024)
+def _brief_fields(d, stamp):
+    # speech.json is replaced atomically. Keep only scalar list fields, never
+    # transcript text, speaker names, marks, or the live job state.
+    data = load(d)
+    return (data["status"], data.get("updated"), data.get("message", ""),
+            bool(data["turns"]), data.get("final", False))
+
+
 def brief(d):
-    data = status(d)
+    with _guard:
+        try:
+            stat = (d / "speech.json").stat()
+            stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        except FileNotFoundError:
+            stamp = None
+        status_name, updated, message, has_text, final = _brief_fields(d, stamp)
+        if d in _active:
+            status_name = "working"
     feedback = marks.read(d)
-    return {"status": data["status"], "updated": data.get("updated"),
-            "message": data.get("message", ""), "has_text": bool(data["turns"]),
+    summary = minutes.status(d, {"turns": has_text, "final": final}, brief=True)
+    return {"status": status_name, "updated": updated, "message": message, "has_text": has_text,
             "marks_version": feedback["version"], "topic": feedback.get("plan", {}).get("topic", ""),
-            "minutes": minutes.status(d, data, brief=True)}
+            "minutes": summary}
 
 
 def rename(d, names):

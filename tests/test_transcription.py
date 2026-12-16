@@ -23,6 +23,29 @@ def audio():
     return buf.getvalue()
 
 
+class BriefTests(unittest.TestCase):
+    def test_metadata_cache_respects_owner_file_replacement_and_jobs(self):
+        with tempfile.TemporaryDirectory() as root:
+            a,b=[Path(root)/owner/"same" for owner in ("alice","bob")]
+            for d in (a,b):
+                d.mkdir(parents=True)
+            self.assertFalse(speech.brief(a)["has_text"])
+            speech.save(a,dict(status="preview",turns=[{"text":"測試"}],updated=1,final=False))
+            with patch.object(speech,"load",wraps=speech.load) as load:
+                self.assertTrue(speech.brief(a)["has_text"])
+                self.assertEqual(speech.brief(a)["status"],"preview")
+                self.assertEqual(load.call_count,1)
+            self.assertFalse(speech.brief(b)["has_text"])
+            with patch.object(speech,"_active",{a}):
+                self.assertEqual(speech.brief(a)["status"],"working")
+            speech.save(a,dict(status="complete",turns=[{"text":"測試"}],updated=2,final=True))
+            self.assertEqual(speech.brief(a)["updated"],2)
+            self.assertEqual(speech.brief(a)["status"],"complete")
+            self.assertNotIn("測試",str(speech.brief(a)))
+            (a/"speech.json").unlink()
+            self.assertFalse(speech.brief(a)["has_text"])
+
+
 class SpeechTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

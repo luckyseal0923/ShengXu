@@ -1,0 +1,164 @@
+/* Shared reading and navigation rules. Keep [hidden] authoritative for all modes. */
+body {font-family:system-ui,-apple-system,"Microsoft JhengHei","Noto Sans TC",sans-serif}
+button,input,select,textarea {font-family:inherit}
+button:enabled,summary {cursor:pointer}
+:where(button,a,input,select,textarea,summary):focus-visible {outline:3px solid #ae630c;outline-offset:3px}
+:where(button,.small):enabled:hover {filter:brightness(.95)}
+:where(input,textarea)::placeholder {color:#61736e}
+.hint,.entry-form .hint,.entry-form .entry-note,.entry-form .remember {font-size:14px;line-height:1.65;color:#43635b}
+body[data-screen="work"] main {padding-top:18px}
+.site-intro {align-items:center;gap:16px}
+.site-intro h1 {font-size:26px}
+.site-intro .mark {margin:0;width:45px;height:45px;border-radius:14px;font-size:22px}
+.site-intro .portal-link {display:inline-flex;justify-content:center;align-items:center;gap:7px;min-height:40px;padding:8px 13px;margin:0;text-decoration:none}
+.site-intro #exitAdmin {margin-left:auto}
+#signedIn > summary {padding:10px 6px}
+body[data-screen="admin"] #jumpList {display:none}
+.jump-link {background:transparent;color:#1d6455;text-decoration:underline;text-underline-offset:4px;padding:7px 1px;font-size:14px}
+#jumpList {margin-left:auto;text-decoration:none;padding:9px}
+#jumpList + #openAdmin[hidden] ~ #signedIn {margin-left:0}
+footer nav {display:flex;gap:18px;justify-content:center;margin:8px}
+footer a {font-size:14px;color:#376157}
+#recorderHome,#notesPanel,#speechPanel,#libraryTitle {scroll-margin-top:16px;outline:none}
+#recorderHome:focus-visible,#libraryTitle:focus-visible {outline:2px solid #308770;outline-offset:3px}
+.capture {display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.capture > * {min-width:0}
+.capture .modes {margin:0}
+.capture h2,#libraryTitle,#speechPanel h2,#notesPanel h2 {font-size:20px;letter-spacing:.03em;margin:0}
+.capture .top {align-items:center;gap:8px}
+.capture .badge {font-size:13px}
+#setupColumn {display:contents}
+#livePanel {grid-row:3}
+#prePlan {grid-row:2}
+#setupColumn .voice-plan {margin:0}
+#setupColumn summary {font-size:15px;line-height:1.5;padding:6px 0}
+#setupColumn .plan-note {font-size:13px;color:#953823;margin:4px 0 0;padding:3px 7px;display:block;width:fit-content}
+#setupColumn #soundSetup {margin:0}
+#setupColumn #soundInfo {font-size:14px}
+#setupColumn #myStorage {margin:0}
+.storage-meter {gap:6px 10px;font-size:14px}
+.storage-meter progress {flex:1 1 58px;min-width:50px;max-width:200px;height:13px}
+.record-clock {display:flex;align-items:center;gap:20px;margin:10px 0}
+#timer {font-size:clamp(42px,5vw,60px);font-weight:650;letter-spacing:-.025em;line-height:1.18;font-variant-numeric:tabular-nums}
+.record-clock svg {width:min(38%,184px);height:auto;stroke:#96c7b5;stroke-width:3.5}
+#livePanel:has(#stop:enabled) .record-clock svg {stroke:#247660}
+#livePanel:has(#stop:enabled) #badge {background:#f9e6df;color:#963a2c}
+#smartSummary {font-size:16px;margin:12px 0 6px}
+#smartNotice {margin:0 0 14px;color:#3c5c55}
+#livePanel .row button {font-size:16px;min-height:48px}
+#start:enabled {background:#176d58}
+#stop:disabled,#start:disabled {background:#e9eeec;color:#60716c;opacity:1}
+.recorder-help {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;color:#4c635d;font-size:14px;line-height:1.6;margin-top:10px}
+.recorder-help button {font-size:14px;min-height:36px}
+#state,#sharedStatus {font-size:15px;font-weight:600;overflow-wrap:anywhere}
+#simPanel select {width:100%;min-width:0}
+#simNow,#fileName {overflow-wrap:anywhere}
+#simPanel label,#setupColumn label {font-size:14px}
+#simPanel .sim-clock {font-variant-numeric:tabular-nums}
+@media(min-width:920px) {
+  .capture {grid-template-columns:minmax(0,1.48fr) minmax(320px,1fr);gap:22px 28px;padding:24px;align-items:start}
+  .capture .modes,#sharedStatus {grid-column:1/-1}
+  #livePanel,#filePanel,#simPanel {grid-area:2/1}
+  #setupColumn {display:flex;flex-direction:column;gap:12px;grid-area:2/2;padding-left:24px;border-left:1px solid #dce8e2}
+  #setupColumn #myStorage {margin:4px 0}
+  #livePanel .top {margin-bottom:14px}
+  #setupColumn .voice-plan {border-bottom:1px solid #e0ece6;padding-bottom:9px}
+  #setupColumn #preFields .meeting-refs {grid-template-columns:minmax(0,1fr)}
+}
+.library-bar,.find-recordings,.library-info,#libraryPages,.recording-tools,.result-links {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap
+}
+.library-bar,.library-info {justify-content:space-between}
+.library-info {margin:6px 0 4px;color:#45645b;font-size:14px;line-height:1.5}
+.find-recordings input,.find-recordings select,.find-recordings button {min-height:42px;border-radius:10px;font-size:15px}
+.find-recordings input,.find-recordings select {border:1px solid #bcd4c9;padding:8px 12px;background:#fff;color:#23473e;min-width:0;margin:0}
+.find-recordings input {width:clamp(235px,25vw,410px)}
+.find-recordings select {width:auto}
+#meetings .item {display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,auto);align-items:center;gap:10px 24px;padding:17px 0;font-size:14px;line-height:1.65;color:#49645d;border-top:1px solid #dbe8e1}
+#meetings .item:last-child {padding-bottom:4px}
+#meetings .item strong {font-size:17px;color:#143d34;font-weight:650;vertical-align:middle}
+#meetings .item .badge {vertical-align:middle;margin-bottom:0;font-size:13px;font-weight:550}
+.recording-meta>div:first-of-type {margin-top:4px}
+.transcript-status:empty {display:none}
+.recording-meta :is(.transcript-status,.backup-line) {display:inline;color:#326859}
+.recording-meta .transcript-status:not(:empty)+.backup-line::before {content:" · "}
+.recording-meta .needs-attention {color:#973c24;font-weight:600}
+.recording-tools {justify-content:flex-end;gap:8px;max-width:460px}
+#meetings .item button,.recording-extra summary {padding:9px 12px;min-height:39px;font-size:14px;margin:0;line-height:1.5}
+#meetings .backup-line button {margin-left:5px;padding:5px 9px}
+.recording-extra {font-size:14px;max-width:100%;overflow-wrap:anywhere}
+.recording-extra summary {color:#245c53;font-weight:600;border-radius:10px;background:#edf4ef;width:fit-content}
+.recording-extra[open] {flex-basis:100%;text-align:right}
+.recording-extra[open] summary {margin-left:auto}
+.recording-extra div {margin:8px 0;font-size:13px;font-family:ui-monospace,monospace}
+#meetings .recording-extra button + button {margin-left:6px}
+#libraryPages {justify-content:center;padding-top:16px;border-top:1px solid #dae8e2;font-size:14px}
+#libraryPages button {font-size:14px;padding:10px 17px}
+.result-links {gap:18px;margin-top:6px}
+main:has(#notesPanel[hidden]) [data-jump="notesPanel"] {display:none}
+#notesBody {font-size:17px;line-height:1.8;max-width:78ch}
+#notesPanel h3 {font-size:18px;color:#19584b;margin:20px 0 6px}
+#notesBody .overview {padding:16px 18px;line-height:1.8}
+#notesBody .task {font-size:15px;margin:5px 0}
+#notesBody .source-time {font-size:14px;font-variant-numeric:tabular-nums;min-height:34px}
+#turns .pick {font-size:17px;line-height:1.75}
+#turns .inline-btn {font-size:14px;min-height:36px}
+#turns .person-link {font-size:14px}
+#turns .turn-row {padding-block:10px}
+#speechPanel .hint {color:#42645b}
+@media(max-width:919px) {
+  .find-recordings {flex:1 1 560px}
+  .find-recordings input {flex:1 1 210px}
+  #meetings .item {grid-template-columns:minmax(0,1fr)}
+  .recording-tools {justify-content:flex-start;max-width:none}
+  .recording-extra[open] {text-align:left}
+  .recording-extra[open] summary {margin:0}
+  #smartSummary {margin-top:8px}
+  #setupColumn #myStorage {order:2}
+  #setupColumn #myStorage:has(.near-limit) {grid-row:2}
+  #setupColumn:has(.near-limit) #prePlan {grid-row:auto}
+  #livePanel {padding-bottom:12px;border-bottom:1px solid #dceae4}
+  #sharedStatus {order:3}
+}
+@media(max-width:720px) {
+  body[data-screen="work"] main {padding:14px 10px 35px}
+  body:is([data-screen="work"],[data-screen="admin"]) .site-intro {position:relative;display:flex;flex-wrap:wrap;gap:8px;margin:0 3px 12px}
+  .site-intro .mark {width:36px;height:36px;font-size:18px;border-radius:12px}
+  body:is([data-screen="work"],[data-screen="admin"]) .site-intro {display:grid;grid-template-columns:36px 1fr auto;align-items:center}
+  .site-intro > div {grid-column:2;min-width:0}
+  body .site-intro:has(.portal-link:not([hidden])) #signedIn,body .site-intro #signedIn {position:static;grid-column:3;grid-row:1}
+  body .site-intro:has(.portal-link:not([hidden])) h1,body .site-intro h1 {padding:0}
+  .site-intro #jumpList {grid-area:2/1/3/3;justify-self:start}
+  .site-intro #openAdmin,.site-intro #exitAdmin {grid-area:2/2/3/4;justify-self:end}
+  body .site-intro:has(.portal-link:not([hidden])) #signedIn .device-tools,body .site-intro #signedIn .device-tools {top:40px;z-index:25}
+  body .site-intro #signedIn[open] {z-index:auto}
+  body .site-intro #signedIn:not([open]) .device-tools {display:none}
+  .site-intro h1 {white-space:nowrap}
+  .site-intro:has(.portal-link:not([hidden])) .portal-link {flex:0 1 auto;margin-left:auto}
+  .site-intro .device-tools {width:min(320px,calc(100vw - 48px))}
+  #accountPanel .member-row .hint {font-size:14px}
+  .site-intro h1 {font-size:22px;letter-spacing:.04em}
+  .site-intro h1 span {font-size:14px}
+  #signedIn {position:absolute;right:0;top:0}
+  .site-intro .portal-link {font-size:14px;padding:6px 10px;flex-basis:auto;margin-left:auto}
+  #jumpList {margin-left:0;padding:7px 3px}
+  #library,.capture,#notesPanel {padding:15px}
+  .capture {gap:10px}
+  .capture .modes button {font-size:14px;gap:3px;padding:9px 1px}
+  #smartSummary {font-size:15px}
+  .find-recordings {gap:8px}
+  .find-recordings input {flex-basis:100%;font-size:16px}
+  .find-recordings select {flex:1;font-size:16px}
+  .library-info {font-size:13px}
+  #notesBody {font-size:16px}
+  #turns .pick {font-size:16px}
+  .entry-form input:not([type=checkbox]) {font-size:16px}
+  #turns .inline-btn {min-height:40px}
+}
+@media(max-width:380px) {
+  .capture .modes button {font-size:13px}
+  .site-intro #openAdmin {font-size:13px;padding-inline:6px}
+  .recording-tools {gap:6px}
+  #meetings .item button,.recording-extra summary {padding:8px;font-size:14px}
+  #meetings .item button + button {margin-left:0}
+}
