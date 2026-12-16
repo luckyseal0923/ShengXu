@@ -278,8 +278,10 @@ async function enter(session) {
   controls();
   watchExpiry(session.expires);
   if (!signedIn) return;
-  await Promise.all([driveStatus(), speechSettings(), (async () => {
+  const settings = speechSettings();
+  await Promise.all([driveStatus(), (async () => {
     try { await drain(); } catch { message("暫存片段讀取失敗，請確認瀏覽器允許網站儲存資料。"); }
+    await settings;
     if (signedIn) await refresh().catch(e => message("無法讀取錄音清單：" + e.message));
   })()]);
 }
