@@ -27,6 +27,11 @@ def password_hash(password, salt):
         return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64*1024**2)
 
 
+def validate_new_password(password):
+    if len(password) > 256 or sum("0" <= ch <= "9" for ch in password) < 6:
+        raise ValueError("密碼至少須含 6 個數字（0–9），可加英文字母或符號，最多 256 個字元。")
+
+
 def members_by_email(db, email):
     # Older accounts could share a contact address. Never pick one arbitrarily.
     return db.execute("SELECT id,salt,verifier,status,name FROM members WHERE name=? OR "
@@ -184,8 +189,7 @@ class Sessions:
         email = profile["email"].strip().lower()
         if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
             raise ValueError("請確認 Email 格式。")
-        if len(password) > 256 or sum("0" <= ch <= "9" for ch in password) < 6:
-            raise ValueError("密碼至少須含 6 個數字（0–9），可加英文字母或符號，最多 256 個字元。")
+        validate_new_password(password)
         profile = {**profile, "email": email}
         salt = secrets.token_bytes(16)
         verifier = password_hash(password, salt)
@@ -229,8 +233,9 @@ class Sessions:
                     if temporary:
                         if replacement is None:
                             raise PasswordChangeRequired()
-                        if not 15 <= len(replacement.strip()) <= 256 or replacement == password:
-                            raise ValueError("請設定 15 至 256 字元的新密碼。")
+                        validate_new_password(replacement)
+                        if replacement == password:
+                            raise ValueError("新密碼不可與暫時密碼相同。")
                         new_salt = secrets.token_bytes(16)
                         changed = db.execute("UPDATE administrator SET salt=?, verifier=?, temporary=0 "
                                              "WHERE id=1 AND temporary=1 AND verifier=?",

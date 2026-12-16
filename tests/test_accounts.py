@@ -192,8 +192,8 @@ class Accounts(unittest.TestCase):
 
     def test_owner_transition_preserves_legacy_recordings_and_blocks_old_sessions(self):
         email = "owner@example.org"
-        initial = secrets.token_urlsafe(9)
-        replacement = secrets.token_urlsafe(24)
+        initial = secrets.token_urlsafe(9) + "987654"
+        replacement = "A12!3456"
         prior=self.admin.post("/api/meetings").json()["id"]
         path="/api/meetings/"+prior
         self.admin.put(path+"/parts/0",content=b"sample").raise_for_status()
@@ -210,7 +210,8 @@ class Accounts(unittest.TestCase):
         self.assertEqual(first.json(),{"changeRequired": True})
         self.assertNotIn("set-cookie",first.headers)
         self.assertEqual(self.admin.get("/api/accounts").status_code,401)
-        self.assertEqual(self.admin.post("/api/login",json={**payload,"newPassword":"short"}).status_code,401)
+        for invalid in ("short", "long-password-12345", initial):
+            self.assertEqual(self.admin.post("/api/login",json={**payload,"newPassword":invalid}).status_code,401)
         r=self.admin.post("/api/login?persistent=true",json={**payload,"newPassword":replacement})
         self.assertEqual(r.json()["owner"],"shengxu")
         self.assertEqual(self.admin.get("/api/session").json()["username"],email)

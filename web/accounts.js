@@ -32,17 +32,8 @@ $("register").onsubmit=async event=>{
   event.preventDefault();
   if (signedIn || $("sendApplication").disabled) return;
   const form=event.currentTarget;
+  if (!checkNewPassword(form.elements.namedItem("password"), form.elements.namedItem("repeat"))) return;
   const data=Object.fromEntries(new FormData(form));
-  if ((data.password.match(/[0-9]/g) || []).length < 6) {
-    $("sessionMessage").textContent="密碼至少須含 6 個數字（0–9），可加英文字母或符號。";
-    form.elements.namedItem("password").focus();
-    return;
-  }
-  if (data.password!==data.repeat) {
-    $("sessionMessage").textContent="兩次輸入的密碼不同。";
-    form.elements.namedItem("repeat").focus();
-    return;
-  }
   delete data.repeat;
   $("sendApplication").disabled=$("backLogin").disabled=true;
   $("sessionMessage").textContent="正在送出申請…";

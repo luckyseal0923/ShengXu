@@ -390,6 +390,23 @@ function resetReplacement() {
   $("connect").textContent = "登入";
 }
 
+function checkNewPassword(field, repeat, temporary) {
+  let message;
+  if ((field.value.match(/[0-9]/g) || []).length < 6 || field.value.length > 256) {
+    message = "密碼至少須含 6 個數字（0–9），可加英文字母或符號，最多 256 個字元。";
+  } else if (field.value === temporary) {
+    message = "新密碼不可與暫時密碼相同。";
+  } else if (field.value !== repeat.value) {
+    message = "兩次輸入的密碼不同。";
+    field = repeat;
+  } else {
+    return true;
+  }
+  $("sessionMessage").textContent = message;
+  field.focus();
+  return false;
+}
+
 $("username").oninput = resetReplacement;
 async function signIn(event) {
   event.preventDefault();
@@ -397,11 +414,7 @@ async function signIn(event) {
   if ($("connect").disabled || signingIn || busy() || signedIn !== upgrade) return;
   const input = upgrade ? $("confirmToken") : $("token");
   const changing = !upgrade && !$("replacePassword").hidden;
-  if (changing && ($("replacement").value.trim().length < 15 ||
-      $("replacement").value !== $("repeatReplacement").value)) {
-    $("sessionMessage").textContent = "兩次輸入的新密碼必須相同，且至少 15 個字元。";
-    return;
-  }
+  if (changing && !checkNewPassword($("replacement"), $("repeatReplacement"), input.value)) return;
   const keep = deviceOption && (upgrade || $("remember").checked);
   signingIn = true;
   $("connect").disabled = true;
