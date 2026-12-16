@@ -33,6 +33,7 @@ globalThis.meetingMaterials = (() => {
       return area;
     }
     const terms = field("本場術語",2,1500,"可補充 PICC、跨科照護小組等專有名詞");
+    preview.append(element("p","用頓號或換行分隔，重要的詞放前面。Deepgram 自動採用最多 50 個符合長度與篩選條件的詞，提示另計費。會中儲存後會更新即時辨識。清空術語可停用提示，參考文字仍可供摘要使用。","hint"));
     const text = field("參考文字",6,24000,"可直接貼上文字，或在上傳後刪除不需要的段落");
     const outline = field("建議議程（按下方按鈕才會帶入）",3,8000,"");
     const agenda = $(prefix+"Agenda");
@@ -67,7 +68,7 @@ globalThis.meetingMaterials = (() => {
       update();
     };
     preview.append(copy,clear);
-    box.append(label,element("p","文字型 PDF（前 100 頁）、Word（DOCX）、PowerPoint（PPTX），每份上限 15 MB。聲緒只擷取文字，不保存原檔。校對及摘要會將參考文字和術語送至 Google Gemini。請先移除個資、病人資料與機密。","hint"),message,preview);
+    box.append(label,element("p","文字型 PDF（前 100 頁）、Word（DOCX）、PowerPoint（PPTX），每份上限 15 MB。聲緒不保存原檔。Deepgram 轉錄會參考本場術語，Gemini 校對與摘要會參考文字和術語。請先移除姓名、病人資料與機密。","hint"),message,preview);
     $(prefix+"Fields").append(box);
     file.onchange = async()=>{
       const files = Array.from(file.files);
@@ -148,6 +149,7 @@ globalThis.meetingMaterials = (() => {
       p.terms.value.trim()===(plan.reference_terms || "");
   }
   function sync() {
+    showTermStatus();
     const plan = planOf();
     if (review && (review.id!==speechId || review.final!==!!currentSpeech?.final || !saved())) clearReview();
     $("termReview").hidden = !(minutesReady && currentSpeech?.turns.length && (plan.reference_text || plan.reference_terms));

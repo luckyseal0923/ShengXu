@@ -18,11 +18,27 @@ function isStreaming(id) {
   return capture?.meeting.id === id && capture.running;
 }
 
+function showTermStatus() {
+  const hint = $("liveTermStatus");
+  if (!hint) return;
+  const result = capture?.running && capture.meeting.id === speechId && capture.termStatus;
+  hint.hidden = !result;
+  hint.textContent = !result ? "" : result.ok
+    ? (result.count ? "即時辨識已套用 "+result.count+" 個本場術語" : "即時辨識已清除術語提示")
+    : "術語更新未成功，仍使用 "+result.count+" 個術語。錄音繼續進行。";
+}
+
+function receiveTermStatus(c, data) {
+  c.termStatus = data;
+  showTermStatus();
+}
+
 function closeRelay(c) {
   stopTurnAudio(false);
   c.recentAudio=null;
   stopSoundMatch();
   c.running = false;
+  showTermStatus();
   resetFollow();
   clearInterval(c.guard);
   if (c.node) {
@@ -107,7 +123,8 @@ async function startStreaming(meeting, stream, audio) {
         for (const frame of waiting) ws.send(frame);
         waiting.length = 0;
         $("streamStatus").textContent = "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
-      } else if (data.kind === "turns") receiveTurns(c, data);
+      } else if (data.kind === "keyterms") receiveTermStatus(c,data);
+      else if (data.kind === "turns") receiveTurns(c, data);
       else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
     };
     c.source = audio.createMediaStreamSource(stream);

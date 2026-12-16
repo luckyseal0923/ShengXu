@@ -594,12 +594,15 @@ def save_meeting_note(meeting: str, note: marks.MeetingNote, request: Incoming):
 
 
 @app.put("/api/meetings/{meeting}/speaker-plan")
-def speaker_plan(meeting: str, plan: marks.Plan, version: int, request: Incoming):
+async def speaker_plan(meeting: str, plan: marks.Plan, version: int, request: Incoming):
     owner = auth(request)
+    d = folder(meeting, owner)
     try:
-        return marks.set_plan(folder(meeting, owner), plan, version)
+        saved = await run_in_threadpool(marks.set_plan, d, plan, version)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    live.plan_changed(d)
+    return saved
 
 
 @app.post("/api/meetings/{meeting}/speaker-edits")

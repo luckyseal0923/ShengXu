@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 import requests
 
 from server.audio_slice import RATE
-from server import minutes, segments, marks
+from server import minutes, segments, marks, materials
 
 
 class Problem(Exception):
@@ -29,17 +29,29 @@ def configured():
     return bool(os.getenv("DEEPGRAM_API_KEY", "").strip())
 
 
-def deepgram(path):
+def meeting_keyterms(directory):
+    plan = marks.read(directory).get("plan") or {}
+    return materials.keyterms(plan.get("reference_terms", ""))
+
+
+def deepgram(path, terms=()):
     key = os.getenv("DEEPGRAM_API_KEY", "").strip()
     if not key:
         raise Problem("尚未設定 Deepgram 金鑰。")
     params = dict(model="nova-3", language="zh-TW", smart_format="true",
-                  utterances="true", diarize_model="v2", mip_opt_out="true")
-    url = "https://api.deepgram.com/v1/listen?" + urlencode(params)
+                  utterances="true", diarize_model="v2", mip_opt_out="true", redact_usage="true")
+    if terms:
+        params["keyterm"] = terms
+    url = "https://api.deepgram.com/v1/listen?" + urlencode(params, doseq=True)
     with path.open("rb") as audio, requests.post(
         url, data=audio, allow_redirects=False, timeout=(15, 620),
         headers={"Content-Type": "audio/flac", "Authorization": "Token " + key},
     ) as response:
+        # Retry once without hints only for explicit rejections, never on
+        # timeouts or an ambiguous response to a potentially billable request.
+        if terms and (response.status_code == 414 or
+                      (response.status_code == 400 and "keyterm" in response.text.lower())):
+            return deepgram(path)
         if response.status_code != 200:
             reason = {401: "金鑰無效或已到期", 402: "可用額度不足", 403: "權限不足",
                       429: "請求太頻繁", 400: "音訊或參數不被接受", 504: "處理逾時"}
@@ -66,7 +78,8 @@ def transcribe(directory, count, skip):
             if count:
                 raise Incomplete("片段暫時無法解碼，收到下一段或結束錄音後會再處理。")
             raise Problem("無法解碼完整音檔，請檢查錄音格式及長度（上限 8 小時）。")
-        return int(result.stdout), deepgram(path)
+        terms = meeting_keyterms(directory)
+        return int(result.stdout), deepgram(path, terms) if terms else deepgram(path)
 
 
 def load(d):

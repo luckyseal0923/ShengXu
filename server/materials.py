@@ -1,12 +1,85 @@
 """Read a single PDF or Office document in a short-lived, bounded process."""
 from io import BytesIO
+from collections import Counter
 import json
 import re
 import sys
+import unicodedata
 from zipfile import ZipFile
 
 MAX_TEXT = 24000
 MAX_XML = 16 * 1024 * 1024
+
+# Preserve spaces inside phrases. Never derive provider hints from free-text
+# notes or the document at send time: deleting a suggested term must stick.
+_SPLIT = re.compile(r"[\n\r,;，；、|]+")
+_PRIVATE = re.compile(
+    r"姓名|病人|患者|病歷|床號|身分證|身份證|住址|手機|電話|生日|聯絡人|個案編號|"
+    r"先生|小姐|女士|家屬|個資|密碼|帳號|病床|@|https?://|www\.|"
+    r"patient|password|medical record|(?:\d[\s./-]*){5}|[A-Za-z]\d{9}", re.I)
+_NAME = re.compile(
+    r"[陳林黃張李王吳劉蔡楊許鄭謝郭洪邱曾廖賴徐周葉蘇莊呂江何蕭羅高潘簡朱鍾彭游詹胡施沈余趙盧梁顏柯孫魏戴范方宋鄧杜傅侯曹溫薛丁馬董唐藍石蔣古連馮程湯田邵金白龍萬段雷錢翁饒卓顧嚴蕭龔毛范]\s*[\u4e00-\u9fff]{1,2}(?:醫師|護理師|主任)?$"
+    r"|[A-Z][a-z]+(?: [A-Z][a-z]+){1,3}$")
+_TECHNICAL = re.compile(
+    r"[\u4e00-\u9fff]{2,12}(?:症候群|系統|平台|中心|委員會|小組|團隊|方案|指標|"
+    r"流程|評估|量表|模式|計畫|專案|療法|技術|治療|照護|導管|感染|通路|醫學|學會|指南|訓練|管理)")
+
+
+def candidates(value):
+    seen = set()
+    for item in _SPLIT.split(value):
+        term = clean(unicodedata.normalize("NFKC",item)).strip("「」『』【】")
+        if (not 2 <= len(term) <= 48 or not any(c.isalpha() for c in term)
+                or _PRIVATE.search(term) or (_NAME.fullmatch(term) and term not in ("高血壓","高血脂","高血糖"))
+                or not re.fullmatch(r"[\w .+()/&α-ωΑ-Ω-]+",term)
+                or term.casefold() in seen):
+            continue
+        seen.add(term.casefold())
+        yield term
+
+
+def keyterms(value):
+    # UTF-8 bytes plus a separator per term conservatively budget for 500 tokens.
+    selected, remaining = [], 440
+    for term in candidates(value):
+        cost = len(term.encode("utf-8")) + 1
+        if cost <= remaining:
+            selected.append(term)
+            remaining -= cost
+        if len(selected) == 50:
+            break
+    return selected
+
+
+def suggested_terms(text):
+    # Extract visible candidates only. Do not send source lines to a model.
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9])[A-Za-z]*[A-Z][A-Za-z0-9./+-]{0,27}[A-Z][A-Za-z0-9./+-]{0,12}(?![A-Za-z0-9])"
+        r"|[A-Z][a-z]{2,24}(?= (?:technique|method|protocol|score|scale)\b)"
+        r"|[「『【][^」』】\n]{2,25}[」』】]"
+        r"|周邊置入中心靜脈導管|經周邊靜脈置入中心靜脈導管|中心靜脈導管|周邊靜脈導管|"
+        r"導管相關血流感染|靜脈輸液治療|靜脈輸液|導管照護|血管通路|超音波導引|無菌技術|感染管制")
+    found = []
+    for line in text.splitlines():
+        if _PRIVATE.search(line):
+            continue
+        # Short topic labels and Chinese glosses immediately before acronyms.
+        for part in re.split(r"[，、；：。:;|\t]|[（(](?=[A-Z])", line):
+            label = re.sub(r"^[一二三四五六七八九十0-9.．\s•-]+","",part).strip()
+            if _TECHNICAL.fullmatch(label) and not re.search(r"本次|討論|如何|是否|建議|需要|進行|成立|的",label):
+                found.append(label)
+        for match in pattern.finditer(line):
+            word = match.group().strip("「『【」』】./+-")
+            if not _SPLIT.search(word):
+                found.append(word)
+    # Prefer recurring terms when the meeting has many candidates.
+    ranked = Counter(found).most_common()
+    terms = []
+    for term in candidates("、".join(word for word,_ in ranked)):
+        if len("、".join([*terms,term])) > 1500:
+            break
+        terms.append(term)
+    return "、".join(terms)
 
 
 def clean(text):
@@ -88,10 +161,8 @@ def extract(raw, kind):
     text = "\n".join(lines).strip()
     if not text:
         raise ValueError
-    terms = re.findall(r"(?<![A-Za-z0-9])[A-Z][A-Za-z0-9./+-]{1,29}(?![A-Za-z0-9])|[「『【][^」』】\n]{2,25}[」』】]",text)
-    terms = [t.strip("「『【」』】./+-") for t in terms if re.search(r"[A-Z].*[A-Z]|[「『【]",t)]
     return {"text":text, "outline":"\n".join(dict.fromkeys(headings))[:3000],
-            "terms":"、".join(dict.fromkeys(terms))[:1500], "truncated":truncated}
+            "terms":suggested_terms(text), "truncated":truncated}
 
 
 if __name__ == "__main__":

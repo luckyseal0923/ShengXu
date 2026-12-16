@@ -156,6 +156,7 @@ function simSocket(run) {
       if (run !== simulationRun || run.closing || !c.running) return;
       clearTimeout(c.timeout);
       c.running = false;
+      showTermStatus();
       simAudio.pause();
       if (!c.ready) reject(Error("無法建立 Deepgram 串流，請確認連線。"));
       else {
@@ -174,7 +175,8 @@ function simSocket(run) {
         clearTimeout(c.timeout);
         c.ready = true;
         resolve();
-      } else if (data.kind === "turns") receiveTurns(c,data);
+      } else if (data.kind === "keyterms") receiveTermStatus(c,data);
+      else if (data.kind === "turns") receiveTurns(c,data);
       else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
     };
   });
@@ -290,7 +292,7 @@ function endOptions() {
   $("simToggle").disabled = !!run.lost || simAudio.ended;
   $("simDecision").hidden = false;
   $("simEndHint").textContent = "只保留已播進度會停止後續處理。完成整場核對會" +
-    (run.seed ? "帶入完整逐字稿" : "將完整原檔送 Deepgram 轉錄並計費") +
+    (run.seed ? "帶入完整逐字稿" : "將完整原檔及可用術語送 Deepgram 轉錄並計費") +
     (run.meeting.auto_minutes ? "，並將全稿、會議筆記、會前資料、文件文字、術語和標記送 Gemini 整理" : "") + "，包含尚未播放的部分。";
 }
 async function finishRun(action) {
@@ -374,7 +376,7 @@ $("simBegin").onclick = async () => {
   const terms = [
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
-    mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。" : "",
+    mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。有本場術語時會一併傳送篩選後的詞，術語提示另計費。" : "",
     summarize ? "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
   ].filter(Boolean);
   if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;

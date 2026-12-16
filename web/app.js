@@ -570,7 +570,7 @@ $("start").onclick = async () => {
   if (plan === false) return;
   const match=soundRequested();
   const notices = [
-    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
+    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。有本場術語時會一併傳送篩選後的詞，術語提示另計費。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
   ];
   if (match) notices.push(soundNotice, "聲音比對會暫存最近 3 分鐘的音訊。");
   notices.push("請確認已取得與會者同意，且內容不含病人資料、個資或機密。開始智慧錄音？");
@@ -867,8 +867,9 @@ function speechRow(m, row, tools) {
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
-      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿、會議筆記、會前資料、文件文字、術語及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
-      if (!confirm("確認與會者同意將" + purpose + "？會使用額度，請勿傳送病人資料或機密內容。")) return;
+      const purpose = "完整音訊和篩選後的本場術語送 Deepgram 轉錄" +
+        (summarize ? "，再把逐字稿、會議筆記、會前資料、文件文字、術語及已對應的標記、校正、備註送 Google Gemini 摘要" : "");
+      if (!confirm("確認與會者同意將" + purpose + "？會使用額度，術語提示另計費。請勿傳送病人資料或機密內容。")) return;
       start.disabled = true;
       try {
         if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存會議筆記。");
