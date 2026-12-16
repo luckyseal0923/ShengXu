@@ -100,6 +100,68 @@ class MinutesTests(unittest.TestCase):
         self.assertNotIn("確認教室", self.client.get("/api/meetings").text)
         self.assertEqual(self.transcribe.call_count, 1)
 
+    def test_meeting_note_follows_preview_final_and_manual_updates(self):
+        self.create("?transcribe=true&summarize=true")
+        url = self.base + "/meeting-note"
+        first = {"text":"PICC 試辦範圍\n核對下次追蹤時間", "revision":0}
+        with TestClient(self.client.app) as anon:
+            self.assertEqual(anon.put(url,json=first).status_code,401)
+        self.assertEqual(self.client.put(url,json={**first,"text":"a"*8001}).status_code,422)
+        saved = self.client.put(url,json=first).json()
+        self.assertEqual(saved["note_revision"],1)
+        self.assertEqual(self.client.put(url,json=first).json(),saved)
+        self.assertEqual(self.data()["marks"]["meeting_note"],first["text"])
+        self.assertNotIn("PICC",self.client.get("/api/meetings").text)
+        self.post.assert_not_called()
+
+        def source():
+            return json.loads(self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"])
+        self.client.put(self.base + "/parts/0", content=b"sample").raise_for_status()
+        self.assertFalse(self.data()["minutes"]["final"])
+        self.assertEqual(source()["本場會議筆記"], first["text"])
+        self.assertFalse(source()["紀錄者標記"])
+        self.finish()
+        self.assertTrue(self.data()["minutes"]["final"])
+        self.assertEqual(source()["本場會議筆記"], first["text"])
+        self.assertIsNone(source()["舊暫稿"])
+        self.assertEqual(self.post.call_count,2)
+        self.assertEqual(self.client.put(url,json={"text":"過期分頁", "revision":0}).status_code,409)
+        self.client.put(url,json={"text":"修正後的筆記","revision":1}).raise_for_status()
+        self.assertTrue(self.data()["minutes"]["stale"])
+        self.assertEqual(self.post.call_count,2)
+        self.client.post(self.base+"/minutes").raise_for_status()
+        self.assertFalse(self.data()["minutes"]["stale"])
+        self.assertEqual(source()["本場會議筆記"],"修正後的筆記")
+        self.assertNotIn("PICC",str(source()))
+        self.client.put(url,json={"text":"","revision":2}).raise_for_status()
+        self.assertTrue(self.data()["minutes"]["stale"])
+        self.client.post(self.base+"/minutes").raise_for_status()
+        self.wait()
+        self.assertEqual(source()["本場會議筆記"],"")
+
+    def test_note_change_restarts_preview_from_first_turn_without_overwriting_tags(self):
+        self.create()
+        rows=[turn(i) for i in range(12)]
+        def preview(count):
+            minutes.enqueue(self.path,{"turns":rows[:count],"final":False})
+            self.wait()
+            return json.loads(self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"])
+        preview(6)
+        url = self.base + "/meeting-note"
+        self.client.put(url,json={"text":"特別留意人力","revision":0}).raise_for_status()
+        changed=preview(8)
+        self.assertIsNone(changed["舊暫稿"])
+        self.assertEqual(len(changed["發言（編號、片段、匿名講者、內容）"]),8)
+        later=preview(12)
+        self.assertEqual(later["本場會議筆記"],"特別留意人力")
+        self.assertIsNotNone(later["舊暫稿"])
+        self.assertEqual(later["發言（編號、片段、匿名講者、內容）"][0][0],1)
+        mark={"id":"b"*32,"spans":[{"start":0,"end":1}],"tag":"重點"}
+        self.client.post(self.base+"/marks",json=mark).raise_for_status()
+        result=self.client.put(url,json={"text":"保留標籤","revision":1}).json()
+        self.assertEqual(result["items"][0]["id"],mark["id"])
+        self.assertEqual(result["meeting_note"],"保留標籤")
+
     def test_live_final_is_independent(self):
         self.create("?transcribe=true&summarize=true")
         self.answer(example("暫稿提議不同日期"))

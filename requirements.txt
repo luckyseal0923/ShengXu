@@ -8,3 +8,5 @@ requests>=2.32,<3
 websockets>=14,<18
 numpy>=1.26,<3
 sherpa-onnx==2.0.4
+pypdf>=6,<8
+defusedxml>=0.7,<1

@@ -249,7 +249,7 @@ function saveTab(key) {
 function controls() {
   const blocked = busy();
   updateModes();
-  $("preFields").querySelectorAll("input,textarea").forEach(el=>el.disabled=blocked || !signedIn);
+  $("preFields").querySelectorAll("input,textarea,button").forEach(el=>el.disabled=blocked || !signedIn);
   $("retrySettings").disabled = !signedIn || blocked || signingIn;
   updateSoundOption();
   $("logout").disabled = blocked || signingIn;
@@ -465,6 +465,11 @@ $("upgrade").ontoggle = () => {
 $("logout").onclick = async () => {
   $("logout").disabled = true;
   try {
+    if (meetingNote.dirty() && !await meetingNote.flush() &&
+        !confirm("會議筆記尚未儲存。仍要登出並捨棄未儲存的內容嗎？")) {
+      controls();
+      return;
+    }
     await api("/api/session", {method:"DELETE"});
     if (remembered) notices?.postMessage("forgot");
     resetLogin("已登出。");
@@ -565,7 +570,7 @@ $("start").onclick = async () => {
   if (plan === false) return;
   const match=soundRequested();
   const notices = [
-    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。逐字稿、標記、校正、備註及已填的主題、議程與上次紀錄會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
+    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
   ];
   if (match) notices.push(soundNotice, "聲音比對會暫存最近 3 分鐘的音訊。");
   notices.push("請確認已取得與會者同意，且內容不含病人資料、個資或機密。開始智慧錄音？");
@@ -576,6 +581,7 @@ $("start").onclick = async () => {
   let stream;
   const audio = openAudio();
   try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
   if (generation !== epoch) throw Error("登入狀態已變更");
   const m = await (await api(`/api/meetings?transcribe=true&summarize=true&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
@@ -605,6 +611,7 @@ $("start").onclick = async () => {
     stream.getTracks().forEach(t=>t.stop());
     clearInterval(timer);
     try {
+      if (speechId === id && meetingNote.dirty()) await meetingNote.flush();
       await writes;
       if (saveError) throw saveError;
       if (!sequence) throw Error("沒有收到音訊片段");
@@ -780,6 +787,7 @@ let minutesReady = false;
 let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null, speechRequest = 0;
 
 function resetSpeech() {
+  meetingNote.reset();
   clearPeople();
   speechRequest++;
   speechReady = minutesReady = false;
@@ -859,10 +867,11 @@ function speechRow(m, row, tools) {
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
-      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿、會前參考資料及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
+      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿、會議筆記、會前資料、文件文字、術語及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
       if (!confirm("確認與會者同意將" + purpose + "？會使用額度，請勿傳送病人資料或機密內容。")) return;
       start.disabled = true;
       try {
+        if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存會議筆記。");
         const speech = await (await api(speechPath(m.id) + "?summarize=" + summarize, {method:"POST"})).json();
         if (!signedIn) return;
         await watchSpeech({...m, speech}, true);
@@ -881,6 +890,12 @@ async function watchSpeech(m, scroll) {
   const request = ++speechRequest;
   const same = speechId === m.id;
   if (!same) {
+    if (meetingNote.dirty() && !await meetingNote.flush()) {
+      if (request === speechRequest) $("speechState").textContent = "請先儲存會議筆記，再切換會議。";
+      return;
+    }
+    if (request !== speechRequest || !signedIn) return;
+    meetingNote.reset();
     clearPeople();
     clearMinutes();
     resetMarks();
@@ -912,6 +927,7 @@ async function watchSpeech(m, scroll) {
     }
     adoptMarks(data.marks);
     currentSpeech = data;
+    meetingNote.sync(markData);
     if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
     if (scroll && !busy()) {
@@ -984,7 +1000,7 @@ function renderMinutes(result, meeting) {
   $("notesState").textContent = working
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
-    : stale ? (ready ? "會議資料或標記已變更，下方仍為舊版。請按「更新會議紀錄」。" : "新資料會納入下一次整理。")
+    : stale ? (ready ? "筆記、會議資料或標記已變更。下方仍為舊版，請按「更新會議紀錄」。" : "已儲存的變更會納入下一次整理。")
     : notes ? (ready ? "可直接切換版本，不會重複使用 Gemini 額度。點時間核對原始發言後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
     : ready ? "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。"
     : currentSpeech.final ? "未辨識到語音，沒有送出會議紀錄請求。"
@@ -1103,12 +1119,14 @@ $("speechNotes").onclick = () => {
 
 $("makeNotes").onclick = async () => {
   if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
-      !confirm("確認與會者同意後，將整場逐字稿、會前參考資料、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
+      !confirm("確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;
-  $("notesState").textContent = "正在請 Gemini 產生會議紀錄…";
-  $("notesPanel").scrollIntoView({block:"start"});
   try {
+    if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("會議筆記尚未儲存，請先重試儲存再產生紀錄。");
+    if (generation !== epoch || speechId !== id) return;
+    $("notesState").textContent = "正在請 Gemini 產生會議紀錄…";
+    $("notesPanel").scrollIntoView({block:"start"});
     const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
     if (generation !== epoch || speechId !== id) return;
     currentSpeech.minutes = result;

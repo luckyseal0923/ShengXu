@@ -114,6 +114,55 @@ main:has(#notesPanel[hidden]) [data-jump="notesPanel"] {display:none}
 #turns .person-link {font-size:14px}
 #turns .turn-row {padding-block:10px}
 #speechPanel .hint {color:#42645b}
+.material-box {margin:10px 0 4px;padding:12px 14px;background:#f4f8f6;border:1px solid #dce9e2;border-radius:12px;overflow-wrap:anywhere}
+.material-box label {display:block;margin:0 0 8px}
+.material-box :is(input,textarea) {width:100%;min-width:0;font-weight:400;background:#fff}
+.material-box input[type=file] {padding:8px;font-size:14px}
+.material-box textarea {line-height:1.55;resize:vertical}
+.material-box summary {min-height:36px}
+.material-box [role=status]:not(:empty) {font-weight:650;color:#205c4f}
+#termReview {margin:0 0 12px;overflow-wrap:anywhere}
+#termResults {max-height:42vh;overflow:auto;overscroll-behavior:contain}
+#termResults article {margin-top:8px;padding:12px 14px;border:1px solid #dce9e2;border-radius:12px;background:#f6faf8}
+#termResults p {margin:6px 0;line-height:1.55}
+:is(#termReview,.material-box) button.small {width:auto;margin:4px 6px 4px 0;min-height:38px}
+#termResults button:first-of-type {color:#fff;background:#246951}
+#meetingNotePanel {padding:4px 14px;background:#f2f7f5;border:1px solid #dce9e2;border-radius:12px}
+#meetingNotePanel summary {font-size:16px;padding-block:10px}
+#meetingNoteBadge {font-weight:400;font-size:13px;color:#48675e;margin-left:6px}
+#meetingNote {line-height:1.6;min-height:118px;background:white}
+.note-actions {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.note-actions .hint {margin-right:auto;overflow-wrap:anywhere}
+#meetingNotePanel[data-error] :is(#meetingNoteStatus,#meetingNoteBadge) {color:#a13924}
+#transcriptSide {min-width:0}
+#meetingNotePanel {margin:0 0 10px}
+#meetingNotePanel summary {cursor:pointer}
+@media(min-width:1080px) {
+  #speechPanel:has(#transcriptSide #meetingNotePanel:not([hidden])) {
+    grid-template-columns:minmax(0,1fr) clamp(300px,25vw,380px);gap:18px
+  }
+  #transcriptSide {position:sticky;top:12px;display:flex;flex-direction:column;max-height:min(78dvh,calc(100dvh - 24px));overflow:auto}
+  #meetingNotePanel {flex:none}
+  #transcriptSide #speakerRail {position:static;display:flex;min-height:0}
+  #transcriptSide #speakerNames {width:100%;min-height:240px}
+  #transcriptSide:has(#meetingNotePanel[open]) .people-help {display:none}
+  #transcriptSide #speakerToggle {flex-direction:row;width:100%;gap:10px;padding:10px}
+  #meetingNote {height:clamp(118px,17dvh,220px);max-height:42dvh}
+}
+@media(max-width:1079px) {
+  #meetingNotePanel {position:fixed;z-index:11;left:12px;bottom:max(12px,env(safe-area-inset-bottom));
+    margin:0;box-shadow:0 4px 20px #163d3a29;background:white;max-width:calc(100vw - 24px)}
+  #meetingNotePanel:not(.in-view),#transcriptSide:has(#speakerRail:not([hidden],.folded).in-view) #meetingNotePanel:not([open]) {visibility:hidden}
+  #meetingNotePanel:not([open]) {border-radius:24px}
+  #meetingNotePanel summary {min-height:44px}
+  #meetingNotePanel:not([open]):not([data-error]) #meetingNoteBadge {display:none}
+  #meetingNotePanel[open] {width:min(520px,calc(100vw - 24px));max-height:min(50dvh,var(--note-height,50dvh));overflow:auto;bottom:max(12px,env(safe-area-inset-bottom),var(--note-bottom,0px))}
+  #meetingNotePanel[open] summary {position:sticky;top:0;background:white}
+  #meetingNotePanel[open] ~ #speakerRail.folded {visibility:hidden}
+  #meetingNote {height:17dvh;min-height:88px}
+  #speechPanel:has(#meetingNotePanel:not([hidden])) {padding-bottom:72px}
+  .note-actions button {min-height:40px}
+}
 @media(max-width:919px) {
   .find-recordings {flex:1 1 560px}
   .find-recordings input {flex:1 1 210px}

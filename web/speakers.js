@@ -24,10 +24,11 @@ function readPlan(prefix) {
   const count=$(prefix+"Attendance");
   if (!count.validity.valid) throw Error("出席人數請填 1 至 100,000 的整數或留空。");
   return {attendees:count.value ? Number(count.value) : null, topic:$(prefix+"Topic").value.trim(),
-    agenda:$(prefix+"Agenda").value.trim(), previous_minutes:$(prefix+"Previous").value.trim()};
+    agenda:$(prefix+"Agenda").value.trim(), previous_minutes:$(prefix+"Previous").value.trim(),
+    ...globalThis.meetingMaterials?.read(prefix)};
 }
 function hasMeetingContext(plan) {
-  return !!(plan?.topic || plan?.agenda || plan?.previous_minutes);
+  return !!(plan?.topic || plan?.agenda || plan?.previous_minutes || plan?.reference_text || plan?.reference_terms);
 }
 function displayRole(role) {
   return role.replace(/^手動 ([A-Z]|\d+)$/,"發言者 $1");
@@ -37,6 +38,7 @@ function showPlan(prefix,plan={}) {
   $(prefix+"Topic").value = plan.topic || "";
   $(prefix+"Agenda").value = plan.agenda || "";
   $(prefix+"Previous").value = plan.previous_minutes || "";
+  globalThis.meetingMaterials?.show(prefix,plan);
 }
 function resetPrePlan() {
   showPlan("pre");
@@ -189,11 +191,13 @@ function updateVoiceButtons() {
   $("saveVoice").disabled = $("addRole").disabled = voiceBusy;
 }
 function renderVoicePanel() {
-  const plan = planOf(), stamp = JSON.stringify([plan.attendees,plan.topic,plan.agenda,plan.previous_minutes]);
+  const plan = planOf(), stamp = JSON.stringify([plan.attendees,plan.topic,plan.agenda,plan.previous_minutes,
+    plan.reference_text,plan.reference_terms]);
   if (stamp !== planStamp) {
     showPlan("current",plan);
     planStamp = stamp;
   }
+  globalThis.meetingMaterials?.sync();
   renderVoiceChecks();
   const {used,waiting} = directory;
   const counts = [];

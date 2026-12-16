@@ -14,19 +14,27 @@ class Plan(BaseModel):
     topic: str = Field(default="", max_length=120)
     agenda: str = Field(default="", max_length=8000)
     previous_minutes: str = Field(default="", max_length=8000)
+    reference_text: str = Field(default="", max_length=24000)
+    reference_terms: str = Field(default="", max_length=1500)
     # Keep legacy inputs and the internal roles used for speaker corrections.
     expected: int | None = Field(default=None, ge=1, le=100000)
     roles: list[str] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def validate_plan(self):
-        if not self.topic.isprintable() or any("\x00" in v for v in (self.agenda,self.previous_minutes)):
+        if not self.topic.isprintable() or any("\x00" in v for v in (
+                self.agenda,self.previous_minutes,self.reference_text,self.reference_terms)):
             raise ValueError("請檢查會議主題與參考資料。")
         if (any(not r or len(r) > 40 or not r.isprintable() for r in self.roles)
                 or len(set(self.roles)) != len(self.roles)
                 or (self.expected and self.attendees and self.expected > self.attendees)):
             raise ValueError("請確認出席人數、預計發言人數和角色")
         return self
+
+
+class MeetingNote(BaseModel):
+    text: str = Field(max_length=8000, pattern=r"^[^\x00]*$")
+    revision: int = Field(ge=0)
 
 
 class Span(BaseModel):
@@ -95,10 +103,24 @@ def _save(d, data, *, keep_summary=False):
     return _write(d, data)
 
 
+def set_meeting_note(d, note):
+    # Tagging and speaker changes must not cause a false note-edit conflict.
+    with _guard:
+        data = read(d)
+        if data.get("meeting_note", "") == note.text:
+            return data
+        if note.revision != data.get("note_revision", 0):
+            raise ValueError("另一個分頁已更新會議筆記，請先核對儲存版本。")
+        data["meeting_note"] = note.text
+        data["note_revision"] = note.revision + 1
+        return _save(d, data)
+
+
 def meeting_context(plan):
     # Only these fields may be passed to Gemini, never attendance or speaker names.
     return {label: plan[key] for key, label in (
-        ("topic", "會議主題"), ("agenda", "本次議程"), ("previous_minutes", "上次會議紀錄")
+        ("topic", "會議主題"), ("agenda", "本次議程"), ("previous_minutes", "上次會議紀錄"),
+        ("reference_text", "本次參考文件"), ("reference_terms", "本場術語")
     ) if plan.get(key)}
 
 

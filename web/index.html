@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-minutes1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -149,7 +149,7 @@
   </div>
   <div id="setupColumn">
   <details class="voice-plan" id="prePlan">
-    <summary>會議前資料設定<span class="plan-note">非必填，有助於提升會議紀錄的完整性。</span></summary>
+    <summary>會議前資料設定<span class="plan-note">選填，可上傳 PDF、Word 或 PowerPoint。</span></summary>
     <div id="preFields"></div>
   </details>
   <details class="voice-plan" id="driveNaming" hidden>
@@ -223,7 +223,7 @@
         </label>
       </fieldset>
       <label class="remember"><input id="simGemini" type="checkbox">用 Gemini 整理這次模擬</label>
-      <p id="simGemHint" class="hint">依音檔時間每約 5 分鐘送出已播放的逐字稿、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。</p>
+      <p id="simGemHint" class="hint">依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。</p>
       <p class="hint">新音檔會儲存於聲緒，限 1 GB、8 小時以內。模擬另存紀錄，保留原會議，不自動備份至 Drive。請保持分頁開啟，僅使用已獲授權且不含病人或機密資料的音檔。</p>
     </div>
     <div id="simDeck">
@@ -309,6 +309,11 @@
       <button type="button" class="small" id="updatePlan">儲存設定</button>
       <span id="planMessage" class="hint" role="status"></span>
     </details>
+    <div id="termReview" hidden>
+      <button type="button" class="small" id="reviewTerms">依資料校對逐字稿</button>
+      <span class="hint" id="reviewStatus" role="status"></span>
+      <div id="termResults"></div>
+    </div>
   </div>
   <div id="quickLive" hidden>
     <button class="small" id="quickFlag" type="button">★ 標記剛才 15 秒</button>
@@ -363,6 +368,17 @@
     <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>產生會議紀錄</button>
   </div>
   </div>
+  <div id="transcriptSide">
+  <details id="meetingNotePanel" class="voice-plan" hidden>
+    <summary>會議筆記 <span id="meetingNoteBadge"></span></summary>
+    <p class="hint" id="meetingNoteHelp">筆記自動儲存。Gemini 會對照逐字稿整理分段摘要與會後紀錄。請勿輸入個資或機密。</p>
+    <textarea id="meetingNote" aria-label="本場會議筆記" aria-describedby="meetingNoteHelp" rows="5" maxlength="8000" placeholder="例如：PICC 團隊先在哪個病房試辦？留意後續決議、人力安排和追蹤日期。"></textarea>
+    <div class="note-actions">
+      <span class="hint" id="meetingNoteStatus" role="status"></span>
+      <button type="button" class="small" id="reloadMeetingNote" hidden>載入已儲存版本</button>
+      <button type="button" class="small" id="saveMeetingNote">儲存筆記</button>
+    </div>
+  </details>
   <aside id="speakerRail" aria-label="講者管理" hidden>
     <button id="speakerToggle" type="button" aria-controls="speakerNames" aria-expanded="false" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2M16 5a3 3 0 0 1 0 6M18 14q4 1 4 6"/></svg>
@@ -387,6 +403,7 @@
       </div>
     </section>
   </aside>
+  </div>
 </section>
 <section id="library" class="card" aria-labelledby="libraryTitle">
   <div class="library-bar">
@@ -414,4 +431,4 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/app.js?v=20261217-minutes1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-refs1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261217-refs1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261217-refs1"></script><script src="/static/simulation.js?v=20261217-refs1"></script></body></html>

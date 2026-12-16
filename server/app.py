@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
 from collections import deque
@@ -533,6 +534,63 @@ def transcript(meeting: str, request: Incoming):
     data.update(speaker_names.resolve(speaker_names.read(d),data,data["marks"]))
     data["minutes"] = minutes.status(d, data)
     return data
+
+
+_material_slots = asyncio.Semaphore(2)
+
+
+def _extract_document(raw, kind):
+    # No client-supplied paths, filenames, API keys or persistent uploads.
+    env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","TEMP","TMP","LANG") if k in os.environ}
+    try:
+        result = subprocess.run([sys.executable,"-I","-B",str(ROOT/"server"/"materials.py"),kind],
+                                input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                env=env,timeout=18,check=True)
+        return json.loads(result.stdout)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        raise HTTPException(422,"無法擷取文字。請使用未加密的文字型 PDF、DOCX 或 PPTX，或直接貼上文字。") from None
+
+
+@app.post("/api/meeting-materials")
+async def import_material(request: Incoming, kind: str):
+    auth(request)
+    if kind not in ("pdf","docx","pptx"):
+        raise HTTPException(400,"僅支援 PDF、DOCX 或 PPTX。")
+    if _material_slots.locked():
+        raise HTTPException(429,"正在處理其他文件，請稍後再試。")
+    async with _material_slots:
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw)+len(chunk)>15*1024*1024:
+                raise HTTPException(413,"每份文件上限 15 MB。")
+            raw.extend(chunk)
+        return await run_in_threadpool(_extract_document,bytes(raw),kind)
+
+
+@app.post("/api/meetings/{meeting}/proofread")
+def proofread_meeting(meeting: str, request: Incoming, version: int, final: bool):
+    d = folder(meeting,auth(request))
+    data = marks.read(d)
+    speech = transcription.status(d)
+    if data["version"] != version or bool(speech.get("final")) != final:
+        raise HTTPException(409,"逐字稿或會議資料已變更，請重新讀取後再試。")
+    plan = data.get("plan",{})
+    reference = {k:plan[k] for k in ("reference_text","reference_terms") if plan.get(k)}
+    if not reference or not speech.get("turns"):
+        raise HTTPException(409,"請先儲存參考文字或術語，並等候逐字稿。")
+    try:
+        return gemini.proofread(speech["turns"],reference)
+    except gemini.Problem as exc:
+        raise HTTPException(502,str(exc)) from exc
+
+
+@app.put("/api/meetings/{meeting}/meeting-note")
+def save_meeting_note(meeting: str, note: marks.MeetingNote, request: Incoming):
+    d = folder(meeting, auth(request))
+    try:
+        return marks.set_meeting_note(d, note)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.put("/api/meetings/{meeting}/speaker-plan")

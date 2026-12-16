@@ -83,6 +83,7 @@ def _worker(d):
                 ordinary = [m for m in job["feedback"]["items"] if "edits" not in m]
                 context["marks"] = marks.align(ordinary, job["turns"])
                 context["meeting_context"] = marks.meeting_context(job["feedback"].get("plan", {}))
+                context["meeting_note"] = job["feedback"].get("meeting_note", "")
                 turns = speakers.for_minutes(job, job["feedback"])
                 notes = gemini.summarize(turns, job["final"], context)
                 result["version"] = version

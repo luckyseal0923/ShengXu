@@ -169,6 +169,10 @@ class Accounts(unittest.TestCase):
         self.a.post(path+"/finish",json={"expected":1}).raise_for_status()
         self.assertEqual(self.a.get(path+"/audio").content,b"private")
         self.assertEqual(self.b.get("/api/meetings").json(),[])
+        self.a.put(path+"/meeting-note",json={"text":"私人筆記","revision":0}).raise_for_status()
+        for other in (self.b,self.admin):
+            self.assertEqual(other.put(path+"/meeting-note",json={"text":"不同帳號","revision":1}).status_code,404)
+        self.assertEqual(self.a.get(path+"/transcription").json()["marks"]["meeting_note"],"私人筆記")
         self.assertEqual(self.a.get("/api/meetings/"+original).status_code,404)
         self.assertEqual([m["id"] for m in self.admin.get("/api/meetings").json()],[original])
         for suffix in ("","/audio","/transcription","/turn-audio/1?start=0&end=8000"):

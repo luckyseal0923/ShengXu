@@ -291,7 +291,7 @@ function endOptions() {
   $("simDecision").hidden = false;
   $("simEndHint").textContent = "只保留已播進度會停止後續處理。完成整場核對會" +
     (run.seed ? "帶入完整逐字稿" : "將完整原檔送 Deepgram 轉錄並計費") +
-    (run.meeting.auto_minutes ? "，並將全稿和標記送 Gemini 整理" : "") + "，包含尚未播放的部分。";
+    (run.meeting.auto_minutes ? "，並將全稿、會議筆記、會前資料、文件文字、術語和標記送 Gemini 整理" : "") + "，包含尚未播放的部分。";
 }
 async function finishRun(action) {
   stopTurnAudio(false);
@@ -303,6 +303,8 @@ async function finishRun(action) {
   buttons.forEach(b=>b.disabled=true);
   simMessage("正在保存模擬結果…");
   try {
+    if (meetingNote.dirty()) await meetingNote.flush();
+    simCheck(run);
     const m = await savePlayback(run,action);
     simCheck(run);
     run.finished = true;
@@ -373,7 +375,7 @@ $("simBegin").onclick = async () => {
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。" : "",
-    summarize ? "逐字稿、會前參考資料、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
+    summarize ? "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
   ].filter(Boolean);
   if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;
   const run = simulationRun = {write:Promise.resolve(), abort:new AbortController(), saved:0, sent:0, ping:0};
@@ -381,6 +383,8 @@ $("simBegin").onclick = async () => {
   $("simBegin").textContent = "準備中…";
   $("simGemini").checked = summarize;
   try {
+    if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
+    simCheck(run);
     simMessage("讀取音檔，請保持分頁開啟。");
     const blob = file ? file.file : await (await api("/api/meetings/"+saved.id+"/audio",{signal:run.abort.signal})).blob();
     simCheck(run);

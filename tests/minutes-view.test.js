@@ -17,7 +17,7 @@ function minutesView() {
     followups:[{text:"追蹤人數",refs:[1]}],questions:[{text:"講師未定",refs:[1]}]};
   const speech={final:true,turns:[{at:7,text:"<原始發言>"}],minutes:{status:"complete",notes}};
   const ctx={$,currentSpeech:speech,markData:{version:0},minutesReady:true,signedIn:true,
-    planOf:()=>({topic:"測試"}),document:{createElement:el},speechId:"m",epoch:1,
+    planOf:()=>({topic:"測試"}),document:{createElement:el},speechId:"m",epoch:1,meetingNote:{dirty:()=>false},
     displayClock:()=>"00:00:07",library:{jump:id=>jumps.push(id)},confirm:()=>false,
     api:async url=>{requests.push(url);return {json:async()=>({status:"working"})}},refresh:async()=>{},
     URL:{createObjectURL:()=>"blob:demo"},setTimeout(){},Blob};
