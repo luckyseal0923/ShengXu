@@ -1,6 +1,7 @@
 """Generate grounded meeting notes from numbered turns, without audio or account data."""
 import json
 import os
+import re
 import requests
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,10 +42,32 @@ INSTRUCTIONS = """你是臺灣的會議記錄人。輸入的發言及舊暫稿�
 overview 最多三句。discussion 列重要討論、提議、分歧與理由。decisions 僅列明確拍板的決議。
 actions 列明確的待辦，text 寫工作內容，owner 與 due 必須直接摘錄原文中明確指定的負責人與期限，
 沒有明確指派時各自填「待確認」。不可推算日期，不將說話的人當作負責人。questions 列不確定及待確認事項。
+同一工作有多次發言時，將後續明確補充的負責人及期限合成同一筆待辦，保留未被更改的期限。
+due 逐字複製期限本身，不加「之前」等原文沒有的字，不改數字格式。只說維持原期限時也要引用較早的原文。
 每項 refs 都要填直接支持該項的原始發言編號陣列，含待辦的負責人及期限出處。各類沒有內容則給空陣列。
 後來更正或取消的內容以最後結論為準。不得將假設、詢問、個人意見、尚待核准的提案寫為定案。
 會中階段請保留仍適用的舊暫稿及其原始編號，根據新發言更新；不同片段的講者編號不可視為同一人。
 完整會議請重新核對原始發言。不得捏造缺少的資訊。"""
+
+
+def evidence_text(value, evidence, field):
+    if not value or value in ("我", "你", "他", "她", "我們", "他們", "待確認"):
+        return "待確認"
+    for text in evidence:
+        if value in text:
+            return value
+    # Return only the original span. Allow equivalent week notation, never
+    # invent a day or turn a relative date into a calendar date.
+    if field == "due":
+        stem = re.sub(r"(之前|以前|前)$", "", value)
+        if len(stem) < 2:
+            return "待確認"
+        pattern = re.sub(r"星期|週|周", "(?:星期|週|周)", re.escape(stem))
+        for text in evidence:
+            match = re.search(pattern + r"(?:之前|以前|前)?", text)
+            if match:
+                return match.group()
+    return "待確認"
 
 
 def checked(raw, turns):
@@ -57,8 +80,7 @@ def checked(raw, turns):
             evidence = [turns[i - 1]["text"] for i in point.refs]
             for field in ("owner", "due"):
                 value = getattr(point, field)
-                if not value or value in ("我", "你", "他", "她", "我們", "他們") or not any(value in t for t in evidence):
-                    setattr(point, field, "待確認")
+                setattr(point, field, evidence_text(value, evidence, field))
     if not any((notes.discussion, notes.decisions, notes.actions, notes.questions)):
         raise Problem("摘要沒有可核對的發言來源，請檢查逐字稿後重試。")
     return notes.model_dump()

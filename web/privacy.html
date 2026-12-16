@@ -43,7 +43,8 @@
           <li><strong>登入識別碼</strong>在伺服器以雜湊值保存。一般登入與舊版 30 天登入依原期限失效。永久登入的識別碼沒有固定到期日，會保留到你登出或管理者清除。單獨清除 Cookie 不會通知伺服器撤銷識別碼。</li>
         <li><strong>聲緒伺服器</strong>會保存會議編號、音訊片段、完整錄音、上傳檔名、建立時間、大小、檔案格式、校驗值及備份狀態，供你下載、檢查完整性和重試備份。</li>
           <li><strong>選用雲端轉錄</strong>勾選自動轉錄後，聲緒會將新增音訊分段傳給 Deepgram，會後再送完整音訊。已完成的錄音只有在你選擇轉錄並確認後才會另行送出。聲緒會設定退出模型改善計畫，在伺服器保存逐字稿、時間、發言者標記及你填寫的姓名。另外填寫的姓名不會送往 Deepgram。詳見 <a href="https://developers.deepgram.com/trust-security/your-data" rel="noreferrer">Deepgram 資料處理說明</a>。</li>
-          <li><strong>文字整理</strong>由你主動送出逐字稿。若伺服器已配置本機模型，聲緒會將文字交由該模型處理，成功後保存逐字稿和摘要。這些文字不會隨錄音自動上傳到 Drive。</li>
+          <li><strong>選用 Gemini 摘要</strong>勾選自動整理後，聲緒會將本場新增的逐字稿、必要前文、匿名講者編號及上次暫稿傳給 Google Gemini，會後再傳完整逐字稿。手動選擇「轉錄並摘要」或「產生會議摘要」並確認後，會送出該場逐字稿。摘要存於聲緒伺服器，可下載，不自動備份至 Drive。摘要請求不含音檔或另填的姓名，但發言可能包含個資，送出前請取得授權並排除敏感內容。詳見 <a href="https://aistudio.google.com/docs/terms" rel="noreferrer">Gemini 服務條款</a>。</li>
+          <li><strong>本機文字整理</strong>由你主動送出逐字稿。若伺服器已配置本機模型，聲緒會將文字交由該模型處理，成功後保存逐字稿和摘要。這些文字不會隨錄音自動上傳到 Drive。</li>
         </ul>
       </section>
       <section id="google">

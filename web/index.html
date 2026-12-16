@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-dg1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-notes1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -52,6 +52,10 @@
     <p id="state" role="status">準備好後，開始記錄你的討論。</p>
     <label class="remember"><input type="checkbox" id="autoSpeech" disabled aria-describedby="speechHint">自動轉錄這場會議</label>
     <p id="speechHint" class="hint">登入後可查看 Deepgram 設定。</p>
+    <div class="notes-choice">
+      <label class="remember"><input type="checkbox" id="autoMinutes" disabled aria-describedby="minutesHint">用 Gemini 自動整理這場會議</label>
+      <p id="minutesHint" class="hint">登入後可查看設定。</p>
+    </div>
     <div class="row"><button disabled id="start">● 開始錄音</button><button id="stop" class="stop" disabled>■ 結束錄音</button></div>
     <button disabled id="retry" class="secondary">重試待上傳片段</button>
     <p class="hint">每約 5 分鐘保存一次。Safari 鎖屏或切換 App 可能中斷錄音，正式使用前請先測試。</p>
@@ -91,6 +95,16 @@
   </details>
 </section>
 <section class="card"><div class="top"><h2>錄音清單</h2><button disabled id="refresh" class="small">重新整理</button></div><div id="meetings" class="hint">連線後顯示紀錄</div></section>
+<section class="card" id="notesPanel" hidden aria-labelledby="notesTitle">
+  <div class="top"><h2 id="notesTitle">會議摘要</h2><span class="badge">Gemini</span></div>
+  <p id="notesMeeting" class="hint"></p>
+  <p id="notesState" role="status" class="hint"></p>
+  <div id="notesBody"></div>
+  <div class="row">
+    <button type="button" id="makeNotes" hidden>產生會議摘要</button>
+    <button type="button" id="downloadNotes" class="small" hidden>下載摘要 TXT</button>
+  </div>
+</section>
 <section class="card" id="speechPanel" hidden>
   <div class="top"><h2>繁中逐字稿</h2><span class="badge">Deepgram · Nova-3</span></div>
   <p class="hint" id="speechTitle"></p>
@@ -109,4 +123,4 @@
 </section>
 <section class="card" id="localAI"><h2>本機 AI 整理</h2><p class="hint">可手動貼上或從逐字稿帶入。整理需另外連接 Ollama，請人工核對決議和待辦。</p><label>會議編號<input id="meetingId" placeholder="選取上方錄音或貼上編號"></label><label>Ollama 模型<input id="model" value="qwen3.5:9b"></label><label>逐字稿<textarea id="transcript" rows="7" placeholder="在此貼上逐字稿"></textarea></label><button disabled id="summarize">整理會議內容</button><label>整理結果<textarea id="summary" rows="8" placeholder="整理結果會顯示在這裡"></textarea></label></section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-dg1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-notes1"></script></body></html>

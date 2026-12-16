@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 import requests
 
 from server.audio_slice import RATE
+from server import minutes
 
 
 class Problem(Exception):
@@ -100,7 +101,8 @@ def status(d):
 def brief(d):
     data = status(d)
     return {"status": data["status"], "updated": data.get("updated"),
-            "message": data.get("message", ""), "has_text": bool(data["turns"])}
+            "message": data.get("message", ""), "has_text": bool(data["turns"]),
+            "minutes": minutes.status(d, data, brief=True)}
 
 
 def rename(d, names):
@@ -125,18 +127,20 @@ def enqueue(d, meeting, *, retry=False):
             count += 1
         if not count:
             return
+    summarize = bool(meeting.get("auto_minutes"))
     with _guard:
         data = load(d)
         if data["final"] or (count and data.get("parts", 0) >= count):
             return
         if d in _active:
-            if d in _pending and _pending[d] != 0:
-                _pending[d] = max(_pending[d], count) if count else 0
+            pending, _ = _pending[d]
+            if pending and (not count or count > pending):
+                _pending[d] = (count, summarize)
             return
         if data["status"] == "failed" and not retry and (count or data.get("failed_final")):
             return
         _active.add(d)
-        _pending[d] = count
+        _pending[d] = (count, summarize)
         _pool.submit(_worker, d)
 
 
@@ -144,7 +148,7 @@ def _worker(d):
     try:
         while True:
             with _guard:
-                count = _pending[d]
+                count, summarize = _pending[d]
                 data = load(d)
             skip = data["samples"] if count else 0
             try:
@@ -164,7 +168,10 @@ def _worker(d):
             with _guard:
                 data["updated"] = time.time()
                 save(d, data)
-                if _pending[d] == count or (_pending[d] and data["status"] == "failed"):
+                pending, _ = _pending[d]
+                if summarize and data["status"] in ("complete", "preview") and pending == count:
+                    minutes.enqueue(d, data)
+                if pending == count or (pending and data["status"] == "failed"):
                     _pending.pop(d)
                     _active.remove(d)
                     return

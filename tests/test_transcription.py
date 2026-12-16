@@ -74,7 +74,7 @@ class SpeechTests(unittest.TestCase):
         self.finish()
         self.assertEqual(self.wait()["status"], "idle")
         os.environ.pop("DEEPGRAM_API_KEY")
-        self.assertEqual(self.client.get("/api/transcription").json(), {"configured": False})
+        self.assertEqual(self.client.get("/api/transcription").json()["configured"], False)
         self.assertEqual(self.client.post(self.url).status_code, 503)
         self.assertEqual(self.client.post("/api/meetings?transcribe=true").status_code, 503)
         self.post.assert_not_called()

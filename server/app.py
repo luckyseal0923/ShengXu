@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, uploads, transcription
+from server import drive, uploads, transcription, gemini, minutes
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -138,14 +138,19 @@ def terms():
 
 
 @app.post("/api/meetings")
-def create(request: Incoming, transcribe: bool = False):
+def create(request: Incoming, transcribe: bool = False, summarize: bool = False):
     auth(request)
+    if summarize and not transcribe:
+        raise HTTPException(400, "請先選擇自動轉錄。")
+    if summarize and not gemini.configured():
+        raise HTTPException(503, "尚未設定 Gemini 金鑰，請取消自動摘要。")
     if transcribe and not transcription.configured():
         raise HTTPException(503, "Deepgram 尚未設定，請取消自動轉錄後再錄音。")
     d = DATA / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
-         "source": "live", "created_at": time.time(), "auto_transcribe": transcribe}
+         "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
+         "auto_minutes": summarize}
     write(d, m); return m
 
 
@@ -235,18 +240,23 @@ def audio(meeting: str, request: Incoming):
 @app.get("/api/transcription")
 def transcription_settings(request: Incoming):
     auth(request)
-    return {"configured": transcription.configured()}
+    return {"configured": transcription.configured(), "gemini": gemini.configured()}
 
 
 @app.get("/api/meetings/{meeting}/transcription")
 def transcript(meeting: str, request: Incoming):
     auth(request)
-    return transcription.status(folder(meeting))
+    d = folder(meeting)
+    data = transcription.status(d)
+    data["minutes"] = minutes.status(d, data)
+    return data
 
 
 @app.post("/api/meetings/{meeting}/transcription", status_code=202)
-def start_transcription(meeting: str, request: Incoming):
+def start_transcription(meeting: str, request: Incoming, summarize: bool = False):
     auth(request)
+    if summarize and not gemini.configured():
+        raise HTTPException(503, "尚未設定 Gemini 金鑰")
     d = folder(meeting)
     if not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram 金鑰")
@@ -254,8 +264,21 @@ def start_transcription(meeting: str, request: Incoming):
         m = read(d)
         if m["state"] != "complete":
             raise HTTPException(409, "請先完成錄音或檔案上傳")
-        transcription.enqueue(d, m, retry=True)
+        transcription.enqueue(d, {**m, "auto_minutes": summarize}, retry=True)
     return transcription.brief(d)
+
+
+@app.post("/api/meetings/{meeting}/minutes", status_code=202)
+def request_minutes(meeting: str, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    if not gemini.configured():
+        raise HTTPException(503, "尚未設定 Gemini 金鑰")
+    data = transcription.status(d)
+    if not data["final"] or not data["turns"]:
+        raise HTTPException(409, "請先完成整場轉錄，並確認有可辨識的語音。")
+    minutes.enqueue(d, data)
+    return minutes.status(d, data)
 
 
 @app.put("/api/meetings/{meeting}/speakers")

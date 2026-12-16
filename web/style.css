@@ -81,3 +81,20 @@ footer {color:#546f68}
 #turns strong {display:block; color:#276b58; font-size:13px; font-variant-numeric:tabular-nums}
 #turns p {margin:0 0 12px; border-bottom:1px solid #e8efeb; padding:0 0 12px}
 #speechActions button {padding-inline:8px}
+
+.notes-choice {padding:10px 13px; background:#f2f7f5; border-radius:12px; margin-bottom:15px}
+.notes-choice .remember {margin:0}
+.notes-choice p {margin:4px 0 0; color:#45625b}
+#notesPanel {scroll-margin-top:14px; overflow-wrap:anywhere}
+#notesPanel h2 {margin:0}
+#notesPanel h3 {margin:16px 0 6px; font-size:15px}
+#notesPanel .row {margin-top:16px}
+#notesState {color:#385e56}
+#notesMeeting {margin:6px 0}
+#notesBody {line-height:1.7; font-size:15px}
+#notesBody .overview {background:#edf6f1; padding:12px 15px; border-left:3px solid #37765f; border-radius:4px 10px 10px 4px}
+#notesBody ul {padding-left:20px; margin:0}
+#notesBody li {margin-bottom:12px}
+#notesBody .task {font-size:14px; font-weight:600; color:#2b6256}
+.source-time {margin:4px 0 0 6px; padding:6px 9px; font-variant-numeric:tabular-nums}
+#turns p:focus {outline:2px solid #347965; outline-offset:-2px; border-radius:8px; padding:8px; background:#eef8ef}
