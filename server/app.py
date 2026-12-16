@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
-from server import voice_model, voice_match
+from server import voice_model, voice_match, speaker_names
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -314,6 +314,7 @@ def transcript(meeting: str, request: Incoming):
     data = transcription.status(d)
     data["marks"] = marks.read(d)
     data.update(speakers.project(data, data["marks"]))
+    data.update(speaker_names.resolve(speaker_names.read(d),data,data["marks"]))
     data["minutes"] = minutes.status(d, data)
     return data
 
@@ -478,6 +479,15 @@ async def stream_audio(meeting: str, ws: WebSocket):
             await ws.close()
         except (RuntimeError, OSError, WebSocketDisconnect):
             pass
+
+
+@app.put("/api/meetings/{meeting}/speaker-name")
+def name_speaker(meeting: str, body: speaker_names.Rename, request: Incoming):
+    auth(request)
+    try:
+        return speaker_names.save(folder(meeting),body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.put("/api/meetings/{meeting}/speakers")

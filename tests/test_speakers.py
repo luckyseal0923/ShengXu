@@ -42,6 +42,62 @@ class Speakers(unittest.TestCase):
         body = dict(id=f"{v:032x}",version=v,refs=refs,target=target,action="assign",final=False)
         return self.client.post(self.base+"/speaker-edits", json={**body,**kw})
 
+    def rename(self, key, name, **kwargs):
+        return self.client.put(self.base+"/speaker-name", json=dict(key=key,name=name,**kwargs))
+
+    def test_preview_names_and_role_do_not_change_transcript_or_feedback(self):
+        role = self.edit([2],"new").json()["marks"]["plan"]["roles"][-1]
+        raw = (self.d/"speech.json").read_bytes()
+        feedback = marks.read(self.d)
+        self.rename("v0","  王老師  ").raise_for_status()
+        self.rename("r3","陳主任",role=role).raise_for_status()
+        data = self.data()
+        self.assertEqual(data["aliases"], {"v0":"王老師","r3":"陳主任"})
+        self.assertEqual(data["aliasRevision"],2)
+        self.assertEqual((self.d/"speech.json").read_bytes(),raw)
+        self.assertEqual(data["marks"],feedback)
+        self.assertNotIn("王老師",str(speakers.for_minutes(data,feedback)))
+        self.assertNotIn("陳主任",str(speakers.for_minutes(data,feedback)))
+        self.post.assert_not_called()
+        self.turns[0]["speaker"] = self.turns[2]["speaker"] = 9
+        self.speech.update(final=True,names={},status="complete")
+        transcription.save(self.d,self.speech)
+        self.assertEqual(self.data()["aliases"],{"d9":"王老師","r3":"陳主任"})
+        self.rename("d9","").raise_for_status()
+        self.assertEqual(self.data()["aliases"]["d9"],"")
+
+    def test_changed_or_ambiguous_speaker_is_not_named_by_number(self):
+        self.rename("v0","林老師").raise_for_status()
+        self.turns[2]["speaker"]=1
+        self.speech.update(final=True,names={},status="complete")
+        transcription.save(self.d,self.speech)
+        self.assertEqual(self.data()["unmappedNames"],["林老師"])
+        self.assertEqual(self.data()["aliases"],{})
+        self.assertEqual(self.rename("v0","李老師").status_code,409)
+
+    def test_validate_name_and_clear_replay_alias(self):
+        self.assertEqual(self.rename("v9","甲").status_code,409)
+        self.assertEqual(self.rename("r1","乙",role="不同角色").status_code,409)
+        self.assertEqual(self.rename("v0","乙\n丙").status_code,409)
+        self.assertEqual(self.rename("v0","名"*41).status_code,422)
+        self.rename("v0","").raise_for_status()
+        self.speech.update(final=True,status="complete")
+        transcription.save(self.d,self.speech)
+        self.assertEqual(self.data()["aliases"]["d0"],"")
+        self.client.headers.clear()
+        self.assertEqual(self.rename("d0","乙").status_code,401)
+
+    def test_ignore_supports_old_and_new_labels(self):
+        entry = dict(id="a"*32,tag="略過",spans=[dict(start=0,end=2)])
+        self.assertEqual(marks.Mark(**entry).tag,"忽略")
+        state=marks.read(self.d)
+        state["items"].append(entry)
+        (self.d/"marks.json").write_text(json.dumps(state),encoding="utf8")
+        self.assertEqual(self.data()["marks"]["items"][0]["tag"],"忽略")
+        self.client.delete(self.base+"/marks/"+entry["id"]).raise_for_status()
+        self.client.post(self.base+"/marks",json={**entry,"tag":"忽略","id":"b"*32}).raise_for_status()
+        self.assertEqual([m["tag"] for m in self.data()["marks"]["items"]],["忽略"])
+
     def test_six_attending_three_speaking(self):
         data=self.data()
         self.assertIsNone(data["marks"]["plan"]["expected"])

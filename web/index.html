@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-unified1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-panel1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -172,6 +172,7 @@
   </div>
 </section>
 <section class="card" id="speechPanel" hidden>
+  <div id="transcriptColumn">
   <div class="top"><h2>繁中逐字稿</h2><span class="badge">Deepgram · Nova-3</span></div>
   <p class="hint" id="speechTitle"></p>
   <p class="hint" id="speechState" role="status"></p>
@@ -196,18 +197,12 @@
       <span id="planMessage" class="hint" role="status"></span>
     </details>
   </div>
-  <div id="speakerNames" hidden>
-    <h3>確認發言者</h3>
-    <div id="nameFields"></div>
-    <button id="saveNames" class="small" type="button">儲存姓名</button>
-    <span id="namesStatus" class="hint" role="status"></span>
-  </div>
   <div id="quickLive" hidden>
     <button class="small" id="quickFlag" type="button">★ 標記剛才 15 秒</button>
     <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
   </div>
   <div id="markTools" hidden>
-    <p class="inline-hint">按「回聽」只播該段。現場錄音請戴耳機，避免再次錄入。講者依序編為 A、B、C，手動新增也沿用同一套編號。每段可直接換講者、加標籤。再點同一個單段標籤可取消。自動校正的講者可直接撤銷。</p>
+    <p class="inline-hint">點講者代號可命名，點發言文字可多選。每段可換講者、加標籤或撤銷自動校正。再點同一個單段標籤可取消。「回聽」只播該段，現場錄音請戴耳機，避免再次錄入。</p>
     <details id="batchTools">
     <summary>多段標記、拆分與 Gemini 建議</summary>
     <div class="mark-top">
@@ -261,6 +256,27 @@
     <button id="downloadText" class="secondary" type="button">下載逐字稿</button>
     <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>用 Gemini 產生摘要</button>
   </div>
+  </div>
+  <aside id="speakerRail" aria-label="講者管理" hidden>
+    <button id="speakerToggle" type="button" aria-controls="speakerNames" aria-expanded="false" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2M16 5a3 3 0 0 1 0 6M18 14q4 1 4 6"/></svg>
+      <span>講者</span><span id="speakerTotal"></span>
+    </button>
+    <section id="speakerNames" aria-labelledby="peopleTitle" hidden>
+      <div class="people-top">
+        <h3 id="peopleTitle">講者管理</h3>
+        <span class="badge" id="peopleCount"></span>
+        <button class="small" id="foldPeople" type="button" aria-label="收合講者管理">收合</button>
+      </div>
+      <div class="people-help">輸入姓名或職稱，整份逐字稿會同步更新。</div>
+      <div id="nameFields"></div>
+      <div class="name-footer">
+        <span id="namesStatus" role="status"></span>
+        <button id="retryNames" class="small" type="button" hidden>重試儲存</button>
+        <p id="unmappedNames" hidden></p>
+      </div>
+    </section>
+  </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-unified1"></script><script src="/static/turn-audio.js?v=20261216-unified1"></script><script src="/static/live.js?v=20261216-unified1"></script><script src="/static/speakers.js?v=20261216-unified1"></script><script src="/static/inline.js?v=20261216-unified1"></script><script src="/static/voice-match.js?v=20261216-unified1"></script><script src="/static/simulation.js?v=20261216-unified1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-panel1"></script><script src="/static/turn-audio.js?v=20261216-panel1"></script><script src="/static/live.js?v=20261216-panel1"></script><script src="/static/speakers.js?v=20261216-panel1"></script><script src="/static/inline.js?v=20261216-panel1"></script><script src="/static/voice-match.js?v=20261216-panel1"></script><script src="/static/speaker-panel.js?v=20261216-panel1"></script><script src="/static/simulation.js?v=20261216-panel1"></script></body></html>

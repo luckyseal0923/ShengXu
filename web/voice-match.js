@@ -53,6 +53,7 @@ function stopSoundMatch(message="") {
   soundStatus(message);
   for (const el of inlineList.querySelectorAll(".sound-result")) el.remove();
   if (redraw && s.id===speechId && currentSpeech) renderTurns();
+  else if (s && s.id===speechId && currentSpeech && directory) renderPeople();
 }
 $("soundStop").onclick=()=>stopSoundMatch("已停止比對。已儲存的講者校正仍保留。");
 window.addEventListener("pagehide",()=>stopSoundMatch());
@@ -62,8 +63,8 @@ function startSoundMatch(meeting) {
   const s=soundSession={id:meeting.id,queue:[],tips:new Map(),pending:new Set(),dismissed:new Set(),refs:[],seen:0,version:-1,ready:false};
   $("soundPanel").hidden=$("soundStop").hidden=$("soundAutoLabel").hidden=false;
   $("soundAuto").checked=true;
-  $("soundAuto").onchange=()=>soundStatus($("soundAuto").checked ?
-    "每位講者滿 3 段有效樣本後，只自動校正高相似的新發言。" : "目前只提示，請核對後再接受。");
+  $("soundAuto").onchange=()=>{ renderPeople(); soundStatus($("soundAuto").checked ?
+    "每位講者滿 3 段有效樣本後，只自動校正高相似的新發言。" : "目前只提示，請核對後再接受。"); };
   soundStatus("正在連接本場聲音比對…");
   const fail=()=>{if(soundSession===s) stopSoundMatch("聲音比對已中斷，仍可手動校正。");};
   try {
@@ -198,7 +199,10 @@ function receiveSound(s,msg) {
   if (s.id===speechId && currentSpeech && !currentSpeech.final &&
       (deferred || (settled && directory?.waiting.size) || hadTip!==s.tips.has(ref) || msg.action==="learn" || previous.some(r=>!s.refs.includes(r)))) {
     renderTurns();
-  } else refreshSoundMatch();
+  } else {
+    refreshSoundMatch();
+    if (s.id===speechId && currentSpeech && directory && typeof renderPeople==="function") renderPeople();
+  }
 }
 function queueSoundComparisons() {
   const s=soundSession;
@@ -238,7 +242,7 @@ function drawSoundRow(s,i) {
   const suggestion=s.tips.get(ref), tip=suggestion?.who;
   const enrolled=s.refs.includes(ref);
   const canLearn=group.length===1 && group[0].who && !directory.waiting.has(group[0].who) && !directory.checks.has(ref) && t.end-t.at>=2;
-  const stamp=JSON.stringify([suggestion,enrolled,canLearn,group[0]?.who,tip && voiceName(tip)]);
+  const stamp=JSON.stringify([suggestion,enrolled,canLearn,group[0]?.who,tip && voiceName(tip),enrolled && voiceName(group[0]?.who)]);
   const old=row.querySelector(".sound-result");
   if (old?.dataset.state===stamp) return;
   if (!old && !tip && !enrolled && !canLearn) return;
@@ -284,7 +288,7 @@ function renderVoiceChecks() {
   const checks=(currentSpeech.checks || []).filter(c=>!c.ref || !currentSpeech.voices?.[c.ref-1]);
   panel.hidden=!checks.length;
   $("checkCount").textContent="待核對講者 · "+checks.length+" 句";
-  const stamp=JSON.stringify([stampVoice(),checks,[...directory.codes],currentSpeech.names]);
+  const stamp=JSON.stringify([stampVoice(),checks,[...directory.codes],currentSpeech.names,currentSpeech.aliases]);
   if (list.dataset.stamp===stamp) return;
   list.dataset.stamp=stamp;
   list.replaceChildren();

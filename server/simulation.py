@@ -40,7 +40,11 @@ def prepare(source, original, d, options):
         speech = transcription.status(source)
         if not speech["final"] or not speech["turns"]:
             raise HTTPException(409, "省額度重播需要已有完整逐字稿的錄音。")
-        seed = {"turns": speech["turns"], "names": speech.get("names", {})}
+        from server import speaker_names
+        labels = speaker_names.resolve(speaker_names.read(source),speech,marks.read(source))["aliases"]
+        names = dict(speech.get("names", {}))
+        names.update({k[1:]:v for k,v in labels.items() if k.startswith("d")})
+        seed = {"turns": speech["turns"], "names": names}
     title = original.get("original_title") or original.get("filename") or "會議錄音"
     meeting = {"id": d.name, "source": "simulation", "mode": options.mode, "origin": source.name,
                "original_title": title, "filename": "模擬 · " + title, "state": "simulating",

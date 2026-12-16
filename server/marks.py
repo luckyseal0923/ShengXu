@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
 _guard = Lock()
-Tag = Literal["重點", "略過", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"]
+Tag = Literal["重點", "忽略", "略過", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"]
 
 
 class Plan(BaseModel):
@@ -38,6 +38,8 @@ class Mark(BaseModel):
 
     @model_validator(mode="after")
     def valid(self):
+        if self.tag == "略過":
+            self.tag = "忽略"
         if any(s.end <= s.start or s.end - s.start > 600 for s in self.spans):
             raise ValueError("請確認標記時間")
         if self.tag in ("校正", "備註") and not self.note:
@@ -49,7 +51,11 @@ class Mark(BaseModel):
 
 def read(d):
     path = d / "marks.json"
-    return json.loads(path.read_text("utf8")) if path.exists() else {"version": 0, "items": []}
+    data = json.loads(path.read_text("utf8")) if path.exists() else {"version": 0, "items": []}
+    for item in data["items"]:
+        if item.get("tag") == "略過":
+            item["tag"] = "忽略"
+    return data
 
 
 def _write(d, data):

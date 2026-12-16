@@ -154,11 +154,13 @@ function voiceName(key) {
   if (key==="new") return "新講者";
   if (directory?.waiting.has(key)) return "聲音比對中…";
   const code=directory?.codes.get(key);
+  const alias=currentSpeech?.aliases?.[key];
+  if (alias) return (code ? code+" " : "")+alias;
   if (key.startsWith("r")) return code ? "發言者 "+code : planOf().roles[Number(key.slice(1))] || "待核對角色";
   const [id,part] = key.slice(1).split("_");
   const provisional = key.startsWith("v") && currentSpeech?.final;
   return (provisional?"暫稿 ":"")+(part?"第 "+part+" 段 ":"")+
-    ((!provisional && currentSpeech?.names?.[id]) || (code ? "發言者 "+code : "待核對講者"));
+    ((!provisional && alias===undefined && currentSpeech?.names?.[id] && (code ? code+" " : "")+currentSpeech.names[id]) || (code ? "發言者 "+code : "待核對講者"));
 }
 function pieces(t,index) {
   return currentSpeech.voices?.[index] || [{who:voiceKey(t),text:t.text}];
@@ -171,9 +173,9 @@ function voiceLines(t,index) {
     const check=directory.checks.has(index+1);
     const label=check && !directory.codes.has(key) ? "講者待核對" :
       voiceName(key)+(check?" · 待核對":tentative?" · 待確認":"");
-    return [{label:displayClock(t.at)+"  "+label,text:t.text}];
+    return [{key,label:displayClock(t.at)+"  "+label,text:t.text}];
   }
-  return corrected.map(p=>({label:displayClock(t.at)+"  "+voiceName(p.who)+(p.autoId?" · 自動校正":" · 已校正"),text:p.text}));
+  return corrected.map(p=>({key:p.who,label:displayClock(t.at)+"  "+voiceName(p.who)+(p.autoId?" · 自動校正":" · 已校正"),text:p.text}));
 }
 function voiceMarkName(m) {
   const keys = new Set(m.edits.flatMap(e=>e.who));
@@ -226,13 +228,18 @@ async function refreshVoiceProjection(id) {
   currentSpeech.voices = state.voices;
   currentSpeech.review = state.review;
   currentSpeech.checks = state.checks;
+  if (state.aliasRevision>=currentSpeech.aliasRevision) copyNames(currentSpeech,state);
   redrawVoices();
 }
 async function setCurrentPlan(plan) {
   const id = speechId;
   const result = await putPlan(id,plan,markData.version);
   if (id!==speechId || !currentSpeech) return false;
+  const previousRoles=planOf().roles;
   adoptMarks(result);
+  previousRoles.forEach((role,i)=>{
+    if (role!==planOf().roles[i] && currentSpeech.aliases) delete currentSpeech.aliases["r"+i];
+  });
   redrawVoices();
   return true;
 }

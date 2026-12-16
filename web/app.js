@@ -579,6 +579,7 @@ let minutesReady = false;
 let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null, speechRequest = 0;
 
 function resetSpeech() {
+  clearPeople();
   speechRequest++;
   speechReady = minutesReady = false;
   clearMinutes();
@@ -672,12 +673,13 @@ async function watchSpeech(m, scroll) {
   const request = ++speechRequest;
   const same = speechId === m.id;
   if (!same) {
+    clearPeople();
     clearMinutes();
     resetMarks();
     resetVoicePanel();
     currentSpeech = null;
     $("turns").replaceChildren();
-    $("speakerNames").hidden = $("speechActions").hidden = true;
+    $("speechActions").hidden = true;
     $("nameFields").replaceChildren();
   }
   speechId = m.id;
@@ -693,7 +695,7 @@ async function watchSpeech(m, scroll) {
       data.turns = currentSpeech.turns;
     }
     if (!data.final && isStreaming(m.id) && data.turns.length) data.status = "preview";
-    const keepNames = same && currentSpeech?.final && data.final && currentSpeech.updated === data.updated;
+    if (same && currentSpeech?.final===data.final && currentSpeech.aliasRevision>data.aliasRevision) copyNames(data,currentSpeech);
     if (currentSpeech && !currentSpeech.final && data.final) { resetMarks(); resetVoicePanel(); }
     if (same && data.marks.version < markData.version && currentSpeech?.final===data.final) {
       data.voices=currentSpeech.voices;
@@ -706,28 +708,10 @@ async function watchSpeech(m, scroll) {
     if (scroll) ($("notesPanel").hidden ? $("speechPanel") : $("notesPanel")).scrollIntoView({block:"start"});
     $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
       (data.status !== "working" && data.message ? data.message : data.final
-        ? (data.turns.length ? "請核對內容和發言者，再填入姓名。" : "未辨識到語音。")
+        ? (data.turns.length ? "點講者代號可命名，請核對發言內容。" : "未辨識到語音。")
         : m.state === "complete" && data.status === "working" ? "正在核對整場發言者，完成後自動更新。"
         : "暫稿的發言者編號僅供參考，會後以整場轉錄為準。");
-    if (keepNames) { renderTurns(); return; }
-    $("namesStatus").textContent = "";
-    $("nameFields").replaceChildren();
     renderTurns();
-    if (data.final) {
-      for (const id of new Set(data.turns.map(t => t.speaker).filter(id => id != null))) {
-        const label = document.createElement("label");
-        label.append(element("span",""));
-        const input = document.createElement("input");
-        input.dataset.speaker = id;
-        input.maxLength = 40;
-        input.value = data.names[id] || "";
-        input.placeholder = "輸入姓名或職稱";
-        input.oninput = () => { $("namesStatus").textContent = "尚未儲存"; };
-        label.append(input);
-        $("nameFields").append(label);
-      }
-    }
-    updateNameLabels();
     if (isStreaming(m.id)) showPartial();
     if (m.source === "simulation") refreshSimulationSpeech(m);
   } catch (err) {
@@ -744,35 +728,6 @@ function displayClock(at) {
     .map(t => String(t).padStart(2,"0")).join(":");
 }
 
-function updateNameLabels() {
-  let visible=0;
-  for (const input of $("nameFields").querySelectorAll("input")) {
-    const code=directory.codes.get("d"+input.dataset.speaker);
-    input.parentElement.hidden=!code;
-    if (code) {
-      input.previousElementSibling.textContent="發言者 "+code;
-      visible++;
-    }
-  }
-  $("speakerNames").hidden=!visible;
-}
-
-$("saveNames").onclick = async () => {
-  const request = speechRequest;
-  const names = {};
-  for (const input of $("nameFields").querySelectorAll("input")) names[input.dataset.speaker] = input.value;
-  $("saveNames").disabled = true;
-  try {
-    const data = await (await api("/api/meetings/" + speechId + "/speakers", {
-      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(names)
-    })).json();
-    if (request !== speechRequest) return;
-    currentSpeech.names = data.names;
-    renderTurns();
-    $("namesStatus").textContent = "姓名已儲存";
-  } catch (err) { if (request === speechRequest) $("namesStatus").textContent = err.message; }
-  finally { $("saveNames").disabled = false; }
-};
 const speechText = () => currentSpeech.turns.map((t,i) => voiceLines(t,i).map(p=>p.label + "　" + p.text).join("\n")).join("\n");
 $("downloadText").onclick = () => {
   const url = URL.createObjectURL(new Blob(["\uFEFF", speechText() + exportMarks()], {type:"text/plain;charset=utf-8"}));

@@ -20,10 +20,31 @@ function inlineOptions() {
   const keys = [...available].sort((a,b)=>Number(!codes.has(a) && !used.has(a))-Number(!codes.has(b) && !used.has(b)));
   const options = keys.map(key=>{
     const name = voiceName(key);
-    const short = name.replace(/^發言者 ([A-Z]|\d+)$/,"$1");
+    const short = codes.get(key) || name.replace(/^發言者 ([A-Z]|\d+)$/,"$1");
     return {key,name,short,manual:key.startsWith("r") && codes.has(key)};
   });
-  return {options,stamp:JSON.stringify([speechId,currentSpeech.final,options])};
+  return {options,stamp:JSON.stringify([speechId,currentSpeech.final,options.map(o=>[o.key,o.manual,codes.get(o.key)])])};
+}
+// Names can change while a turn is selected. Update only the affected labels.
+let inlineNames=new Map();
+function syncInlineNames({options}) {
+  const changed=new Map(options.filter(o=>inlineNames.has(o.key) && inlineNames.get(o.key)!==o.name).map(o=>[o.key,o]));
+  inlineNames=new Map(options.map(o=>[o.key,o.name]));
+  if (!changed.size) return;
+  for (const title of inlineList.querySelectorAll(".person-link")) {
+    if (!changed.has(title.dataset.key)) continue;
+    const i=Number(title.closest(".turn-row").dataset.index);
+    if (!currentSpeech.turns[i]) continue;
+    const line=voiceLines(currentSpeech.turns[i],i).find(p=>p.key===title.dataset.key);
+    if (line) title.textContent=line.label;
+  }
+  for (const b of inlineList.querySelectorAll('[data-action="speaker"]')) {
+    const option=changed.get(b.dataset.value);
+    if (!option) continue;
+    b.textContent=option.short;
+    b.title=option.name;
+    b.setAttribute("aria-label",b.parentNode.firstElementChild.textContent+" "+option.name);
+  }
 }
 function exactSingle(m,t) {
   return m.spans.length===1 && m.spans[0].start===t.at && m.spans[0].end===spanOf(t).end;
@@ -70,6 +91,7 @@ function addInline(row,pick,t,index,opts,matches) {
     const shown=inlineMore===index ? choices : main;
     for (const o of shown) {
       const b=inlineButton(o.short,"speaker",o.key,p.who===o.key);
+      colorSpeaker(b,o.key);
       b.title=o.name;
       b.setAttribute("aria-label",title+" "+o.name);
       bar.append(b);

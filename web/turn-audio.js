@@ -58,6 +58,7 @@ function stopTurnAudio(resume=true) {
     if (b) turnAudioLabel(b,p.t,false);
     for (const el of $("checkRows")?.querySelectorAll?.('[data-turn="'+p.index+'"]') || []) turnAudioLabel(el,p.t,false);
   }
+  if (typeof syncPanelPlayback==="function") syncPanelPlayback();
   if (resume && p.resume && p.run===simulationRun && !p.run.lost && !p.run.closing) void playSim(p.run);
   resumeFollow();
 }
@@ -68,6 +69,7 @@ async function playTurnAudio(t,index) {
   const resume=!!run && (!simAudio.paused || !!turnPlayback?.resume);
   stopTurnAudio(false);
   const p=turnPlayback={t,index,id:speechId,run,resume,abort:new AbortController()};
+  if (typeof syncPanelPlayback==="function") syncPanelPlayback();
   const b=rowAt(index)?.querySelector(".turn-listen");
   if (b) turnAudioLabel(b,t,true);
   for (const el of $("checkRows")?.querySelectorAll?.('[data-turn="'+index+'"]') || []) turnAudioLabel(el,t,true);

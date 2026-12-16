@@ -73,10 +73,6 @@ footer {color:#546f68}
 #speechPanel h3 {margin:8px 0 0; font-size:15px}
 #speechTitle {margin:6px 0}
 #speechState {color:#285e51}
-#speakerNames {background:#f4f8f6; border-radius:12px; padding:10px 14px; margin-bottom:12px}
-#nameFields {display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px}
-#nameFields input {font-size:16px}
-#namesStatus {padding-left:8px}
 #turns {max-height:55vh; overflow-y:auto; line-height:1.7}
 #turns strong {display:block; color:#276b58; font-size:13px; font-variant-numeric:tabular-nums}
 #turns .turn-row {margin:0 0 12px; border-bottom:1px solid #e8efeb; padding:0 0 12px}
@@ -121,7 +117,7 @@ footer {color:#546f68}
 #turns .pick {display:block;width:100%;font:inherit;text-align:left;color:inherit;padding:9px 10px;background:transparent;overflow-wrap:anywhere}
 #turns .pick:hover {background:#f5faf7}
 #turns .pick[aria-pressed=true] {background:#e6f4ee;box-shadow:inset 3px 0 #2b8067}
-#turns .pick[aria-pressed=true] strong:after {content:"　✓ 已選取"}
+#turns .pick[aria-pressed=true]:after {content:"　✓ 已選取"}
 .mark-chip {display:inline-block;padding:3px 8px;margin:3px 4px 3px 9px;border-radius:8px;background:#e8f3ed;color:#205746;font-size:13px;max-width:95%;white-space:pre-wrap}
 #partial {color:#637971;background:#f2f6f4;padding:10px;border-radius:10px;margin:8px 0;font-size:15px}
 #markList {padding:12px 0;border-top:1px solid #dfece6;margin-top:12px}
@@ -260,7 +256,70 @@ footer {color:#546f68}
 #soundProgress {font-weight:650}
 #soundProgress:empty {display:none}
 .turn-content {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px}
-.turn-content > :not(.pick,.turn-listen) {grid-column:1/-1;justify-self:start}
+.turn-content > :not(.voice-stack,.turn-listen) {grid-column:1/-1;justify-self:start}
 .turn-listen {margin-top:2px;min-height:34px;white-space:nowrap}
 .turn-listen[aria-pressed=true] {background:#245c53;color:#fff}
 @media (pointer:coarse) {.turn-listen {min-height:44px}}
+
+/* The side rail is outside the scrolling transcript. Its inputs survive new turns. */
+#speechPanel {display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+#transcriptColumn,.voice-stack {min-width:0}
+#speakerRail {position:sticky;top:16px;z-index:3}
+#speakerNames {display:flex;flex-direction:column;background:#f7faf8;border:1px solid #d4e4dc;
+  border-radius:16px;box-shadow:0 4px 20px #1b493d0c;max-height:calc(100dvh - 32px);overflow:hidden}
+.people-top {display:flex;gap:8px;align-items:center;padding:14px 14px 0}
+#speechPanel #peopleTitle {font-size:17px;margin:0}
+.people-top .badge {font-weight:600;color:#245c53;padding:4px 9px}
+#foldPeople {margin-left:auto;min-height:32px}
+.people-help,.name-footer {font-size:13px;color:#49665e;line-height:1.55;padding:8px 14px 12px}
+.name-footer {border-top:1px solid #dce9e2;padding-block:11px}
+#unmappedNames {margin:6px 0 0;color:#8c4719;max-height:12vh;overflow:auto}
+#nameFields {display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;
+  padding:0 12px 12px;gap:9px;scroll-padding:12px;min-height:0}
+.person-card {display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:7px 8px;
+  align-items:center;padding:11px;background:white;border:1px solid #dce9e2;border-radius:12px}
+.person-card:focus-within {border-color:var(--speaker);box-shadow:0 0 0 1px var(--speaker)}
+.person-code {display:grid;place-items:center;min-height:34px;background:var(--speaker);font-size:15px;
+  font-weight:700;color:white;border-radius:10px;max-height:54px;overflow:hidden;line-height:1.2}
+.person-card input {min-width:0;grid-column:2/-1;margin:0;font-size:16px;padding:8px 9px}
+.person-card input:focus {outline:2px solid var(--speaker);outline-offset:1px}
+.person-info {grid-column:1/3;font-size:12px;color:#526f68;font-variant-numeric:tabular-nums}
+.person-info.trained {color:var(--speaker);font-weight:650}
+.person-audio {background:#edf4f1;color:#245c53}
+.person-audio[aria-pressed=true] {color:#fff;background:var(--speaker)}
+#speakerToggle {display:flex;align-items:center;justify-content:center;gap:6px;box-shadow:0 4px 14px #153d302b}
+#speakerToggle svg {width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round}
+#speakerTotal {font-size:13px;background:#ffffff28;border-radius:18px;padding:2px 6px}
+#turns .person-link {color:var(--speaker,#526f68);display:flex;align-items:baseline;gap:6px;font-weight:650;
+  text-align:left;margin:0 0 3px 4px;font-size:13px;line-height:1.5;background:transparent;padding:4px;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere;max-width:100%;white-space:pre-wrap}
+#turns button.person-link::before {content:"";flex:none;align-self:center;width:9px;height:9px;border-radius:50%;background:var(--speaker)}
+#turns button.person-link:hover {text-decoration:underline;text-underline-offset:3px}
+.inline-bar .inline-btn[data-action=speaker]:not([data-value=new]) {color:var(--speaker)}
+.inline-bar .inline-btn[data-action=speaker][aria-pressed=true]:not([data-value=new]) {background:var(--speaker);border-color:var(--speaker);color:white}
+#turns .pick {padding-top:2px}
+@media(min-width:1080px) {
+  #speechPanel:has(#speakerRail:not([hidden])) {grid-template-columns:minmax(0,1fr) clamp(282px,22vw,326px);gap:20px}
+  #speechPanel:has(#speakerRail.folded:not([hidden])) {grid-template-columns:minmax(0,1fr) 50px}
+  #speakerToggle {flex-direction:column;padding:12px 6px;width:50px}
+  main:has(#speechPanel:not([hidden]) #speakerRail:not([hidden])) {max-width:1700px}
+}
+@media(min-width:1080px) and (max-width:1540px) {
+  #speechPanel:has(#speakerRail:not([hidden],.folded)) .inline-tags {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:1079px) {
+  #speakerRail {position:fixed;top:auto;bottom:max(12px,env(safe-area-inset-bottom));right:12px;width:min(430px,calc(100% - 24px));z-index:10}
+  #speakerRail:not(.in-view) {visibility:hidden}
+  #speakerRail.folded {width:auto}
+  #speakerRail.folded.avoid-tags {top:max(12px,env(safe-area-inset-top));bottom:auto}
+  #speakerNames {max-height:min(62dvh,540px);width:min(100%,430px);margin-left:auto;
+    box-shadow:0 6px 40px #153d3040;border-color:#b5d2c5}
+  #speakerToggle {border-radius:30px;padding:11px 16px;min-height:46px}
+  #speechPanel:has(#speakerRail:not([hidden])) {padding-bottom:68px}
+  #speechPanel .people-top {padding-top:8px}
+  #speechPanel .people-help {padding-block:4px 8px}
+}
+@media(max-height:480px) {
+  #speakerNames {max-height:calc(100dvh - 28px)}
+  .people-help {display:none}
+}

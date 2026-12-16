@@ -136,7 +136,7 @@ $("backLive").onclick = async () => {
 const picks = new Set();
 let markData = {version:0, items:[]};
 let editTag = "";
-const markTags = ["重點", "略過", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"];
+const markTags = ["重點", "忽略", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"];
 function element(tag, value, cls = "") {
   const node = document.createElement(tag);
   node.textContent = value;
@@ -249,7 +249,8 @@ function resumeFollow() {
     // page away from playback controls when the user leaves the transcript.
     if (show && !document.activeElement?.matches("input,textarea,select")) {
       const space=$("partial").hidden ? (simulationRun?.seed ? 14 : 60) : $("partial").offsetHeight+18;
-      const gap=rect.bottom+space-innerHeight;
+      const reserve=compactPeople.matches && !rail.hidden ? 70 : 0;
+      const gap=rect.bottom+Math.max(space,reserve)-innerHeight;
       if (gap>0) window.scrollBy(0,Math.ceil(gap));
     }
   });
@@ -271,8 +272,9 @@ function renderTurns(append = false) {
   box.classList.toggle("is-live",!!liveFeed());
   queueSoundComparisons();
   buildDirectory();
-  if (currentSpeech.final) updateNameLabels();
+  renderPeople();
   const opts = inlineOptions();
+  syncInlineNames(opts);
   const start = append && opts.stamp === box.dataset.people ? box.childElementCount : 0;
   box.dataset.people = opts.stamp;
   while (box.childElementCount > turns.length) box.lastElementChild.remove();
@@ -289,16 +291,8 @@ function renderTurns(append = false) {
     row.rowStamp = stamp;
     row.id = "turn-" + (index + 1);
     row.tabIndex = -1;
-    const pick = element("button", "", "pick");
-    pick.type = "button";
-    pick.dataset.index = index;
-    pick.setAttribute("aria-pressed", String(picks.has(index)));
-    for (const p of voiceLines(turn,index)) {
-      const line = element("span","","voice-line");
-      line.append(element("strong",p.label),document.createTextNode(p.text));
-      pick.append(line);
-    }
-    pick.onclick = () => {
+    const stack = element("div","","voice-stack");
+    const selectTurn=()=> {
       if (voiceMode || editTag) return reportMark("請先完成或取消目前的編輯。");
       if (picks.has(index)) picks.delete(index);
       else if (picks.size < 100) picks.add(index);
@@ -306,7 +300,25 @@ function renderTurns(append = false) {
       updatePick();
       reportMark("");
     };
-    addInline(row,pick,turn,index,opts,matches);
+    for (const p of voiceLines(turn,index)) {
+      const line = element("div","","voice-line");
+      const editable=directory.available.has(p.key) && !isPreviewKey(p.key);
+      const title=editable ? smallButton(p.label,()=>focusPerson(p.key)) : element("strong",p.label);
+      title.classList.add("person-link");
+      title.dataset.key=p.key;
+      if (editable) {
+        title.title="編輯講者姓名或職稱";
+        colorSpeaker(title,p.key);
+      }
+      const pick=element("button",p.text,"pick");
+      pick.type="button";
+      pick.dataset.index=index;
+      pick.setAttribute("aria-pressed",String(picks.has(index)));
+      pick.onclick=selectTurn;
+      line.append(title,pick);
+      stack.append(line);
+    }
+    addInline(row,stack,turn,index,opts,matches);
     if (previous) previous.replaceWith(row);
     else box.append(row);
   }
