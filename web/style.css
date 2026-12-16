@@ -66,3 +66,18 @@ footer {color:#546f68}
 @media(max-width:350px) {
   .modes button {flex-direction:column; font-size:14px}
 }
+
+#speechHint {margin:3px 0 14px}
+#speechPanel {scroll-margin-top:12px; overflow-wrap:anywhere}
+#speechPanel h2 {margin:0}
+#speechPanel h3 {margin:8px 0 0; font-size:15px}
+#speechTitle {margin:6px 0}
+#speechState {color:#285e51}
+#speakerNames {background:#f4f8f6; border-radius:12px; padding:10px 14px; margin-bottom:12px}
+#nameFields {display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px}
+#nameFields input {font-size:16px}
+#namesStatus {padding-left:8px}
+#turns {max-height:55vh; overflow-y:auto; line-height:1.7}
+#turns strong {display:block; color:#276b58; font-size:13px; font-variant-numeric:tabular-nums}
+#turns p {margin:0 0 12px; border-bottom:1px solid #e8efeb; padding:0 0 12px}
+#speechActions button {padding-inline:8px}

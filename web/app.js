@@ -191,6 +191,7 @@ function saveTab(key) {
 function controls() {
   const blocked = busy();
   updateModes();
+  $("autoSpeech").disabled = !signedIn || blocked || signingIn || !speechReady;
   $("logout").disabled = blocked || signingIn;
   $("keep").disabled = blocked || signingIn;
   $("start").disabled = !signedIn || blocked || signingIn;
@@ -202,6 +203,7 @@ function resetLogin(text = "") {
   epoch++;
   listVersion++;
   clearTimeout(listTimer);
+  resetSpeech();
   sending?.abort();
   sending = null;
   clearFile();
@@ -275,7 +277,7 @@ async function enter(session) {
   controls();
   watchExpiry(session.expires);
   if (!signedIn) return;
-  await Promise.all([driveStatus(), (async () => {
+  await Promise.all([driveStatus(), speechSettings(), (async () => {
     try { await drain(); } catch { message("暫存片段讀取失敗，請確認瀏覽器允許網站儲存資料。"); }
     if (signedIn) await refresh().catch(e => message("無法讀取錄音清單：" + e.message));
   })()]);
@@ -369,7 +371,46 @@ function message(t) {
   } else $("state").textContent = t;
 }
 function clock(){const n=Math.floor((Date.now()-started)/1000);$("timer").textContent=String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0")}
-async function drain(){if(!signedIn)return;if(draining){await drainTask;return drain()}draining=true;let done;drainTask=new Promise(r=>done=r);try{for(const p of (await all("parts")).sort((a,b)=>a.index-b.index)){try{await api(`/api/meetings/${p.id}/parts/${p.index}`,{method:"PUT",body:p.blob});await del("parts",p.key)}catch(e){message("片段已保存在手機，等待重試："+e.message);return}}for(const s of await all("sessions")){if(s.finished){const remain=(await all("parts")).filter(p=>p.id===s.id);if(remain.length)continue;try{await api(`/api/meetings/${s.id}/finish`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({expected:s.expected,mime:s.mime})});await del("sessions",s.id);message("錄音上傳與合併完成。") }catch(e){message("等待完成合併："+e.message)}}}}finally{draining=false;done()}}
+async function drain() {
+  if (!signedIn) return;
+  if (draining) {
+    await drainTask;
+    return drain();
+  }
+  draining = true;
+  let changed = false, done;
+  drainTask = new Promise(resolve => { done = resolve; });
+  try {
+    for (const part of (await all("parts")).sort((a,b) => a.index - b.index)) {
+      try {
+        await api(`/api/meetings/${part.id}/parts/${part.index}?last=${!!part.last}`, {
+          method:"PUT", body:part.blob
+        });
+        await del("parts", part.key);
+        changed = true;
+      } catch (err) {
+        message("片段已保存在手機，等待重試：" + err.message);
+        return;
+      }
+    }
+    for (const session of await all("sessions")) {
+      if (!session.finished || (await all("parts")).some(p => p.id === session.id)) continue;
+      try {
+        await api(`/api/meetings/${session.id}/finish`, {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({expected:session.expected, mime:session.mime})
+        });
+        await del("sessions", session.id);
+        changed = true;
+        message("錄音上傳與合併完成。");
+      } catch (err) { message("等待完成合併：" + err.message); }
+    }
+  } finally {
+    draining = false;
+    done();
+    if (changed && signedIn) void refresh().catch(() => {});
+  }
+}
 $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)return;
   starting = true;
   const generation = epoch;
@@ -377,7 +418,12 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   let stream;
   try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (generation !== epoch) throw Error("登入狀態已變更");
-  const m=await (await api("/api/meetings",{method:"POST"})).json();active=m.id;sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active;writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。") }catch(e){stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
+  const automatic = signedIn && speechReady && $("autoSpeech").checked;
+  const m=await (await api("/api/meetings?transcribe="+automatic,{method:"POST"})).json();
+  active=m.id;
+  if (automatic) void watchSpeech(m, false);
+  $("autoSpeech").checked=false;
+  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。") }catch(e){stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
 $("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;recorder.stop();message("正在儲存最後片段…") }};
@@ -403,6 +449,7 @@ function meetingRow(m) {
   choose.textContent = "選擇此會議";
   choose.onclick = () => { $("meetingId").value = m.id; };
   row.append(choose);
+  speechRow(m, row);
   if (m.state !== "complete") return row;
   const download = document.createElement("button");
   download.className = "small";
@@ -458,7 +505,10 @@ async function refresh(rechecks = 5) {
   const box = $("meetings");
   box.replaceChildren(...list.map(meetingRow));
   if (!list.length) box.textContent = "目前沒有錄音";
-  if (rechecks && list.some(m => m.drive?.status === "uploading")) {
+  const shown = list.find(m => m.id === speechId);
+  if (shown && speechVersion !== speechStamp(shown)) void watchSpeech(shown, false);
+  if (list.some(m => m.speech?.status === "working") ||
+      (rechecks > 0 && list.some(m => m.drive?.status === "uploading"))) {
     listTimer = setTimeout(() => {
       if (signedIn) refresh(rechecks - 1).catch(() => {});
     }, 5000);
@@ -487,4 +537,178 @@ $("driveConnect").onclick = async () => {
     window.location.assign(r.url);
   } catch (e) { $("driveStatus").textContent = "無法連接：" + e.message; }
 };
+
+let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null, speechRequest = 0;
+
+function resetSpeech() {
+  speechRequest++;
+  speechReady = false;
+  speechId = speechVersion = "";
+  currentSpeech = null;
+  $("autoSpeech").checked = false;
+  $("speechHint").textContent = "登入後可查看 Deepgram 設定。";
+  $("speechPanel").hidden = true;
+  for (const id of ["speechTitle","speechState","turns","nameFields","namesStatus"]) $(id).replaceChildren();
+}
+
+async function speechSettings() {
+  const generation = epoch;
+  try {
+    const settings = await (await api("/api/transcription")).json();
+    if (generation !== epoch) return;
+    speechReady = settings.configured;
+    $("speechHint").textContent = speechReady
+      ? "勾選後，每約 5 分鐘送新增音訊到 Deepgram，會後再送整場統一標記發言者。兩次都會用到額度。請先取得同意，勿傳病人資料。"
+      : "尚未設定 Deepgram 金鑰，仍可錄音，之後再選擇轉錄。";
+    controls();
+  } catch {
+    if (generation === epoch) $("speechHint").textContent = "無法確認轉錄設定，仍可錄音。";
+  }
+}
+
+const speechLabels = {idle:"等待音訊", working:"轉錄中…", preview:"會中暫稿", complete:"整場轉錄完成",
+                      waiting:"等候可解碼的片段", failed:"轉錄失敗"};
+const speechStamp = m => [m.id, m.state, m.speech?.status, m.speech?.updated].join("/");
+const speechPath = id => "/api/meetings/" + id + "/transcription";
+
+function speechRow(m, row) {
+  const state = m.speech?.status || "idle";
+  const finished = m.state === "complete";
+  if (!finished && !m.auto_transcribe) return;
+  const status = document.createElement("div");
+  if (state !== "idle" || m.auto_transcribe) {
+    status.textContent = finished && ["idle","preview","waiting"].includes(state)
+      ? "整場轉錄尚未完成" : speechLabels[state];
+    if (m.speech?.message && state !== "working") status.textContent += " · " + m.speech.message;
+  }
+  row.append(status);
+  if (m.speech?.has_text || state === "complete" || state === "working") {
+    const view = document.createElement("button");
+    view.className = "small";
+    view.textContent = "查看逐字稿";
+    view.onclick = () => watchSpeech(m, true);
+    row.append(view);
+  }
+  if (!finished || !speechReady || ["working","complete"].includes(state)) return;
+  const start = document.createElement("button");
+  start.textContent = state === "failed" ? "重試整場轉錄" : "轉錄整場錄音";
+  start.onclick = async () => {
+    if (!confirm("確認與會者同意後，將這份完整音訊送至 Deepgram 轉錄並標記發言者。會使用額度，請勿傳送病人資料或機密內容。")) return;
+    start.disabled = true;
+    try {
+      const speech = await (await api(speechPath(m.id), {method:"POST"})).json();
+      if (!signedIn) return;
+      await watchSpeech({...m, speech}, true);
+      await refresh();
+    } catch (err) { status.textContent = err.message; }
+    finally { start.disabled = false; }
+  };
+  row.append(start);
+}
+
+async function watchSpeech(m, scroll) {
+  const request = ++speechRequest;
+  if (speechId !== m.id) {
+    currentSpeech = null;
+    $("turns").replaceChildren();
+    $("speakerNames").hidden = $("speechActions").hidden = true;
+    $("nameFields").replaceChildren();
+  }
+  speechId = m.id;
+  speechVersion = speechStamp(m);
+  $("speechPanel").hidden = false;
+  $("speechTitle").textContent = m.filename || (m.created_at ? new Date(m.created_at * 1000).toLocaleString("zh-TW") : m.id);
+  $("speechState").textContent = "正在讀取逐字稿…";
+  if (scroll) $("speechPanel").scrollIntoView({block:"start"});
+  try {
+    const data = await (await api(speechPath(m.id))).json();
+    if (request !== speechRequest || !signedIn) return;
+    currentSpeech = data;
+    $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
+      (data.status !== "working" && data.message ? data.message : data.final
+        ? (data.turns.length ? "請核對內容和發言者，再填入姓名。" : "未辨識到語音。")
+        : m.state === "complete" && data.status === "working" ? "正在核對整場發言者，完成後自動更新。"
+        : "暫稿的發言者編號僅限當段，會後以整場轉錄為準。");
+    $("namesStatus").textContent = "";
+    $("nameFields").replaceChildren();
+    if (data.final) {
+      for (const id of new Set(data.turns.map(t => t.speaker).filter(id => id != null))) {
+        const label = document.createElement("label");
+        label.textContent = speakerLabel(id);
+        const input = document.createElement("input");
+        input.dataset.speaker = id;
+        input.maxLength = 40;
+        input.value = data.names[id] || "";
+        input.placeholder = "輸入姓名或職稱";
+        input.oninput = () => { $("namesStatus").textContent = "尚未儲存"; };
+        label.append(input);
+        $("nameFields").append(label);
+      }
+    }
+    $("speakerNames").hidden = !$("nameFields").childElementCount;
+    renderTurns();
+  } catch (err) {
+    if (request === speechRequest) {
+      speechVersion = "";
+      $("speechState").textContent = "讀取失敗，請重新整理。" + err.message;
+    }
+  }
+}
+
+function speakerLabel(id) {
+  return id == null ? "未區分" : "發言者 " + (id < 26 ? String.fromCharCode(65 + id) : id + 1);
+}
+
+function turnLabel(turn) {
+  const seconds = Math.floor(turn.at);
+  const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(t => String(t).padStart(2,"0")).join(":");
+  const part = turn.part ? "第 " + turn.part + " 段 · " : "";
+  return time + "  " + part + (currentSpeech.names[turn.speaker] || speakerLabel(turn.speaker));
+}
+
+function renderTurns() {
+  $("turns").replaceChildren(...currentSpeech.turns.map(turn => {
+    const p = document.createElement("p");
+    const label = document.createElement("strong");
+    label.textContent = turnLabel(turn);
+    p.append(label, document.createTextNode(turn.text));
+    return p;
+  }));
+  $("speechActions").hidden = !currentSpeech.turns.length;
+}
+
+$("saveNames").onclick = async () => {
+  const request = speechRequest;
+  const names = {};
+  for (const input of $("nameFields").querySelectorAll("input")) names[input.dataset.speaker] = input.value;
+  $("saveNames").disabled = true;
+  try {
+    const data = await (await api("/api/meetings/" + speechId + "/speakers", {
+      method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(names)
+    })).json();
+    if (request !== speechRequest) return;
+    currentSpeech = data;
+    renderTurns();
+    $("namesStatus").textContent = "姓名已儲存";
+  } catch (err) { if (request === speechRequest) $("namesStatus").textContent = err.message; }
+  finally { $("saveNames").disabled = false; }
+};
+const speechText = () => currentSpeech.turns.map(t => turnLabel(t) + "　" + t.text).join("\n");
+$("downloadText").onclick = () => {
+  const url = URL.createObjectURL(new Blob(["\uFEFF", speechText()], {type:"text/plain;charset=utf-8"}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = (currentSpeech.final ? "逐字稿-" : "暫稿-") + speechId + ".txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+};
+$("useText").onclick = () => {
+  if ($("transcript").value && !confirm("取代下方已輸入的逐字稿？")) return;
+  $("meetingId").value = speechId;
+  $("transcript").value = speechText();
+  $("summary").value = "";
+  $("localAI").scrollIntoView({block:"start"});
+};
+
 void restore();

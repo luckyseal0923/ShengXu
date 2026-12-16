@@ -3,7 +3,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from fastapi import FastAPI, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, uploads
+from server import drive, uploads, transcription
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -138,12 +138,14 @@ def terms():
 
 
 @app.post("/api/meetings")
-def create(request: Incoming):
+def create(request: Incoming, transcribe: bool = False):
     auth(request)
+    if transcribe and not transcription.configured():
+        raise HTTPException(503, "Deepgram 尚未設定，請取消自動轉錄後再錄音。")
     d = DATA / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
-         "source": "live", "created_at": time.time()}
+         "source": "live", "created_at": time.time(), "auto_transcribe": transcribe}
     write(d, m); return m
 
 
@@ -164,7 +166,14 @@ async def import_recording(key: str, offset: int, size: int, request: Incoming):
 @app.get("/api/meetings")
 def listing(request: Incoming):
     auth(request)
-    items = [read(d) for d in DATA.iterdir() if (d / "meeting.json").is_file()]
+    items = []
+    for d in DATA.iterdir():
+        if (d / "meeting.json").is_file():
+            m = read(d)
+            speech = transcription.brief(d)
+            if speech["status"] != "idle":
+                m["speech"] = speech
+            items.append(m)
     return sorted(items, key=lambda m: (m.get("created_at", 0), m["id"]), reverse=True)
 
 @app.get("/api/meetings/{meeting}")
@@ -172,7 +181,7 @@ def status(meeting: str, request: Incoming):
     auth(request); return read(folder(meeting))
 
 @app.put("/api/meetings/{meeting}/parts/{index}")
-async def part(meeting: str, index: int, request: Incoming):
+async def part(meeting: str, index: int, request: Incoming, last: bool = False):
     auth(request)
     if index < 0 or index > 10000: raise HTTPException(400, "無效片段")
     d = folder(meeting); raw = await request.body()
@@ -187,6 +196,8 @@ async def part(meeting: str, index: int, request: Incoming):
         temp = d / "parts" / (key + ".tmp"); temp.write_bytes(raw)
         os.replace(temp, d / "parts" / (key + ".bin"))
         m["parts"][key] = {"sha256": digest, "size": len(raw)}; write(d, m)
+        if not last:
+            transcription.enqueue(d, m)
     return {"ok": True, "sha256": digest}
 
 class Finish(BaseModel):
@@ -210,6 +221,7 @@ def finish(meeting: str, body: Finish, request: Incoming):
                 with (d / "parts" / f"{i}.bin").open("rb") as src: shutil.copyfileobj(src, out)
         m.update(expected=body.expected, mime=body.mime, state="complete", error="")
         write(d, m)
+        transcription.enqueue(d, m)
     queue_drive_upload(meeting)
     return m
 
@@ -219,6 +231,41 @@ def audio(meeting: str, request: Incoming):
     if m["state"] != "complete": raise HTTPException(409, "尚未完成")
     return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream",
                         filename=m.get("filename", "recording"))
+
+@app.get("/api/transcription")
+def transcription_settings(request: Incoming):
+    auth(request)
+    return {"configured": transcription.configured()}
+
+
+@app.get("/api/meetings/{meeting}/transcription")
+def transcript(meeting: str, request: Incoming):
+    auth(request)
+    return transcription.status(folder(meeting))
+
+
+@app.post("/api/meetings/{meeting}/transcription", status_code=202)
+def start_transcription(meeting: str, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    if not transcription.configured():
+        raise HTTPException(503, "尚未設定 Deepgram 金鑰")
+    with lock:
+        m = read(d)
+        if m["state"] != "complete":
+            raise HTTPException(409, "請先完成錄音或檔案上傳")
+        transcription.enqueue(d, m, retry=True)
+    return transcription.brief(d)
+
+
+@app.put("/api/meetings/{meeting}/speakers")
+def speakers(meeting: str, names: dict[str, str], request: Incoming):
+    auth(request)
+    try:
+        return transcription.rename(folder(meeting), names)
+    except transcription.Problem as exc:
+        raise HTTPException(409, str(exc))
+
 
 class Summary(BaseModel):
     transcript: str

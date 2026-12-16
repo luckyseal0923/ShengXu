@@ -1,0 +1,175 @@
+"""Single-process background transcription. No implicit resubmission of old meetings."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import urlencode
+
+import requests
+
+from server.audio_slice import RATE
+
+
+class Problem(Exception):
+    """A safe message for the owner, never a provider body or request header."""
+
+
+class Incomplete(Problem):
+    """A partial container may need the next data blob before decoding."""
+
+
+def configured():
+    return bool(os.getenv("DEEPGRAM_API_KEY", "").strip())
+
+
+def deepgram(path):
+    key = os.getenv("DEEPGRAM_API_KEY", "").strip()
+    if not key:
+        raise Problem("尚未設定 Deepgram 金鑰。")
+    params = dict(model="nova-3", language="zh-TW", smart_format="true",
+                  utterances="true", diarize_model="v2", mip_opt_out="true")
+    url = "https://api.deepgram.com/v1/listen?" + urlencode(params)
+    with path.open("rb") as audio, requests.post(
+        url, data=audio, allow_redirects=False, timeout=(15, 620),
+        headers={"Content-Type": "audio/flac", "Authorization": "Token " + key},
+    ) as response:
+        if response.status_code != 200:
+            reason = {401: "金鑰無效或已到期", 402: "可用額度不足", 403: "權限不足",
+                      429: "請求太頻繁", 400: "音訊或參數不被接受", 504: "處理逾時"}
+            raise Problem("Deepgram " + reason.get(response.status_code, "轉錄失敗") +
+                          f"（HTTP {response.status_code}）。")
+        result = response.json()["results"]
+    turns = result.get("utterances") or []
+    if not turns:
+        text = result["channels"][0]["alternatives"][0]["transcript"]
+        if text.strip():
+            turns = [{"transcript": text, "start": 0}]
+    return [{"at": round(float(t["start"]), 2), "speaker": t.get("speaker"),
+             "text": t["transcript"].strip()} for t in turns if t["transcript"].strip()]
+
+
+def transcribe(directory, count, skip):
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".speech-") as temp:
+        path = Path(temp) / "audio.flac"
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG") if k in os.environ}
+        result = subprocess.run(
+            [sys.executable, "-m", "server.audio_slice", str(directory), str(count), str(skip), str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, env=env,
+        )
+        if result.returncode:
+            if count:
+                raise Incomplete("片段暫時無法解碼，收到下一段或結束錄音後會再處理。")
+            raise Problem("無法解碼完整音檔，請檢查錄音格式及長度（上限 8 小時）。")
+        return int(result.stdout), deepgram(path)
+
+
+def load(d):
+    file = d / "speech.json"
+    if file.exists():
+        return json.loads(file.read_text(encoding="utf-8"))
+    return {"status": "idle", "turns": [], "samples": 0, "names": {}, "final": False}
+
+
+def save(d, data):
+    tmp = d / "speech.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(d / "speech.json")
+
+
+# A single worker bounds memory/CPU for long recordings on Coolify. Coalesce
+# uploads while busy, but always run a pending final pass after the preview.
+_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech")
+_guard = threading.Lock()
+_pending = {}
+_active = set()
+
+
+def status(d):
+    with _guard:
+        data = load(d)
+        if d in _active:
+            data["status"] = "working"
+        return data
+
+
+def brief(d):
+    data = status(d)
+    return {"status": data["status"], "updated": data.get("updated"),
+            "message": data.get("message", ""), "has_text": bool(data["turns"])}
+
+
+def rename(d, names):
+    with _guard:
+        data = load(d)
+        if not data["final"]:
+            raise Problem("請等整場轉錄完成後再命名。")
+        ids = {str(t["speaker"]) for t in data["turns"] if t["speaker"] is not None}
+        if not names.keys() <= ids or any(len(n) > 40 or not n.isprintable() for n in names.values()):
+            raise Problem("請確認發言者編號，姓名最多 40 個字。")
+        data["names"] = {k: n.strip() for k, n in names.items() if n.strip()}
+        save(d, data)
+        return data
+
+
+def enqueue(d, meeting, *, retry=False):
+    if not retry and not meeting.get("auto_transcribe"):
+        return
+    count = 0
+    if meeting["state"] != "complete":
+        while str(count) in meeting["parts"]:
+            count += 1
+        if not count:
+            return
+    with _guard:
+        data = load(d)
+        if data["final"] or (count and data.get("parts", 0) >= count):
+            return
+        if d in _active:
+            if d in _pending and _pending[d] != 0:
+                _pending[d] = max(_pending[d], count) if count else 0
+            return
+        if data["status"] == "failed" and not retry and (count or data.get("failed_final")):
+            return
+        _active.add(d)
+        _pending[d] = count
+        _pool.submit(_worker, d)
+
+
+def _worker(d):
+    try:
+        while True:
+            with _guard:
+                count = _pending[d]
+                data = load(d)
+            skip = data["samples"] if count else 0
+            try:
+                end, turns = transcribe(d, count, skip)
+                for turn in turns:
+                    turn["at"] = round(turn["at"] + skip / RATE, 2)
+                    if count:
+                        # Labels in different requests do not identify the same person.
+                        turn["part"] = count
+                data.update(status="preview" if count else "complete", samples=end, parts=count,
+                            turns=data["turns"] + turns if count else turns,
+                            final=not count, message="", failed_final=False)
+            except Exception as exc:
+                message = str(exc) if isinstance(exc, Problem) else "轉錄中斷，請檢查網路或服務狀態後重試。"
+                waiting = isinstance(exc, Incomplete)
+                data.update(status="waiting" if waiting else "failed", message=message, failed_final=not count)
+            with _guard:
+                data["updated"] = time.time()
+                save(d, data)
+                if _pending[d] == count or (_pending[d] and data["status"] == "failed"):
+                    _pending.pop(d)
+                    _active.remove(d)
+                    return
+    except Exception:
+        with _guard:
+            _pending.pop(d, None)
+            _active.discard(d)
+        raise
