@@ -31,25 +31,36 @@ def read_file(d, start, end, count=0):
     return result.stdout if result.returncode == 0 else b""
 
 
-def classify(samples, query, ref):
+def assess(samples, query, ref):
     """Use only earlier manual examples. Abstain on ties and weak evidence."""
     scores = {}
     for i, (_, who, v) in samples.items():
         if i < ref:
             scores.setdefault(who,[]).append(float(v @ query))
     if not scores:
-        return None, False
+        return None, "abstain"
     ranked = sorted(((sum(vals)/len(vals), key) for key,vals in scores.items()), reverse=True)
     top, key = ranked[0]
     gap = top-ranked[1][0] if len(ranked)>1 else 2
     if top < (.78 if len(ranked)==1 else .72) or gap < .10:
-        return None, False
+        return None, "abstain"
     # These are cosine thresholds, not calibrated probabilities. Require
     # independent, mutually consistent examples and a stricter lead for writes.
     vectors = [v for i,(_,who,v) in samples.items() if i<ref and who==key]
-    strong = (len(vectors)==3 and top>=.85 and min(scores[key])>=.78 and gap>=.15
-              and all(float(v @ w)>=.75 for i,v in enumerate(vectors) for w in vectors[:i]))
-    return key, strong
+    if len(vectors)<3:
+        return key, "examples"
+    if gap<.15:
+        return key, "close"
+    if any(float(v @ w)<.75 for i,v in enumerate(vectors) for w in vectors[:i]):
+        return key, "inconsistent"
+    if top<.85 or min(scores[key])<.78:
+        return key, "similarity"
+    return key, None
+
+
+def classify(samples, query, ref):
+    key, reason = assess(samples, query, ref)
+    return key, reason is None
 
 
 def winner(samples, query, ref):
@@ -220,12 +231,30 @@ class Session:
                 self.after[who] = len(turns)
             response["learned"] = who
         else:
-            key, strong = classify(known,vector,ref)
+            key, reason = assess(known,vector,ref)
             if key and key!=speakers.raw(t,False):
                 response["suggestion"] = key
-                if strong and b-a>=2 and ref>self.after.get(key,ref):
+                if b-a<2:
+                    response["reviewReason"] = "short"
+                elif ref<=self.after.get(key,0):
+                    response["reviewReason"] = "earlier"
+                elif reason:
+                    response["reviewReason"] = reason
+                elif key in self.after:
                     self.proposal = (ref,self.version,key)
                     response["eligible"] = True
+                if event.get("quiet") is True and sum(who==key for _,who,_ in known.values())>=3:
+                    # Save before replying, so closing the tab cannot lose an
+                    # outstanding decision. A successful edit removes this hint.
+                    anchors = [speakers.span(turns[i-1]) for i,(_,who,_) in known.items() if who==key]
+                    cid = next((c["id"] for c in data.get("voice_checks",{}).values()
+                                if c["span"]==speakers.span(t)), None) or secrets.token_hex(16)
+                    check = dict(id=cid,span=speakers.span(t),who=key,anchors=anchors,
+                                 reason=response.get("reviewReason","manual"))
+                    if marks.remember_check(self.d,check,self.version):
+                        response["check"] = dict(id=cid,ref=ref,at=a,who=key,reason=check["reason"])
+                    else:
+                        response["checkFailed"] = True
         return None
 
 

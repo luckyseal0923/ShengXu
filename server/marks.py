@@ -52,6 +52,27 @@ def read(d):
     return json.loads(path.read_text("utf8")) if path.exists() else {"version": 0, "items": []}
 
 
+def _write(d, data):
+    tmp = d / "marks.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+    tmp.replace(d / "marks.json")
+    return data
+
+
+def remember_check(d, check, version):
+    # An unconfirmed hint must not invalidate an edit or trigger a summary.
+    with _guard:
+        data = read(d)
+        if data["version"] != version:
+            return False
+        checks = data.setdefault("voice_checks", {})
+        if len(checks) >= 2000 and check["id"] not in checks:
+            return False
+        checks[check["id"]] = check
+        _write(d, data)
+        return True
+
+
 def _save(d, data, *, keep_summary=False):
     previous = data.get("summary_version", data["version"])
     data["version"] += 1
@@ -59,10 +80,7 @@ def _save(d, data, *, keep_summary=False):
         data["summary_version"] = previous
     else:
         data.pop("summary_version", None)
-    tmp = d / "marks.tmp"
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
-    tmp.replace(d / "marks.json")
-    return data
+    return _write(d, data)
 
 
 def set_plan(d, plan, version=0):
@@ -71,6 +89,12 @@ def set_plan(d, plan, version=0):
         if data["version"] != version:
             raise ValueError("紀錄已更新，請重新讀取。")
         old = data.get("plan", {}).get("roles", [])
+        for check in data.get("voice_checks", {}).values():
+            key = check["who"]
+            if key.startswith("r"):
+                i = int(key[1:])
+                if i >= len(plan.roles) or plan.roles[i] != old[i]:
+                    raise ValueError("此角色有待核對發言，請先完成核對。")
         for item in data["items"]:
             for edit in item.get("edits", []):
                 for key in edit["who"]:
@@ -102,7 +126,14 @@ def change(d, key, mark=None, *, revision=None, new_role=None):
                     raise ValueError("無法新增講者，請確認角色清單。")
                 data["plan"] = Plan(**{**plan, "roles":[*roles, new_role]}).model_dump()
             items.append(mark.model_dump() if revision is None else mark)
+            if revision is not None and "edits" in mark:
+                checks = data.get("voice_checks", {})
+                for cid, check in list(checks.items()):
+                    if check["span"] in mark["spans"]:
+                        del checks[cid]
         else:
+            if data.get("voice_checks", {}).pop(key, None) is not None:
+                return _save(d, data, keep_summary=True)
             data["items"] = [m for m in items if m["id"] != key]
             if len(items) == len(data["items"]):
                 return data

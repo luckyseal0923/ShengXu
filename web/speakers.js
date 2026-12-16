@@ -29,14 +29,22 @@ function readPlan(prefix) {
   const attendees = num("Attendance"), expected = num("Expected");
   if (attendees && expected && expected > attendees) throw Error("預計發言人數不能大於出席人數。");
   const roles = $(prefix+"Roles").value.split(/[\n、,，]/).map(s=>s.trim()).filter(Boolean);
+  // Keep the stored value of pre-upgrade roles when editing attendance.
+  if (prefix==="current") roles.forEach((role,i)=>{
+    const old=planOf().roles[i];
+    if (old && displayRole(old)===role) roles[i]=old;
+  });
   if (roles.length>200 || new Set(roles).size!==roles.length || roles.some(r=>Array.from(r).length>40))
     throw Error("角色請勿重複，每個稱呼最多 40 字，最多 200 位。");
   return {attendees,expected,roles};
 }
+function displayRole(role) {
+  return role.replace(/^手動 ([A-Z]|\d+)$/,"發言者 $1");
+}
 function showPlan(prefix,plan={}) {
   $(prefix+"Attendance").value = plan.attendees || "";
   $(prefix+"Expected").value = plan.expected || "";
-  $(prefix+"Roles").value = (plan.roles || []).join("\n");
+  $(prefix+"Roles").value = (plan.roles || []).map(displayRole).join("\n");
 }
 function resetPrePlan() {
   showPlan("pre");
@@ -65,6 +73,10 @@ function resetVoicePanel() {
   advice = [];
   $("voiceAdvice").hidden = true;
   $("voiceAdvice").replaceChildren();
+  $("voiceChecks").open=false;
+  $("voiceChecks").hidden=true;
+  $("checkRows").replaceChildren();
+  delete $("checkRows").dataset.stamp;
   $("currentPlan").open = false;
   $("voiceCount").replaceChildren();
   $("voiceWarning").hidden = true;
@@ -75,36 +87,97 @@ function resetVoicePanel() {
 function voiceKey(t) {
   return t.speaker == null ? "" : (currentSpeech.final?"d":"v")+t.speaker+(t.part?"_"+t.part:"");
 }
+// Keep provider IDs for edits/undo, and number only the voices displayed in this
+// meeting. Roles keep their assigned slots even if more provider IDs arrive.
+let directory = null;
+function numberedRole(name) {
+  return /^(?:(?:手動|發言者) )?([A-Z]|\d+)$/.exec(name)?.[1];
+}
+function buildDirectory() {
+  const scope=speechId+"/"+currentSpeech.final;
+  const previous=directory?.scope===scope ? directory.codes : new Map();
+  const codes=new Map(), taken=new Set(), providers=new Set(), used=new Set(), waiting=new Set();
+  const roles=planOf().roles.map((role,i)=>{
+    const key="r"+i, code=numberedRole(role);
+    if (code && !taken.has(code)) {
+      codes.set(key,code);
+      taken.add(code);
+    }
+    return key;
+  });
+  const pending=soundSession?.id===speechId && !currentSpeech.final ? soundSession.pending : null;
+  const checks=new Map((currentSpeech.checks || []).filter(c=>c.ref && !currentSpeech.voices?.[c.ref-1]).map(c=>[c.ref,c]));
+  currentSpeech.turns.forEach((t,i)=>{
+    if (checks.has(i+1)) return;
+    const key=voiceKey(t), row=pieces(t,i);
+    // A matched turn must not leave a phantom provider in the picker.
+    if (pending?.has(i+1) && !currentSpeech.voices?.[i] && !previous.has(key) && !providers.has(key) && key) {
+      waiting.add(key);
+      return;
+    }
+    if (key && !row[0]?.autoId && !row[0]?.acceptedMatch && !waiting.has(key)) providers.add(key);
+    for (const p of row) {
+      if (!p.who || (waiting.has(p.who) && !currentSpeech.voices?.[i])) continue;
+      used.add(p.who);
+      if (!p.who.startsWith("r")) providers.add(p.who);
+    }
+  });
+  for (const key of providers) {
+    waiting.delete(key);
+    const old=previous.get(key);
+    if (old && !taken.has(old)) {
+      codes.set(key,old);
+      taken.add(old);
+    }
+  }
+  let next=0;
+  for (const key of [...roles,...providers]) {
+    if (codes.has(key) || (key.startsWith("r") && !numberedRole(planOf().roles[Number(key.slice(1))]))) continue;
+    let code;
+    do {
+      code=next<26 ? String.fromCharCode(65+next) : String(next+1);
+      next++;
+    } while (taken.has(code));
+    codes.set(key,code);
+    taken.add(code);
+  }
+  function rank(key) {
+    const code=codes.get(key);
+    if (!code) return Infinity;
+    return /^\d+$/.test(code) ? Number(code) : code.charCodeAt(0)-64;
+  }
+  const available=new Set([...providers,...roles].sort((a,b)=>rank(a)-rank(b)));
+  directory={scope,codes,used,available,waiting,checks};
+}
 function voiceName(key) {
   if (!key) return "未區分";
   if (key==="new") return "新講者";
-  if (key.startsWith("r")) return planOf().roles[Number(key.slice(1))] || "待核對角色";
+  if (directory?.waiting.has(key)) return "聲音比對中…";
+  const code=directory?.codes.get(key);
+  if (key.startsWith("r")) return code ? "發言者 "+code : planOf().roles[Number(key.slice(1))] || "待核對角色";
   const [id,part] = key.slice(1).split("_");
   const provisional = key.startsWith("v") && currentSpeech?.final;
   return (provisional?"暫稿 ":"")+(part?"第 "+part+" 段 ":"")+
-    ((!provisional && currentSpeech?.names?.[id]) || speakerLabel(Number(id)));
+    ((!provisional && currentSpeech?.names?.[id]) || (code ? "發言者 "+code : "待核對講者"));
 }
 function pieces(t,index) {
   return currentSpeech.voices?.[index] || [{who:voiceKey(t),text:t.text}];
 }
 function voiceLines(t,index) {
   const corrected = currentSpeech.voices?.[index];
-  if (!corrected) return [{label:turnLabel(t),text:t.text}];
+  if (!corrected) {
+    const key=voiceKey(t);
+    const tentative=soundSession?.id===speechId && !currentSpeech.final && soundSession.tips.has(index+1);
+    const check=directory.checks.has(index+1);
+    const label=check && !directory.codes.has(key) ? "講者待核對" :
+      voiceName(key)+(check?" · 待核對":tentative?" · 待確認":"");
+    return [{label:displayClock(t.at)+"  "+label,text:t.text}];
+  }
   return corrected.map(p=>({label:displayClock(t.at)+"  "+voiceName(p.who)+(p.autoId?" · 自動校正":" · 已校正"),text:p.text}));
 }
 function voiceMarkName(m) {
   const keys = new Set(m.edits.flatMap(e=>e.who));
   return m.tag+" · "+[...keys].map(voiceName).join("、");
-}
-function speakerSets() {
-  const seen = new Set(), used = new Set();
-  currentSpeech.turns.forEach((t,i)=>{
-    if (voiceKey(t)) seen.add(voiceKey(t));
-    for (const p of pieces(t,i)) if (p.who) used.add(p.who);
-  });
-  const roles = planOf().roles.map((_,i)=>"r"+i);
-  const available = new Set([...roles,...seen,...used]);
-  return {seen,used,available};
 }
 function updateVoiceButtons() {
   const block = !!voiceMode || voiceBusy || !!editTag;
@@ -121,16 +194,17 @@ function renderVoicePanel() {
     showPlan("current",plan);
     planStamp = stamp;
   }
-  const {seen,used} = speakerSets();
+  renderVoiceChecks();
+  const {used,waiting} = directory;
   const counts = [];
   if (plan.attendees) counts.push("出席 "+plan.attendees+" 人");
   if (plan.expected) counts.push("預計發言 "+plan.expected+" 人");
   const fragmented = currentSpeech.turns.some(t=>t.part);
-  counts.push(fragmented ? "分段講者待整場核對" : "辨識 "+seen.size+" 人");
-  if (Object.keys(currentSpeech.voices||{}).length) counts.push("校正後 "+used.size+" 個講者標籤");
+  counts.push(fragmented ? "分段講者待整場核對" : "目前 "+used.size+" 個講者標籤");
+  if (waiting.size) counts.push("聲音比對中…");
   $("voiceCount").textContent = counts.join("　·　");
   const warnings = [];
-  if (!fragmented && plan.expected && currentSpeech.turns.length && used.size!==plan.expected)
+  if (!waiting.size && !fragmented && plan.expected && currentSpeech.turns.length && used.size!==plan.expected)
     warnings.push("目前有 "+used.size+" 個發言標籤，與預計人數不同。可稍後核對，不會自動拆分或合併。");
   if (currentSpeech.review?.length) warnings.push(currentSpeech.review.length+" 筆講者校正需核對，請展開紀錄者標記。");
   $("voiceWarning").hidden = !warnings.length;
@@ -151,6 +225,7 @@ async function refreshVoiceProjection(id) {
   adoptMarks(state.marks);
   currentSpeech.voices = state.voices;
   currentSpeech.review = state.review;
+  currentSpeech.checks = state.checks;
   redrawVoices();
 }
 async function setCurrentPlan(plan) {
@@ -190,7 +265,7 @@ function previewCut() {
 }
 function editVoice(mode) {
   if (voiceBusy || voiceMode || editTag || !currentSpeech) return;
-  const {available,used} = speakerSets();
+  const {available,used} = directory;
   const idx=[...picks][0], t=currentSpeech.turns[idx];
   if (mode==="split" && (!t || Array.from(t.text).length<2)) return reportMark("這段文字太短，無法拆分。");
   if (mode==="merge" && !used.size) return reportMark("請先指定講者。");
@@ -233,7 +308,7 @@ $("addRole").onclick=async()=>{
   try {
     const mode=voiceMode, key="r"+plan.roles.length;
     if (!await setCurrentPlan({...plan,roles:[...plan.roles,name]}) || mode!==voiceMode) return;
-    const {available,used}=speakerSets();
+    const {available,used}=directory;
     fillPeople($("voiceTarget"),available,mode==="split" && $("voiceTarget").value ? $("voiceTarget").value:key);
     fillPeople($("voiceOther"),mode==="merge"?used:available,mode==="split" && $("voiceTarget").value!==key ? key:$("voiceOther").value);
     $("extraRole").value="";
@@ -264,10 +339,15 @@ async function saveVoiceEdit(body, inline = false, useSample = true) {
   const id=speechId;
   try {
     const editId=newKey();
-    const result=await voiceRequest("edits",{...body,id:editId});
+    const ref=body.refs[0];
+    const accepted_match=body.action==="assign" && body.refs.length===1 &&
+      (directory.checks.get(ref)?.who===body.target ||
+       (soundSession?.id===id && soundSession.tips.get(ref)?.who===body.target));
+    const result=await voiceRequest("edits",{...body,id:editId,accepted_match});
     adoptMarks(result.marks);
     currentSpeech.voices=result.voices;
     currentSpeech.review=result.review;
+    currentSpeech.checks=result.checks;
     if (!inline) clearPick();
     redrawVoices();
     if (useSample && body.action==="assign" && body.refs.length===1) learnSound(body.refs[0],editId);

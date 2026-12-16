@@ -698,6 +698,7 @@ async function watchSpeech(m, scroll) {
     if (same && data.marks.version < markData.version && currentSpeech?.final===data.final) {
       data.voices=currentSpeech.voices;
       data.review=currentSpeech.review;
+      data.checks=currentSpeech.checks;
     }
     adoptMarks(data.marks);
     currentSpeech = data;
@@ -711,10 +712,11 @@ async function watchSpeech(m, scroll) {
     if (keepNames) { renderTurns(); return; }
     $("namesStatus").textContent = "";
     $("nameFields").replaceChildren();
+    renderTurns();
     if (data.final) {
       for (const id of new Set(data.turns.map(t => t.speaker).filter(id => id != null))) {
         const label = document.createElement("label");
-        label.textContent = speakerLabel(id);
+        label.append(element("span",""));
         const input = document.createElement("input");
         input.dataset.speaker = id;
         input.maxLength = 40;
@@ -725,8 +727,7 @@ async function watchSpeech(m, scroll) {
         $("nameFields").append(label);
       }
     }
-    $("speakerNames").hidden = !$("nameFields").childElementCount;
-    renderTurns();
+    updateNameLabels();
     if (isStreaming(m.id)) showPartial();
     if (m.source === "simulation") refreshSimulationSpeech(m);
   } catch (err) {
@@ -737,20 +738,23 @@ async function watchSpeech(m, scroll) {
   }
 }
 
-function speakerLabel(id) {
-  return id == null ? "未區分" : "發言者 " + (id < 26 ? String.fromCharCode(65 + id) : id + 1);
-}
-
 function displayClock(at) {
   const seconds = Math.floor(at);
   return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
     .map(t => String(t).padStart(2,"0")).join(":");
 }
 
-function turnLabel(turn) {
-  const time = displayClock(turn.at);
-  const part = turn.part ? "第 " + turn.part + " 段 · " : "";
-  return time + "  " + part + (currentSpeech.names[turn.speaker] || speakerLabel(turn.speaker));
+function updateNameLabels() {
+  let visible=0;
+  for (const input of $("nameFields").querySelectorAll("input")) {
+    const code=directory.codes.get("d"+input.dataset.speaker);
+    input.parentElement.hidden=!code;
+    if (code) {
+      input.previousElementSibling.textContent="發言者 "+code;
+      visible++;
+    }
+  }
+  $("speakerNames").hidden=!visible;
 }
 
 $("saveNames").onclick = async () => {

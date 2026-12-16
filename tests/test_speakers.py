@@ -172,7 +172,7 @@ class Speakers(unittest.TestCase):
         transcription.save(self.d,self.speech)
         first=self.edit([3],"new").json()
         self.assertEqual(first["marks"]["version"],2)
-        self.assertEqual(first["marks"]["plan"]["roles"][-1],"手動 C")
+        self.assertEqual(first["marks"]["plan"]["roles"][-1],"發言者 C")
         self.assertEqual(first["voices"],{"2":[{"who":"r3","text":self.turns[2]["text"]}]})
         repeated=self.edit([3],"new",id=f"{1:032x}",version=1)
         self.assertEqual(repeated.json(),first)
@@ -181,8 +181,35 @@ class Speakers(unittest.TestCase):
         self.assertEqual(set(updated["voices"]),{"2","3"})
         self.assertEqual(updated["turns"],self.turns)
         self.assertEqual(updated["marks"]["plan"]["attendees"],6)
-        self.assertNotIn("手動 C",str(speakers.for_minutes(self.speech,marks.read(self.d))))
+        self.assertNotIn("發言者 C",str(speakers.for_minutes(self.speech,marks.read(self.d))))
         self.post.assert_not_called()
+
+    def test_provider_after_manual_and_accepted_match_do_not_collide(self):
+        for t in self.turns:
+            t["speaker"]=7
+        transcription.save(self.d,{**self.speech,"turns":self.turns[:2]})
+        first=self.edit([2],"new").json()
+        self.assertEqual(first["marks"]["plan"]["roles"][-1],"發言者 B")
+        self.turns[2]["speaker"]=1
+        self.turns[3]["speaker"]=9
+        transcription.save(self.d,self.speech)
+        accepted=self.edit([3],"r3",accepted_match=True).json()
+        self.assertTrue(accepted["voices"]["2"][0]["acceptedMatch"])
+        self.assertEqual(self.data()["voices"],accepted["voices"])
+        # Original 7 keeps A, confirmed 1 uses B, distinct 9 gets C.
+        self.assertEqual(self.edit([4],"new").json()["marks"]["plan"]["roles"][-1],"發言者 D")
+        self.assertEqual(self.data()["turns"],self.turns)
+        self.post.assert_not_called()
+
+    def test_legacy_codes_and_sparse_or_restarted_provider_ids(self):
+        self.turns[0].update(speaker=7,part=1)
+        self.turns[1].update(speaker=7,part=2)
+        speech={**self.speech,"turns":self.turns[:2]}
+        rows=speakers.all_rows(speech,{"items":[]})
+        self.assertEqual(speakers.next_label(speech,["手動 B","旁聽"],rows),"發言者 D")
+        rows[1]=[{"who":"r0","autoId":"id"}]
+        self.assertEqual(speakers.next_label(speech,["手動 B","旁聽"],rows),"發言者 C")
+        self.assertEqual(speakers.next_label(speech,list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),rows),"發言者 28")
 
     def test_quick_speaker_is_atomic_and_keeps_split(self):
         self.assertEqual(self.edit([1,2],"new").status_code,409)
@@ -193,7 +220,7 @@ class Speakers(unittest.TestCase):
         self.assertEqual([p["who"] for p in self.data()["voices"]["2"]],["v0","r3"])
         self.edit([3],"new",action="split",other="r3",cut=5).raise_for_status()
         self.assertEqual([p["who"] for p in self.data()["voices"]["2"]],["r4","r3"])
-        self.assertEqual(self.data()["marks"]["plan"]["roles"][-2:],["手動 D","手動 E"])
+        self.assertEqual(self.data()["marks"]["plan"]["roles"][-2:],["發言者 D","發言者 E"])
         self.post.assert_not_called()
 
     def test_quick_tags_and_speaker_edits_are_independent(self):

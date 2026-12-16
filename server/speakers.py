@@ -1,5 +1,6 @@
 """Time-bound corrections over immutable turns. Never match live IDs to batch IDs by number."""
 from bisect import bisect_left, bisect_right
+import re
 from typing import Literal
 from pydantic import BaseModel, Field
 
@@ -18,6 +19,7 @@ class Edit(Request):
     target: str = Field(max_length=32)
     other: str = Field(default="", max_length=32)
     cut: int = Field(default=0, ge=0)
+    accepted_match: bool = False
 
 
 def raw(t, final):
@@ -88,9 +90,24 @@ def project(speech, feedback):
             voices[i] = [{"who": k, "text": txt} for k, txt in zip(keys, texts)]
             if item.get("automatic"):
                 voices[i][0]["autoId"] = item["id"]
+            elif item.get("accepted_match"):
+                voices[i][0]["acceptedMatch"] = True
         if unresolved:
             review.append(item["id"])
-    return {"voices": voices, "review": review}
+    checks = []
+    for check in feedback.get("voice_checks", {}).values():
+        i = locate(check["span"])
+        if i in voices:
+            continue
+        who = check["who"]
+        if final and who.startswith("v"):
+            # Never equate provider IDs from independent diarization passes.
+            anchors = [locate(s) for s in check["anchors"]]
+            ids = {raw(turns[j], True) for j in anchors if j is not None}
+            who = ids.pop() if len(ids)==1 and None not in anchors else ""
+        checks.append(dict(id=check["id"],at=check["span"]["start"],who=who,
+                           reason=check["reason"],ref=i+1 if i is not None else None))
+    return {"voices": voices, "review": review, "checks": checks}
 
 
 def all_rows(speech, feedback):
@@ -111,7 +128,33 @@ def validate(req, speech, feedback):
         raise ValueError("逐字稿或標記已變更，請重新讀取再操作。")
 
 
-def quick_role(speech, data, req, allowed):
+def next_label(speech, roles, rows, checks=()):
+    # Reserve numbered roles first, including legacy meetings. Provider IDs
+    # can be sparse, restart in another part, or be fully resolved by voice.
+    reserved = set()
+    for role in roles:
+        match = re.fullmatch(r"(?:(?:手動|發言者) )?([A-Z]|[0-9]+)", role)
+        if match:
+            reserved.add(match[1])
+    providers = set()
+    pending = {c["ref"] for c in checks}
+    for ref,(t,row) in enumerate(zip(speech["turns"], rows),1):
+        if ref in pending:
+            continue
+        if not (row[0].get("autoId") or row[0].get("acceptedMatch")):
+            providers.add(raw(t, speech["final"]))
+        providers.update(p["who"] for p in row if not p["who"].startswith("r"))
+    providers.discard("")
+    remaining = len(providers)
+    for n in range(len(reserved) + remaining + 1):
+        code = chr(65+n) if n < 26 else str(n+1)
+        if code not in reserved:
+            if not remaining:
+                return "發言者 " + code
+            remaining -= 1
+
+
+def quick_role(speech, data, req, allowed, rows):
     """Allocate a reusable local role and its first correction in one revision."""
     if "new" not in (req.target, req.other):
         return req, None
@@ -120,12 +163,7 @@ def quick_role(speech, data, req, allowed):
         raise ValueError("新增講者時請只選一段發言。")
     roles = data.get("plan", {}).get("roles", [])
     key = "r" + str(len(roles))
-    taken = {t["speaker"] for t in speech["turns"] if t.get("speaker") is not None}
-    for n in range(len(taken) + len(roles) + 1):
-        code = chr(65+n) if n < 26 else str(n+1)
-        label = "手動 " + code
-        if n not in taken and label not in roles:
-            break
+    label = next_label(speech, roles, rows, project(speech,data)["checks"])
     allowed.add(key)
     field = "target" if req.target == "new" else "other"
     return req.model_copy(update={field:key}), label
@@ -141,7 +179,7 @@ def apply(d, speech, req, *, automatic=False):
         raise ValueError("這段發言已變更，無法自動校正。")
     rows = all_rows(speech, data)
     allowed = keys_for(speech, data, rows)
-    req, new_role = quick_role(speech, data, req, allowed)
+    req, new_role = quick_role(speech, data, req, allowed, rows)
     if req.target not in allowed or (req.action != "assign" and
             (req.other not in allowed or req.other == req.target)):
         raise ValueError("請選擇有效且不同的講者。")
@@ -177,6 +215,8 @@ def apply(d, speech, req, *, automatic=False):
     item = dict(id=req.id,tag=tag,spans=[span(turns[i]) for i in refs], edits=changes, anchors=anchors,note="")
     if automatic:
         item.update(tag="聲音自動校正", automatic=True)
+    elif req.accepted_match and req.action == "assign" and len(refs) == 1 and not new_role:
+        item["accepted_match"] = True
     return marks.change(d, req.id, item, revision=req.version, new_role=new_role)
 
 

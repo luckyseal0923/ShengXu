@@ -16,14 +16,12 @@ function resetInline() {
 }
 
 function inlineOptions() {
-  const {seen,used,available} = speakerSets();
-  // Put the detected voices and already used manual labels before silent attendees.
-  const manual=[...available].filter(k=>k.startsWith("r") && /^手動 ([A-Z]|\d+)$/.test(voiceName(k)));
-  const keys = [...new Set([...seen,...manual,...used,...available])];
+  const {available,used,codes} = directory;
+  const keys = [...available].sort((a,b)=>Number(!codes.has(a) && !used.has(a))-Number(!codes.has(b) && !used.has(b)));
   const options = keys.map(key=>{
     const name = voiceName(key);
     const short = name.replace(/^發言者 ([A-Z]|\d+)$/,"$1");
-    return {key,name,short,manual:manual.includes(key)};
+    return {key,name,short,manual:key.startsWith("r") && codes.has(key)};
   });
   return {options,stamp:JSON.stringify([speechId,currentSpeech.final,options])};
 }
@@ -84,6 +82,10 @@ function addInline(row,pick,t,index,opts,matches) {
     const plus=inlineButton("＋ 新講者","speaker","new");
     plus.title="新增本場代號，指定這一段";
     bar.append(plus);
+    if (directory.waiting.has(p.who)) {
+      plus.disabled=true;
+      plus.title="正在比對本場聲音，完成後即可新增講者";
+    }
     controls.append(bar);
   }
   const tags=element("div","","inline-tags");

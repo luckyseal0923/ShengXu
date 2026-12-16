@@ -36,6 +36,7 @@ function turnAudioLabel(button,t,playing) {
 function turnAudioButton(t,index) {
   const b=smallButton("",()=>void playTurnAudio(t,index));
   b.classList.add("turn-listen");
+  b.dataset.turn=index;
   turnAudioLabel(b,t,turnPlayback?.index===index && turnPlayback.id===speechId);
   b.disabled=!(t.end>t.at && t.end-t.at<=90);
   b.title=b.disabled ? "這段缺少可用的起訖時間或超過 90 秒" : "只播放這段原音，再按一次停止";
@@ -55,6 +56,7 @@ function stopTurnAudio(resume=true) {
   if (speechId===p.id) {
     const b=rowAt(p.index)?.querySelector(".turn-listen");
     if (b) turnAudioLabel(b,p.t,false);
+    for (const el of $("checkRows")?.querySelectorAll?.('[data-turn="'+p.index+'"]') || []) turnAudioLabel(el,p.t,false);
   }
   if (resume && p.resume && p.run===simulationRun && !p.run.lost && !p.run.closing) void playSim(p.run);
   resumeFollow();
@@ -68,6 +70,7 @@ async function playTurnAudio(t,index) {
   const p=turnPlayback={t,index,id:speechId,run,resume,abort:new AbortController()};
   const b=rowAt(index)?.querySelector(".turn-listen");
   if (b) turnAudioLabel(b,t,true);
+  for (const el of $("checkRows")?.querySelectorAll?.('[data-turn="'+index+'"]') || []) turnAudioLabel(el,t,true);
   if (resume) {
     simAudio.pause();
     $("simToggle").textContent="繼續播放";

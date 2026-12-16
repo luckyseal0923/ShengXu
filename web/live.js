@@ -174,6 +174,7 @@ function adoptMarks(data) {
 }
 function resetMarks() {
   stopTurnAudio(false);
+  directory=null;
   resetInline();
   $("batchTools").open = false;
   markData = {version:0, items:[]};
@@ -268,6 +269,9 @@ function renderTurns(append = false) {
   const added = turns.length > box.childElementCount;
   const atEnd = atLiveEdge();
   box.classList.toggle("is-live",!!liveFeed());
+  queueSoundComparisons();
+  buildDirectory();
+  if (currentSpeech.final) updateNameLabels();
   const opts = inlineOptions();
   const start = append && opts.stamp === box.dataset.people ? box.childElementCount : 0;
   box.dataset.people = opts.stamp;
@@ -279,7 +283,7 @@ function renderTurns(append = false) {
     const turn = turns[index];
     const matches = markData.items.filter(m=>!m.edits && m.spans.some(s=>overlaps(turn,s)));
     const previous = box.children[index];
-    const stamp = JSON.stringify([turn, currentSpeech.voices?.[index], opts.stamp, matches.map(m=>m.id)]);
+    const stamp = JSON.stringify([turn, currentSpeech.voices?.[index], opts.stamp, directory.waiting.has(voiceKey(turn)), directory.checks.has(index+1), soundSession?.tips.has(index+1), matches.map(m=>m.id)]);
     if (previous?.rowStamp === stamp) continue;
     const row = element("div", "", "turn-row");
     row.rowStamp = stamp;

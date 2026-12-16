@@ -145,10 +145,11 @@ class VoiceTest(unittest.TestCase):
 
     def test_high_match_auto_undo_and_manual_only_minutes(self):
         s=self.trained()
-        self.assertTrue(s.run(dict(action="compare",ref=4))["eligible"])
+        self.assertTrue(s.run(dict(action="compare",ref=4,quiet=True))["eligible"])
         result=s.run(dict(action="apply",ref=4))
         self.assertEqual(result["applied"],"r0")
         data=marks.read(self.d)
+        self.assertFalse(data["voice_checks"])
         item=data["items"][-1]
         self.assertTrue(item["automatic"])
         self.assertEqual(data["summary_version"],3)
@@ -162,6 +163,40 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(s.run(dict(action="sync"))["reset"],["r0"])
         self.assertFalse(s.samples)
         self.assertNotIn(3,speakers.project(self.speech,marks.read(self.d))["voices"])
+
+    def test_quiet_suggestion_persists_without_audio_or_summary_edit(self):
+        s=self.trained()
+        self.turns[3].update(speaker=1,end=13.7)
+        transcription.save(self.d,self.speech)
+        result=s.run(dict(action="compare",ref=4,quiet=True))
+        self.assertNotIn("eligible",result)
+        check=result["check"]
+        self.assertEqual(check["reason"],"short")
+        self.assertEqual(s.run(dict(action="compare",ref=4,quiet=True))["check"],check)
+        s.close()
+        data=marks.read(self.d)
+        self.assertEqual(data["version"],3)
+        self.assertEqual(set(data["voice_checks"][check["id"]]),{"id","span","who","anchors","reason"})
+        self.assertEqual(speakers.for_minutes(self.speech,data)[3]["speaker"],1)
+        self.speech.update(final=True,status="complete")
+        transcription.save(self.d,self.speech)
+        self.assertEqual(self.client.get(self.base+"/transcription").json()["checks"],[check])
+        self.client.delete(self.base+"/marks/"+check["id"]).raise_for_status()
+        self.assertFalse(self.client.get(self.base+"/transcription").json()["checks"])
+        self.assertEqual(marks.read(self.d)["summary_version"],3)
+
+    def test_quiet_resegmentation_and_manual_confirmation(self):
+        s=self.trained()
+        s.after["r0"]=4
+        self.assertNotIn("check",s.run(dict(action="compare",ref=4)))
+        result=s.run(dict(action="compare",ref=4,quiet=True))
+        self.assertEqual(result["check"]["reason"],"earlier")
+        changed={**self.speech,"turns":self.turns[:3],"final":True}
+        self.assertIsNone(speakers.project(changed,marks.read(self.d))["checks"][0]["ref"])
+        edit=speakers.Edit(id="d"*32,action="assign",target="r0",refs=[4],version=3,final=False,accepted_match=True)
+        speakers.apply(self.d,self.speech,edit)
+        self.assertFalse(marks.read(self.d)["voice_checks"])
+        self.assertEqual(speakers.for_minutes(self.speech,marks.read(self.d))[3]["speaker"],"r0")
 
     def test_manual_edit_wins_and_no_forged_or_stale_apply(self):
         s=self.trained()
@@ -178,11 +213,11 @@ class VoiceTest(unittest.TestCase):
     def test_no_backfill_short_or_missing_confirmation(self):
         s=self.trained()
         s.after["r0"]=4
-        self.assertNotIn("eligible",s.run(dict(action="compare",ref=4)))
+        self.assertEqual(s.run(dict(action="compare",ref=4))["reviewReason"],"earlier")
         s.after["r0"]=3
         self.turns[3]["end"]=13.7
         transcription.save(self.d,self.speech)
-        self.assertNotIn("eligible",s.run(dict(action="compare",ref=4)))
+        self.assertEqual(s.run(dict(action="compare",ref=4))["reviewReason"],"short")
         self.turns[3]["end"]=15
         transcription.save(self.d,self.speech)
         marks.change(self.d,self.edit.id)
@@ -190,6 +225,7 @@ class VoiceTest(unittest.TestCase):
         self.assertEqual(result["suggestion"],"r0")
         self.assertNotIn("eligible",result)
         self.assertEqual(result["counts"],{"r0":2})
+        self.assertEqual(result["reviewReason"],"examples")
 
     def test_strict_threshold_margin_and_sample_consistency(self):
         query=np.array([1.,0.])
