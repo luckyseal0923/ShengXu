@@ -126,3 +126,105 @@ class VoiceTest(unittest.TestCase):
                 self.assertNotIn("suggestion",s.run(dict(action="compare",ref=ref)))
                 s.run(dict(action="learn",ref=ref,id=edit.id))
             self.assertEqual(list(s.samples),[1,3,4])
+
+    def trained(self):
+        # Simulate three different utterances arriving before a fourth one.
+        s=vm.Session(self.d,False)
+        s.append(0,bytes(32000*16))
+        self.enterContext(patch.object(voice_model,"vector",return_value=np.array([1.,0.])))
+        transcription.save(self.d,{**self.speech,"turns":self.turns[:3]})
+        self.assertEqual(s.run(self.learn)["counts"],{"r0":1})
+        for ref in (1,3):
+            edit=speakers.Edit(id=f"{ref:032x}",action="assign",target="r0",refs=[ref],
+                   version=marks.read(self.d)["version"],final=False)
+            speakers.apply(self.d,self.speech,edit)
+            result=s.run(dict(action="learn",ref=ref,id=edit.id))
+            self.assertEqual(result["counts"],{"r0":2 if ref==1 else 3})
+        transcription.save(self.d,self.speech)
+        return s
+
+    def test_high_match_auto_undo_and_manual_only_minutes(self):
+        s=self.trained()
+        self.assertTrue(s.run(dict(action="compare",ref=4))["eligible"])
+        result=s.run(dict(action="apply",ref=4))
+        self.assertEqual(result["applied"],"r0")
+        data=marks.read(self.d)
+        item=data["items"][-1]
+        self.assertTrue(item["automatic"])
+        self.assertEqual(data["summary_version"],3)
+        projected=speakers.project(self.speech,data)["voices"][3][0]
+        self.assertEqual(projected["who"],"r0")
+        self.assertEqual(projected["autoId"],item["id"])
+        self.assertEqual(speakers.for_minutes(self.speech,data)[3]["speaker"],0)
+        self.assertEqual(s.run(dict(action="learn",ref=4,id=item["id"]))["reason"],"invalid")
+        self.assertEqual(len(s.samples),3)
+        marks.change(self.d,item["id"])
+        self.assertEqual(s.run(dict(action="sync"))["reset"],["r0"])
+        self.assertFalse(s.samples)
+        self.assertNotIn(3,speakers.project(self.speech,marks.read(self.d))["voices"])
+
+    def test_manual_edit_wins_and_no_forged_or_stale_apply(self):
+        s=self.trained()
+        self.assertEqual(s.run(dict(action="apply",ref=4))["reason"],"invalid")
+        s.run(dict(action="compare",ref=4))
+        self.assertEqual(s.run(dict(action="apply",ref=1))["reason"],"invalid")
+        s.run(dict(action="compare",ref=4))
+        edit=speakers.Edit(id="c"*32,action="assign",target="new",refs=[4],version=3,final=False)
+        speakers.apply(self.d,self.speech,edit)
+        self.assertEqual(s.run(dict(action="apply",ref=4))["reason"],"invalid")
+        self.assertEqual(s.run(dict(action="compare",ref=4))["reason"],"skip")
+        self.assertEqual(marks.read(self.d)["items"][-1]["id"],edit.id)
+
+    def test_no_backfill_short_or_missing_confirmation(self):
+        s=self.trained()
+        s.after["r0"]=4
+        self.assertNotIn("eligible",s.run(dict(action="compare",ref=4)))
+        s.after["r0"]=3
+        self.turns[3]["end"]=13.7
+        transcription.save(self.d,self.speech)
+        self.assertNotIn("eligible",s.run(dict(action="compare",ref=4)))
+        self.turns[3]["end"]=15
+        transcription.save(self.d,self.speech)
+        marks.change(self.d,self.edit.id)
+        result=s.run(dict(action="compare",ref=4))
+        self.assertEqual(result["suggestion"],"r0")
+        self.assertNotIn("eligible",result)
+        self.assertEqual(result["counts"],{"r0":2})
+
+    def test_strict_threshold_margin_and_sample_consistency(self):
+        query=np.array([1.,0.])
+        samples={i:("id","r0",query) for i in [1,2,3]}
+        self.assertEqual(vm.classify(samples,query,8),("r0",True))
+        self.assertEqual(vm.classify(samples,query,3),("r0",False))
+        self.assertEqual(vm.classify(samples,np.array([.83,.55]),8),("r0",False))
+        samples[4]=("other","r1",np.array([.88,.475]))
+        self.assertEqual(vm.classify(samples,query,8),("r0",False))
+        del samples[4]
+        samples[2]=("id","r0",np.array([.84,.543]))
+        samples[3]=("id","r0",np.array([.84,-.543]))
+        self.assertEqual(vm.classify(samples,query,8),("r0",False))
+
+    def test_turn_audio_auth_and_boundaries_for_parts_and_archived_audio(self):
+        import io,wave
+        buf=io.BytesIO()
+        with wave.open(buf,"wb") as out:
+            out.setparams((1,2,16000,0,"NONE","NONE"))
+            out.writeframes(np.repeat(np.array([31,62,93,124],dtype="<i2"),64000).tobytes())
+        wav=buf.getvalue()
+        url=self.base+"/turn-audio/2?start=64000&end=112000"
+        with TestClient(self.app.app,base_url="https://testserver") as guest:
+            self.assertEqual(guest.get(url).status_code,401)
+        self.assertEqual(self.client.get(url).status_code,409)
+        m=self.app.read(self.d)
+        for i,part in enumerate([wav[:170001],wav[170001:]]):
+            (self.d/"parts"/f"{i}.bin").write_bytes(part)
+            m["parts"][str(i)]={"size":len(part)}
+        self.app.write(self.d,m)
+        res=self.client.get(url)
+        self.assertEqual(res.content,b"\x3e\x00"*48000)
+        self.assertEqual(res.headers["cache-control"],"no-store")
+        (self.d/"recording.original").write_bytes(wav)
+        self.app.write(self.d,{**m,"state":"complete"})
+        self.assertEqual(self.client.get(url).content,res.content)
+        self.assertEqual(self.client.get(url.replace("112000","128000")).status_code,409)
+        self.assertEqual(self.client.get(url.replace("/2?","/0?")).status_code,409)

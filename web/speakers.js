@@ -90,7 +90,7 @@ function pieces(t,index) {
 function voiceLines(t,index) {
   const corrected = currentSpeech.voices?.[index];
   if (!corrected) return [{label:turnLabel(t),text:t.text}];
-  return corrected.map(p=>({label:displayClock(t.at)+"  "+voiceName(p.who)+" · 已校正",text:p.text}));
+  return corrected.map(p=>({label:displayClock(t.at)+"  "+voiceName(p.who)+(p.autoId?" · 自動校正":" · 已校正"),text:p.text}));
 }
 function voiceMarkName(m) {
   const keys = new Set(m.edits.flatMap(e=>e.who));

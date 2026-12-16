@@ -264,6 +264,42 @@ def audio(meeting: str, request: Incoming):
     return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream",
                         filename=m.get("filename", "recording"))
 
+# Only serve the timestamp of an existing turn, never a client-defined audio range.
+_clip_slots = threading.BoundedSemaphore(2)
+
+
+@app.get("/api/meetings/{meeting}/turn-audio/{ref}")
+def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    turns = transcription.status(d)["turns"]
+    if not 1 <= ref <= len(turns):
+        raise HTTPException(409, "這段發言尚未同步，請稍後再試。")
+    turn = turns[ref-1]
+    if (start != round(turn["at"]*16000) or end != round(turn.get("end",0)*16000)
+            or not 0 < end-start <= 90*16000):
+        raise HTTPException(409, "發言時間已變更或缺少完整時間，請重新核對逐字稿。")
+    m = read(d)
+    count = 0
+    if m.get("state")=="recording":
+        while str(count) in m["parts"]:
+            count += 1
+        if not count:
+            raise HTTPException(409, "這段原音還沒上傳，請稍後再試。")
+    if not _clip_slots.acquire(blocking=False):
+        raise HTTPException(503,"回聽忙碌中，請稍後再試。")
+    try:
+        try:
+            pcm = voice_match.read_file(d,start,end,count)
+        except (OSError,subprocess.TimeoutExpired):
+            pcm = b""
+    finally:
+        _clip_slots.release()
+    if not pcm or len(pcm)//2 < end-start-1600 or len(pcm)//2 > end-start:
+        raise HTTPException(409, "暫時無法取得這段原音，請在音檔儲存完成後再試。")
+    return Response(pcm,media_type="application/octet-stream")
+
+
 @app.get("/api/transcription")
 def transcription_settings(request: Incoming):
     auth(request)

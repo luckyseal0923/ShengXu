@@ -250,6 +250,7 @@ function checkpoint(run) {
 }
 
 function disposeRun() {
+  stopTurnAudio(false);
   const run = simulationRun;
   simulationRun = null;
   if (run) {
@@ -278,6 +279,7 @@ function clearSimulation() {
   resetSimClock();
 }
 function endOptions() {
+  stopTurnAudio(false);
   const run = simulationRun;
   if (!run || run.closing) return;
   simAudio.pause();
@@ -292,6 +294,7 @@ function endOptions() {
     (run.meeting.auto_minutes ? "，並將全稿和標記送 Gemini 整理" : "") + "，包含尚未播放的部分。";
 }
 async function finishRun(action) {
+  stopTurnAudio(false);
   const run = simulationRun;
   if (!run || run.closing) return;
   run.closing = true;
@@ -346,6 +349,7 @@ async function playSim(run) {
 $("simToggle").onclick = () => {
   const run = simulationRun;
   if (!run || run.lost || run.closing) return;
+  stopTurnAudio(false);
   if (simAudio.paused) { void playSim(run); return; }
   simAudio.pause();
   tick(run);

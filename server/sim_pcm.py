@@ -27,15 +27,15 @@ def decode(d, out):
         raise ValueError("empty")
 
 
-def clip(d, start, stop, out):
-    """Read a bounded window of a simulation in its own decoder process."""
-    if not 0 <= start < stop <= MAX_SAMPLES or stop-start > RATE*8:
+def clip(d, start, stop, out, count=0):
+    """Read one bounded window of an original or a contiguous recording prefix."""
+    if not 0 <= start < stop <= MAX_SAMPLES or stop-start > RATE*90:
         raise ValueError("clip")
     converter = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-    with source(d, 0) as audio:
+    with source(d, count) as audio:
         stream = audio.streams.audio[0]
         origin = float((stream.start_time or 0)*stream.time_base)
-        if start > 2*RATE:
+        if not count and start > 2*RATE:
             try:
                 audio.seek(int((origin + start/RATE - 1.5)/stream.time_base), stream=stream)
             except av.error.FFmpegError:
@@ -58,7 +58,7 @@ def clip(d, start, stop, out):
 
 
 if __name__ == "__main__":
-    if len(sys.argv)==4:
-        clip(Path(sys.argv[1]),int(sys.argv[2]),int(sys.argv[3]),sys.stdout.buffer)
+    if len(sys.argv)==5:
+        clip(Path(sys.argv[1]),int(sys.argv[2]),int(sys.argv[3]),sys.stdout.buffer,int(sys.argv[4]))
     else:
         decode(Path(sys.argv[1]),sys.stdout.buffer)

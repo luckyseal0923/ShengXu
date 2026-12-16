@@ -4,6 +4,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -23,28 +24,36 @@ def observe(d, offset, frame):
         session.append(offset, frame)
 
 
-def read_file(d, start, end):
+def read_file(d, start, end, count=0):
     env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","TEMP","TMP","LANG") if k in os.environ}
-    result = subprocess.run([sys.executable,"-m","server.sim_pcm",str(d),str(start),str(end)],
+    result = subprocess.run([sys.executable,"-m","server.sim_pcm",str(d),str(start),str(end),str(count)],
                             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=env,timeout=10)
     return result.stdout if result.returncode == 0 else b""
 
 
-def winner(samples, query, ref):
+def classify(samples, query, ref):
     """Use only earlier manual examples. Abstain on ties and weak evidence."""
     scores = {}
     for i, (_, who, v) in samples.items():
         if i < ref:
             scores.setdefault(who,[]).append(float(v @ query))
     if not scores:
-        return None
+        return None, False
     ranked = sorted(((sum(vals)/len(vals), key) for key,vals in scores.items()), reverse=True)
     top, key = ranked[0]
-    if top < (.78 if len(ranked)==1 else .72):
-        return None
-    if len(ranked)>1 and top-ranked[1][0] < .10:
-        return None
-    return key
+    gap = top-ranked[1][0] if len(ranked)>1 else 2
+    if top < (.78 if len(ranked)==1 else .72) or gap < .10:
+        return None, False
+    # These are cosine thresholds, not calibrated probabilities. Require
+    # independent, mutually consistent examples and a stricter lead for writes.
+    vectors = [v for i,(_,who,v) in samples.items() if i<ref and who==key]
+    strong = (len(vectors)==3 and top>=.85 and min(scores[key])>=.78 and gap>=.15
+              and all(float(v @ w)>=.75 for i,v in enumerate(vectors) for w in vectors[:i]))
+    return key, strong
+
+
+def winner(samples, query, ref):
+    return classify(samples,query,ref)[0]
 
 
 def latest(data, t):
@@ -62,6 +71,9 @@ class Session:
         self.frames = deque()
         self.guard = threading.Lock()
         self.samples = {}
+        self.after = {}
+        self.applied = {}
+        self.proposal = None
         self.version = -1
         self.closed = False
 
@@ -95,12 +107,18 @@ class Session:
             self.closed = True
             self.frames.clear()
             self.samples.clear()
+            self.applied.clear()
+            self.after.clear()
+            self.proposal = None
 
     def run(self, event):
         data = marks.read(self.d)
         action = event.get("action")
-        if action not in ("learn","compare","sync"):
+        if action not in ("learn","compare","sync","apply"):
             raise ValueError()
+        # Only the immediately preceding comparison on this socket can be applied.
+        proposal, self.proposal = self.proposal, None
+        reset = set()
         changed = data["version"] != self.version
         if changed or action!="sync":
             speech = transcription.status(self.d)
@@ -109,23 +127,57 @@ class Session:
             turns = speech["turns"]
         if changed:
             with self.guard:
-                for ref,(mid,_,_) in list(self.samples.items()):
-                    if ref>len(turns) or (latest(data,turns[ref-1]) or {}).get("id") != mid:
+                if self.applied:
+                    by_span = {(s["start"],s["end"]):(m["id"],edit["who"])
+                               for m in data["items"] for s,edit in zip(m["spans"],m.get("edits",[]))}
+                    for ref,(mid,key) in list(self.applied.items()):
+                        row = turns[ref-1] if ref<=len(turns) else {}
+                        new_id, people = by_span.get((row.get("at"),row.get("end")), (None,[]))
+                        if new_id!=mid:
+                            del self.applied[ref]
+                            if people!=[key]:
+                                reset.add(key)
+                for ref,(mid,key,_) in list(self.samples.items()):
+                    if key in reset or ref>len(turns) or (latest(data,turns[ref-1]) or {}).get("id") != mid:
                         del self.samples[ref]
             self.version = data["version"]
         with self.guard:
             known = self.samples.copy()
         response = dict(action=action, version=self.version)
+        if reset:
+            response["reset"] = sorted(reset)
         if action!="sync":
             ref = event.get("ref")
             if type(ref) is not int or not 1<=ref<=len(turns):
                 return {**response,"reason":"pending","refs":list(known)}
             response["ref"] = ref
-            reason = self.process(action,ref,turns,data,event,known,response)
+            if action=="apply":
+                reason = self.apply(proposal,ref,speech,response)
+            else:
+                reason = self.process(action,ref,turns,data,event,known,response)
             if reason:
                 response["reason"] = reason
         with self.guard:
-            return {**response,"refs":list(self.samples)}
+            counts = {}
+            for _,key,_ in self.samples.values():
+                counts[key] = counts.get(key,0)+1
+            return {**response,"refs":list(self.samples),"counts":counts}
+
+    def apply(self, proposal, ref, speech, response):
+        if not proposal or proposal[:2]!=(ref,self.version) or self.closed:
+            return "invalid"
+        who = proposal[2]
+        edit = speakers.Edit(id=secrets.token_hex(16), action="assign", refs=[ref],
+                             version=self.version, target=who, final=False)
+        try:
+            updated = speakers.apply(self.d,speech,edit,automatic=True)
+        except ValueError:
+            response["suggestion"] = who
+            return "conflict"
+        self.applied[ref] = (edit.id,who)
+        self.version = updated["version"]
+        response.update(applied=who,version=self.version)
+        return None
 
     def process(self, action, ref, turns, data, event, known, response):
         t = turns[ref-1]
@@ -164,11 +216,16 @@ class Session:
                 if len(self.samples)>=60:
                     return "limit"
                 self.samples[ref] = (correction["id"],who,vector)
+                # Don't change speech already visible when the third example arrived.
+                self.after[who] = len(turns)
             response["learned"] = who
         else:
-            key = winner(known,vector,ref)
+            key, strong = classify(known,vector,ref)
             if key and key!=speakers.raw(t,False):
                 response["suggestion"] = key
+                if strong and b-a>=2 and ref>self.after.get(key,ref):
+                    self.proposal = (ref,self.version,key)
+                    response["eligible"] = True
         return None
 
 

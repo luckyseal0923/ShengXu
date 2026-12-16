@@ -254,3 +254,13 @@ footer {color:#546f68}
 .sound-tip {border-radius:10px;background:#e9f1fc;color:#224b79;padding:8px}
 .sound-tip button {background:white;color:#224b79}
 .sound-tip button:first-of-type {background:#246451;color:white}
+
+/* Keep listening separate from text selection and speaker controls. */
+#soundAutoLabel {font-size:14px;margin:7px 0 0}
+#soundProgress {font-weight:650}
+#soundProgress:empty {display:none}
+.turn-content {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px}
+.turn-content > :not(.pick,.turn-listen) {grid-column:1/-1;justify-self:start}
+.turn-listen {margin-top:2px;min-height:34px;white-space:nowrap}
+.turn-listen[aria-pressed=true] {background:#245c53;color:#fff}
+@media (pointer:coarse) {.turn-listen {min-height:44px}}

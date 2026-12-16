@@ -45,10 +45,21 @@ function addInline(row,pick,t,index,opts,matches) {
   row.dataset.index=index;
   const content=element("div","","turn-content");
   const controls=element("div","","turn-controls");
-  content.append(pick);
+  content.append(pick,turnAudioButton(t,index));
   row.append(content,controls);
   const time = displayClock(t.at);
   const parts=pieces(t,index);
+  const autoId=parts[0]?.autoId;
+  if (autoId) {
+    const undo=smallButton("撤銷自動校正",()=>{
+      const mark=markData.items.find(m=>m.id===autoId && m.automatic);
+      if (!mark || currentSpeech?.voices?.[index]?.[0]?.autoId!==autoId) return;
+      undo.disabled=true;
+      void saveChange(speechId,mark,true).finally(()=>{undo.disabled=false;});
+    });
+    undo.title="還原原始講者，重新累積這位講者的聲音樣本";
+    content.append(undo);
+  }
   for (const [n,p] of parts.entries()) {
     const bar=element("div","","inline-bar");
     const title=parts.length===1 ? "講者" : (n===0?"前段":"後段");

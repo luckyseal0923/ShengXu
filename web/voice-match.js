@@ -14,7 +14,7 @@ function updateSoundOption() {
   else if (live && !speechReady) info.textContent="即時錄音需要先設定 Deepgram 才能比對。已有逐字稿的模擬仍可使用。";
   else if (!option.checked) info.textContent="這場不會擷取聲音樣本，仍可手動校正講者。";
   else info.textContent=(live && !$("autoSpeech").checked ? "只錄音不比對，勾選下方「即時轉錄這場會議」後才會啟用。" : "")+
-    "手動改一段講者後，自動取樣並提示後續相似發言。請先取得與會者同意，會後清除聲音特徵。";
+    "同一講者手動指定或接受建議滿 3 段有效樣本後，自動校正後續高相似發言。會中可改為只提示。請先取得與會者同意，會後清除聲音特徵。";
 }
 $("soundOpt").onchange=()=>{
   soundOptOut=!$("soundOpt").checked;
@@ -27,7 +27,7 @@ function soundRequested() {
   return option.checked && !option.disabled && !$("soundSetup").hidden &&
     (!$("simPanel").hidden || (!$("livePanel").hidden && $("autoSpeech").checked));
 }
-const soundNotice="本場聲音比對已開啟。手動校正單段講者後，聲緒伺服器會自動取樣並提示後續相似發言。結束後清除聲音特徵，保留原錄音、逐字稿及已確認的校正。";
+const soundNotice="本場聲音比對已開啟。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
 function soundStatus(text) {
   $("soundStatus").textContent=text;
 }
@@ -46,7 +46,8 @@ function stopSoundMatch(message="") {
     s.tips.clear();
   }
   $("soundPanel").hidden=!message;
-  $("soundStop").hidden=true;
+  $("soundStop").hidden=$("soundAutoLabel").hidden=true;
+  $("soundProgress").textContent="";
   $("soundTitle").textContent="本場聲音比對";
   soundStatus(message);
   for (const el of inlineList.querySelectorAll(".sound-result")) el.remove();
@@ -57,7 +58,10 @@ function startSoundMatch(meeting) {
   stopSoundMatch();
   if (!meeting.voice_match) return;
   const s=soundSession={id:meeting.id,queue:[],tips:new Map(),dismissed:new Set(),refs:[],seen:0,version:-1,ready:false};
-  $("soundPanel").hidden=$("soundStop").hidden=false;
+  $("soundPanel").hidden=$("soundStop").hidden=$("soundAutoLabel").hidden=false;
+  $("soundAuto").checked=true;
+  $("soundAuto").onchange=()=>soundStatus($("soundAuto").checked ?
+    "每位講者滿 3 段有效樣本後，只自動校正高相似的新發言。" : "目前只提示，請核對後再接受。");
   soundStatus("正在連接本場聲音比對…");
   const fail=()=>{if(soundSession===s) stopSoundMatch("聲音比對已中斷，仍可手動校正。");};
   try {
@@ -66,7 +70,7 @@ function startSoundMatch(meeting) {
     s.timeout=setTimeout(fail,12000);
     ws.onopen=()=>ws.send(tabKey || "device");
     ws.onclose=ws.onerror=fail;
-    ws.onmessage=e=>{
+    ws.onmessage=async e=>{
       if (soundSession!==s) return;
       const msg=JSON.parse(e.data);
       clearTimeout(s.timeout);
@@ -76,8 +80,17 @@ function startSoundMatch(meeting) {
         s.heartbeat=setInterval(()=>enqueueSound(s,{action:"sync"}),12000);
         refreshSoundMatch();
       } else {
-        s.inflight=null;
+        if (msg.applied && s.id===speechId) {
+          try {
+            await refreshVoiceProjection(s.id);
+            if (s===soundSession) soundStatus("已自動校正為 "+voiceName(msg.applied)+"。可在發言旁撤銷。");
+          } catch {
+            if (s===soundSession) soundStatus("已儲存自動校正，但畫面尚未同步。請稍後核對。");
+          }
+        }
+        if (s!==soundSession) return;
         receiveSound(s,msg);
+        s.inflight=null;
       }
       void pumpSound(s);
     };
@@ -122,9 +135,14 @@ function receiveSound(s,msg) {
     if (!s.refs.length) soundStatus("樣本已移除。請重新指定一段清楚的發言。");
   }
   $("soundTitle").textContent="本場聲音比對 · "+s.refs.length+" 段樣本";
+  if (msg.counts) $("soundProgress").textContent=Object.entries(msg.counts)
+    .map(([who,n])=>voiceName(who)+" "+n+"/3").join("　·　");
+  if (msg.reset?.length) soundStatus("已清除 "+msg.reset.map(voiceName).join("、")+" 的樣本。重新確認 3 段後才能再自動校正。");
   if (msg.action==="learn") {
     if (msg.learned) {
-      soundStatus("已採用 "+voiceName(msg.learned)+" 的聲音。後續有相似發言時會提示，請核對後再接受。");
+      const n=msg.counts?.[msg.learned] || 1;
+      soundStatus("已採用 "+voiceName(msg.learned)+" 的聲音。"+(!$("soundAuto").checked ? "目前只提示。" :
+        n<3 ? "再確認 "+(3-n)+" 段有效發言即可自動校正。" : "樣本已足夠。高相似的新發言會自動校正，可隨時撤銷。"));
       // Catch up on recent speech without rescanning an entire long recording.
       const count=s.id===speechId ? currentSpeech?.turns.length || 0 : s.seen;
       s.seen=Math.max(Math.min(s.seen,msg.ref),count-10);
@@ -135,8 +153,17 @@ function receiveSound(s,msg) {
       soundStatus("講者校正仍保留。"+(reasons[msg.reason] || "此段無法取樣")+"，請選另一段單人發言。");
     }
   }
-  if (msg.suggestion && s.id===speechId && msg.version===markData.version && !currentSpeech?.voices?.[msg.ref-1]) {
-    s.tips.set(msg.ref,msg.suggestion);
+  if (msg.suggestion && s.id===speechId && msg.version===markData.version &&
+      !currentSpeech?.voices?.[msg.ref-1] && !s.dismissed.has(msg.ref)) {
+    // Keep manual work ahead of automation. The server rechecks the exact
+    // proposal and revision on this socket before storing the correction.
+    if (msg.eligible && $("soundAuto").checked && !simulationRun?.closing && !currentSpeech.final &&
+        !voiceBusy && !voiceMode && !editTag && !inlineDraft && !inlinePending.size &&
+        !picks.size && !s.queue.some(job=>job.action==="learn")) {
+      s.queue.unshift({action:"apply",ref:msg.ref});
+    } else {
+      s.tips.set(msg.ref,msg.suggestion);
+    }
   }
   refreshSoundMatch();
 }
@@ -184,7 +211,7 @@ function drawSoundRow(s,i) {
     const take=smallButton("接受",async()=>{
       if (s!==soundSession || s.id!==speechId || s.tips.get(ref)!==tip || voiceBusy || editTag || voiceMode) return;
       take.disabled=true;
-      if (await saveVoiceEdit({action:"assign",refs:[ref],target:tip},true,false)) s.tips.delete(ref);
+      if (await saveVoiceEdit({action:"assign",refs:[ref],target:tip},true)) s.tips.delete(ref);
       take.disabled=false;
     });
     const skip=smallButton("維持原判斷",()=>{
@@ -193,6 +220,7 @@ function drawSoundRow(s,i) {
       drawSoundRow(s,i);
     });
     box.classList.add("sound-tip");
+    take.title="確認講者並嘗試將這一段加入本場聲音樣本";
     box.append(element("span","聲音相似，可能是 "+voiceName(tip)),take,skip);
   } else if (enrolled) {
     box.append(element("span","✓ 本場聲音樣本 · "+voiceName(group[0].who)));

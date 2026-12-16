@@ -10,7 +10,7 @@ function setup() {
   const fields = {
     livePanel:{hidden:false}, simPanel:{hidden:true}, filePanel:{hidden:true},
     soundOpt:{checked:false}, autoSpeech:{checked:false}, soundInfo:{},
-    soundSetup:{}, soundStop:{}
+    soundSetup:{}, soundStop:{}, soundAuto:{checked:true}
   };
   const state = vm.createContext({
     $:id=>fields[id], busy:()=>false, signingIn:false, signedIn:true,

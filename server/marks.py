@@ -52,10 +52,10 @@ def read(d):
     return json.loads(path.read_text("utf8")) if path.exists() else {"version": 0, "items": []}
 
 
-def _save(d, data, *, plan_only=False):
+def _save(d, data, *, keep_summary=False):
     previous = data.get("summary_version", data["version"])
     data["version"] += 1
-    if plan_only:
+    if keep_summary:
         data["summary_version"] = previous
     else:
         data.pop("summary_version", None)
@@ -79,13 +79,15 @@ def set_plan(d, plan, version=0):
                         if i >= len(plan.roles) or plan.roles[i] != old[i]:
                             raise ValueError("已指定的角色不可直接調換或刪除，請保留原順序或先移除對應校正。")
         data["plan"] = plan.model_dump()
-        return _save(d, data, plan_only=True)
+        return _save(d, data, keep_summary=True)
 
 
 def change(d, key, mark=None, *, revision=None, new_role=None):
     with _guard:
         data = read(d)
         items = data["items"]
+        automatic = (bool(mark.get("automatic")) if isinstance(mark,dict) else
+                     mark is None and any(m["id"]==key and m.get("automatic") for m in items))
         if mark is not None:
             if any(item["id"] == key for item in items):
                 return data
@@ -104,7 +106,7 @@ def change(d, key, mark=None, *, revision=None, new_role=None):
             data["items"] = [m for m in items if m["id"] != key]
             if len(items) == len(data["items"]):
                 return data
-        return _save(d, data)
+        return _save(d, data, keep_summary=automatic)
 
 
 def align(items, turns):

@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-auto1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-match3"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -179,6 +179,8 @@
     <div class="voice-count" id="voiceCount"></div>
     <div id="soundPanel" hidden>
       <div class="top"><strong id="soundTitle">本場聲音比對</strong><button class="small" type="button" id="soundStop">停用並清除樣本</button></div>
+      <label class="remember" id="soundAutoLabel"><input type="checkbox" id="soundAuto" checked>同一講者確認 3 段後，自動校正高相似發言</label>
+      <p id="soundProgress" class="hint"></p>
       <p id="soundStatus" class="hint" role="status"></p>
     </div>
     <p id="voiceWarning" class="mark-warn" hidden></p>
@@ -200,7 +202,7 @@
     <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
   </div>
   <div id="markTools" hidden>
-    <p class="inline-hint">每段可直接換講者、加標籤。再點同一個單段標籤可取消。聲音比對建議經確認才套用。</p>
+    <p class="inline-hint">按「回聽」只播該段。現場錄音請戴耳機，避免再次錄入。每段可直接換講者、加標籤。再點同一個單段標籤可取消。自動校正的講者可直接撤銷。</p>
     <details id="batchTools">
     <summary>多段標記、拆分與 Gemini 建議</summary>
     <div class="mark-top">
@@ -256,4 +258,4 @@
   </div>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-auto1"></script><script src="/static/live.js?v=20261216-auto1"></script><script src="/static/speakers.js?v=20261216-auto1"></script><script src="/static/inline.js?v=20261216-auto1"></script><script src="/static/voice-match.js?v=20261216-auto1"></script><script src="/static/simulation.js?v=20261216-auto1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-match3"></script><script src="/static/turn-audio.js?v=20261216-match3"></script><script src="/static/live.js?v=20261216-match3"></script><script src="/static/speakers.js?v=20261216-match3"></script><script src="/static/inline.js?v=20261216-match3"></script><script src="/static/voice-match.js?v=20261216-match3"></script><script src="/static/simulation.js?v=20261216-match3"></script></body></html>

@@ -19,6 +19,8 @@ function isStreaming(id) {
 }
 
 function closeRelay(c) {
+  stopTurnAudio(false);
+  c.recentAudio=null;
   stopSoundMatch();
   c.running = false;
   resetFollow();
@@ -88,9 +90,12 @@ async function startStreaming(meeting, stream, audio) {
     const ws = c.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") +
       location.host + "/api/meetings/" + meeting.id + "/live");
     const waiting = [];
+    c.recentAudio = new RecentAudio();
     // Offset the worklet setup delay on the MediaRecorder timeline.
     for (let n = Math.round((Date.now() - started) / 100); n > 0 && n <= 80; n--) {
-      waiting.push(new ArrayBuffer(3200));
+      const silence=new ArrayBuffer(3200);
+      c.recentAudio.add(silence);
+      waiting.push(silence);
     }
     ws.onopen = () => { if (c.running) ws.send(tabKey || "device"); };
     ws.onerror = ws.onclose = fallback;
@@ -112,6 +117,7 @@ async function startStreaming(meeting, stream, audio) {
       if (!c.running) return;
       lastPCM = Date.now();
       if (waiting.length >= 105 || ws.bufferedAmount > 256000) return fallback();
+      c.recentAudio.add(event.data);
       if (!c.ready) waiting.push(event.data);
       else if (ws.readyState === WebSocket.OPEN) ws.send(event.data);
       else fallback();
@@ -167,6 +173,7 @@ function adoptMarks(data) {
   if (data && data.version >= markData.version) markData = data;
 }
 function resetMarks() {
+  stopTurnAudio(false);
   resetInline();
   $("batchTools").open = false;
   markData = {version:0, items:[]};
@@ -232,7 +239,7 @@ function resumeFollow() {
   followFrame=requestAnimationFrame(()=>{
     followFrame=0;
     if (!liveFeed()) return resetFollow();
-    if (inlineDraft || editTag || voiceMode) return updateFollowButton();
+    if (inlineDraft || editTag || voiceMode || turnPlayback) return updateFollowButton();
     const rect=feed.getBoundingClientRect();
     const show=firstTurn || (rect.bottom>0 && rect.top<innerHeight);
     firstTurn=false;
@@ -365,7 +372,7 @@ async function saveChange(id, mark, remove = false) {
       adoptMarks(state);
       if (remove && mark.edits) {
         await refreshVoiceProjection(id);
-        return reportMark("已移除講者校正。");
+        return reportMark(mark.automatic ? "已撤銷自動校正，原始發言保留。" : "已移除講者校正。");
       }
       if (currentSpeech) {
         renderTurns();

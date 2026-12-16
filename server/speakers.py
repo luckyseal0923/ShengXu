@@ -62,6 +62,10 @@ def project(speech, feedback):
             if i is None:
                 unresolved = True
                 continue
+            if item.get("automatic") and i in voices:
+                # A final resegmentation can align two formerly distinct turns.
+                unresolved = True
+                continue
             text = turns[i]["text"]
             if edit.get("cut") and text != edit["text"]:
                 unresolved = True
@@ -82,6 +86,8 @@ def project(speech, feedback):
             cut = edit.get("cut", 0)
             texts = [text[:cut], text[cut:]] if cut else [text]
             voices[i] = [{"who": k, "text": txt} for k, txt in zip(keys, texts)]
+            if item.get("automatic"):
+                voices[i][0]["autoId"] = item["id"]
         if unresolved:
             review.append(item["id"])
     return {"voices": voices, "review": review}
@@ -125,11 +131,14 @@ def quick_role(speech, data, req, allowed):
     return req.model_copy(update={field:key}), label
 
 
-def apply(d, speech, req):
+def apply(d, speech, req, *, automatic=False):
     data = marks.read(d)
     if any(m["id"] == req.id for m in data["items"]):
         return data
     validate(req, speech, data)
+    if automatic and (speech["final"] or req.action != "assign" or len(req.refs)!=1
+                      or req.target=="new" or req.refs[0]-1 in project(speech,data)["voices"]):
+        raise ValueError("這段發言已變更，無法自動校正。")
     rows = all_rows(speech, data)
     allowed = keys_for(speech, data, rows)
     req, new_role = quick_role(speech, data, req, allowed)
@@ -166,11 +175,18 @@ def apply(d, speech, req):
                     anchors[key] = span(t)
     tag = {"assign":"指定講者","split":"拆分講者","merge":"合併講者"}[req.action]
     item = dict(id=req.id,tag=tag,spans=[span(turns[i]) for i in refs], edits=changes, anchors=anchors,note="")
+    if automatic:
+        item.update(tag="聲音自動校正", automatic=True)
     return marks.change(d, req.id, item, revision=req.version, new_role=new_role)
 
 
+def manual_feedback(feedback):
+    # Model guesses must never be presented as recorder-confirmed evidence.
+    return {**feedback, "items":[m for m in feedback["items"] if not m.get("automatic")]}
+
+
 def for_minutes(speech, feedback):
-    overrides = project(speech, feedback)["voices"]
+    overrides = project(speech, manual_feedback(feedback))["voices"]
     if not overrides:
         return speech["turns"]
     result = list(speech["turns"])
@@ -188,18 +204,20 @@ def for_minutes(speech, feedback):
 
 def suggest(speech, data, req):
     validate(req, speech, data)
-    rows = all_rows(speech, data)
+    manual = manual_feedback(data)
+    rows = all_rows(speech, manual)
     # Only the selected lines and their immediate context are sent.
     picked = set(req.refs) or set(range(max(1,len(rows)-39),len(rows)+1))
     corrected = set(project(speech, data)["voices"])
     targets = {i for i in picked if i-1 not in corrected}
     if not targets:
         raise ValueError("選取的發言都已校正，沒有待判斷的段落。")
+    confirmed = set(project(speech,manual)["voices"])
     context = sorted({n for i in targets for n in range(max(1,i-2),min(len(rows),i+2)+1)})
     roles = {"r"+str(i):s for i,s in enumerate(data.get("plan",{}).get("roles",[]))}
     allowed = set(roles) | {p["who"] for n in context for p in rows[n-1] if p["who"]}
     payload = {"roles":roles, "targets":sorted(targets),
-               "rows":[[n,rows[n-1],n-1 in corrected] for n in context]}
+               "rows":[[n,rows[n-1],n-1 in confirmed] for n in context]}
     allowed.add("new")
     candidates = gemini.suggest_speakers(payload)
     seen, accepted = set(), []
