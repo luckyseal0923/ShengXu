@@ -2,21 +2,32 @@
 
 // Only turn references travel over this socket. Audio stays in the existing
 // live relay or the original simulation file. No embeddings enter the browser.
-let soundReady=false, soundSession=null;
+let soundReady=false, soundSession=null, soundOptOut=false;
 function updateSoundOption() {
-  const option=$("soundOpt");
-  option.disabled=!soundReady || !signedIn || busy() || signingIn || ($("simPanel").hidden && !speechReady);
-  if (signedIn && !soundReady) $("soundInfo").textContent="聲音模型尚未就緒。一般講者校正仍可使用。";
-  else if (soundReady) $("soundInfo").textContent="需取得同意。校正單段講者後，只在聲緒伺服器記憶體比對本場聲音。會後清除聲音特徵，保留錄音和校正。";
+  const option=$("soundOpt"), info=$("soundInfo"), live=!$("livePanel").hidden;
+  const available=signedIn && soundReady && (!live || speechReady);
+  $("soundSetup").hidden=!$("filePanel").hidden || busy();
+  option.disabled=!available || busy() || signingIn;
+  option.checked=available && !soundOptOut;
+  if (!signedIn) info.textContent="登入後可查看聲音比對設定。";
+  else if (!soundReady) info.textContent="聲音模型尚未就緒。一般講者校正仍可使用。";
+  else if (live && !speechReady) info.textContent="即時錄音需要先設定 Deepgram 才能比對。已有逐字稿的模擬仍可使用。";
+  else if (!option.checked) info.textContent="這場不會擷取聲音樣本，仍可手動校正講者。";
+  else info.textContent=(live && !$("autoSpeech").checked ? "只錄音不比對，勾選下方「即時轉錄這場會議」後才會啟用。" : "")+
+    "手動改一段講者後，自動取樣並提示後續相似發言。請先取得與會者同意，會後清除聲音特徵。";
 }
 $("soundOpt").onchange=()=>{
-  if (!$("soundOpt").checked) return;
-  const live=$("simPanel").hidden;
-  const msg=(live?"即時錄音會一併啟用 Deepgram 雲端轉錄並使用額度。":"")+
-    "聲緒會在伺服器暫存本場的聲音特徵，即時錄音另暫存最近 3 分鐘音訊。只用於提示講者，結束或關閉後清除。原錄音、逐字稿與已確認的校正仍會保存。已取得與會者同意並符合機構規範？";
-  if (!confirm(msg)) $("soundOpt").checked=false;
-  else if (live) $("autoSpeech").checked=true;
+  soundOptOut=!$("soundOpt").checked;
+  updateSoundOption();
 };
+// Capture the choice before controls are disabled or an upload starts.
+// Never opt a recording into paid transcription just to enable matching.
+function soundRequested() {
+  const option=$("soundOpt");
+  return option.checked && !option.disabled && !$("soundSetup").hidden &&
+    (!$("simPanel").hidden || (!$("livePanel").hidden && $("autoSpeech").checked));
+}
+const soundNotice="本場聲音比對已開啟。手動校正單段講者後，聲緒伺服器會自動取樣並提示後續相似發言。結束後清除聲音特徵，保留原錄音、逐字稿及已確認的校正。";
 function soundStatus(text) {
   $("soundStatus").textContent=text;
 }
@@ -61,7 +72,7 @@ function startSoundMatch(meeting) {
       clearTimeout(s.timeout);
       if (msg.action==="ready") {
         s.ready=true;
-        soundStatus("選擇至少 2 秒、單人清晰的發言，直接改講者，或按「採用此聲音」。");
+        soundStatus("已啟用。手動改講者就會自動取樣，請選至少 2 秒的清晰單人發言。講者已正確時可按「採用此聲音」。");
         s.heartbeat=setInterval(()=>enqueueSound(s,{action:"sync"}),12000);
         refreshSoundMatch();
       } else {

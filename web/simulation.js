@@ -364,12 +364,14 @@ $("simBegin").onclick = async () => {
   const file = simPicked, saved = simSource();
   const mode = $("simReplay").checked ? "replay" : "stream";
   const summarize = $("simGemini").checked && minutesReady;
+  const match = soundRequested();
   const terms = [
+    match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。" : "",
     summarize ? "逐字稿、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
   ].filter(Boolean);
-  if (terms.length && !confirm(terms.join("\n")+"\n請確認已獲授權且內容不含病人個資或機密。開始模擬？")) return;
+  if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;
   const run = simulationRun = {write:Promise.resolve(), abort:new AbortController(), saved:0, sent:0, ping:0};
   controls();
   $("simBegin").textContent = "準備中…";
@@ -384,11 +386,11 @@ $("simBegin").onclick = async () => {
     run.source = file ? await importPractice(run,file) : saved.id;
     simCheck(run);
     simMessage("正在建立獨立的模擬紀錄…");
-    const result = await simPost(simPath(run.source),{mode,summarize,plan,voice_match:$("soundOpt").checked},run.abort.signal);
+    const result = await simPost(simPath(run.source),{mode,summarize,plan,voice_match:match},run.abort.signal);
     simCheck(run);
     resetPrePlan();
     run.meeting = result.meeting;
-    $("soundOpt").checked=false;
+    soundOptOut=false;
     run.seed = result.seed;
     simPicked = null;
     capture = {meeting:run.meeting, running:true, tail:"", ready:false};
