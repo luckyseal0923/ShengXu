@@ -131,3 +131,5 @@ footer {color:#546f68}
 @media (pointer:coarse){#speechPanel .small,#captureTools .small{min-height:44px}}
 @media (max-width:460px){#speechPanel{padding:14px}.mark-options .small{font-size:13px}#markTools{padding:8px}#speechActions button{font-size:14px}}
 @media (max-width:360px){.mark-options{grid-template-columns:repeat(3,minmax(0,1fr))}}
+#quickLive {display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;margin:8px 0}
+#quickFlag {background:#fff2d8;color:#764a0e}

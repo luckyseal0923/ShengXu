@@ -440,6 +440,3 @@ def drive_retry(meeting: str, request: Incoming):
         raise HTTPException(409, "請先完成音檔合併")
     queue_drive_upload(meeting)
     return read(d)
-
-from server import verify_live
-verify_live.once(DATA)

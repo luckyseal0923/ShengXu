@@ -39,7 +39,7 @@ function closeRelay(c) {
 function stopStreaming() {
   if (capture) closeRelay(capture);
   capture = null;
-  $("captureTools").hidden = $("partial").hidden = $("followLive").hidden = true;
+  $("quickLive").hidden = $("captureTools").hidden = $("partial").hidden = $("followLive").hidden = true;
   $("partial").textContent = "";
 }
 
@@ -64,7 +64,7 @@ function receiveTurns(c, data) {
 
 async function startStreaming(meeting, stream, audio) {
   const c = capture = {meeting, audio, running:true, tail:"", ready:false};
-  $("captureTools").hidden = false;
+  $("quickLive").hidden = $("captureTools").hidden = false;
   $("streamStatus").textContent = "連接 Deepgram 即時轉錄中…";
   $("livePanel").closest("section").after($("speechPanel"));
   $("speechPanel").after($("notesPanel"));
@@ -167,7 +167,7 @@ function resetMarks() {
   $("markRows").replaceChildren();
   $("markList").open = false;
   $("markStatus").textContent = "";
-  $("markTools").hidden = $("markList").hidden = $("partial").hidden = $("followLive").hidden = true;
+  $("quickLive").hidden = $("markTools").hidden = $("markList").hidden = $("partial").hidden = $("followLive").hidden = true;
   $("partial").textContent = "";
   clearPick();
 }
@@ -231,6 +231,7 @@ function renderTurns(append = false) {
     }
     box.append(row);
   }
+  $("quickLive").hidden = capture?.meeting.id !== speechId;
   $("speechActions").hidden = !turns.length;
   $("markTools").hidden = !turns.length && !markData.items.length;
   if (!append) updatePick();
@@ -292,7 +293,7 @@ async function saveChange(id, mark, remove = false) {
         renderTurns();
         renderMinutes(currentSpeech.minutes, {auto_minutes: capture?.meeting.auto_minutes});
       }
-      reportMark(remove ? "已移除標記" : "已儲存「" + mark.tag + "」");
+      reportMark(remove ? "已移除標記" : "已儲存「" + mark.tag + "」" + (mark.spans.length > 1 ? " · 共 " + mark.spans.length + " 段" : ""));
     }
     if (id === capture?.meeting.id && !remove) {
       $("streamStatus").textContent = (capture.running ? "即時轉錄" : "分段轉錄") +
@@ -308,10 +309,13 @@ async function saveChange(id, mark, remove = false) {
   }
 }
 function retryMarks() {
+  if (!signedIn) return;
   for (const {id,mark,remove} of pendingMarks.values()) void saveChange(id,mark,remove);
 }
 window.addEventListener("online",retryMarks);
 $("retry").addEventListener("click",retryMarks);
+$("jumpToStop").onclick = () => $("stop").scrollIntoView({block:"center"});
+$("quickFlag").onclick = () => $("lastFifteen").click();
 $("lastFifteen").onclick = () => {
   if (!capture) return;
   const end = Math.max(.1,(Date.now()-started)/1000);

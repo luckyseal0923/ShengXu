@@ -174,6 +174,25 @@ class MinutesTests(unittest.TestCase):
         self.assertEqual(minutes.status(self.path, final)["notes"]["overview"], "正式")
         self.assertEqual(mock.call_count,2)
 
+    def test_tag_revisits_earlier_evidence_and_requires_matching_times(self):
+        from server import marks
+        self.create()
+        turns = [turn(i) for i in range(8)]
+        turns[0]["text"] = "原來的提案"
+        marks.change(self.path, "a"*32, marks.Mark(
+            id="a"*32, tag="下次追蹤", note="查明試辦日期", spans=[{"start":0, "end":1}]))
+        marks.change(self.path, "b"*32, marks.Mark(
+            id="b"*32, tag="校正", note="無法對應的內容", spans=[{"start":100, "end":101}]))
+        minutes.enqueue(self.path, {"turns":turns[:6], "final":False})
+        self.wait()
+        minutes.enqueue(self.path, {"turns":turns, "final":False})
+        self.wait()
+        raw = self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("原來的提案", raw)
+        self.assertIn("查明試辦日期", raw)
+        self.assertNotIn("無法對應的內容", raw)
+        self.assertEqual(json.loads(raw)["紀錄者標記"][0]["refs"], [1])
+
     def test_incremental_preview_reuses_previous_notes(self):
         self.create()
         turns = [turn(i) for i in range(8)]

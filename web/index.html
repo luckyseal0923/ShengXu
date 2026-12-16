@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-live1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-live2"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -120,6 +120,10 @@
     <button id="saveNames" class="small" type="button">儲存姓名</button>
     <span id="namesStatus" class="hint" role="status"></span>
   </div>
+  <div id="quickLive" hidden>
+    <button class="small" id="quickFlag" type="button">★ 標記剛才 15 秒</button>
+    <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
+  </div>
   <div id="markTools" hidden>
     <div class="mark-top">
       <strong id="picked">選取發言</strong>
@@ -146,4 +150,4 @@
   </div>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-live1"></script><script src="/static/live.js?v=20261216-live1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-live2"></script><script src="/static/live.js?v=20261216-live2"></script></body></html>
