@@ -4,7 +4,7 @@ import json
 import threading
 import time
 
-from server import gemini
+from server import gemini, marks
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minutes")
 _lock = threading.Lock()
@@ -31,6 +31,7 @@ def status(d, speech, *, brief=False):
         data.setdefault("status", "idle")
         if d in _jobs and _jobs[d]["final"] == speech.get("final"):
             data.update(status="working", message="")
+        data["stale"] = bool(data.get("notes") and data.get("version", 0) != marks.read(d)["version"])
         if brief:
             return {"status": data["status"], "updated": data.get("updated")}
         return data
@@ -41,15 +42,20 @@ def enqueue(d, speech):
     # lists for subsequent chunks rather than mutating existing turns.
     if not speech["turns"]:
         return
-    job = {"final": speech["final"], "turns": speech["turns"]}
     with _lock:
+        feedback = marks.read(d)
+        job = {"final": speech["final"], "turns": speech["turns"], "feedback": feedback}
         active = _jobs.get(d)
         if active:
-            if not active["final"] and (job["final"] or len(job["turns"]) > len(active["turns"])):
+            if ((job["final"] and not active["final"]) or
+                (job["final"] == active["final"] and
+                 (len(job["turns"]) > len(active["turns"]) or
+                  feedback["version"] > active["feedback"]["version"]))):
                 _jobs[d] = job
             return
         saved = _read(d)
-        if saved.get("final") == job["final"] and saved.get("status") == "complete" and saved["count"] == len(job["turns"]):
+        if (saved.get("final") == job["final"] and saved.get("status") == "complete"
+                and saved["count"] == len(job["turns"]) and saved.get("version", 0) == feedback["version"]):
             return
         _jobs[d] = job
         _pool.submit(_worker, d)
@@ -60,16 +66,23 @@ def _worker(d):
         while True:
             with _lock:
                 job = _jobs[d]
-                prior = _read(d) if not job["final"] else {}
+                version = job["feedback"]["version"]
+                prior = _read(d)
+                if prior.get("final") != job["final"]:
+                    prior = {}
             result = {"final": job["final"], "model": gemini.MODEL}
             try:
-                notes = gemini.summarize(job["turns"], job["final"], prior)
+                # A revised mark may refer to an older turn. Re-read the full source then.
+                context = dict(prior) if prior.get("version", 0) == version else {}
+                context["marks"] = marks.align(job["feedback"]["items"], job["turns"])
+                notes = gemini.summarize(job["turns"], job["final"], context)
+                result["version"] = version
                 result.update(status="complete", count=len(job["turns"]), notes=notes)
             except Exception as exc:
                 message = str(exc) if isinstance(exc, gemini.Problem) else "摘要暫時無法完成，請稍後重試。"
                 result.update(status="failed", message=message)
                 if prior.get("notes"):
-                    result.update(notes=prior["notes"], count=prior["count"])
+                    result.update(notes=prior["notes"], count=prior["count"], version=prior.get("version", 0))
             with _lock:
                 result["updated"] = time.time()
                 _save(d, result)

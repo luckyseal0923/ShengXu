@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-notes1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-live1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -50,13 +50,18 @@
     <div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div>
     <div id="timer">00:00</div>
     <p id="state" role="status">準備好後，開始記錄你的討論。</p>
-    <label class="remember"><input type="checkbox" id="autoSpeech" disabled aria-describedby="speechHint">自動轉錄這場會議</label>
+    <label class="remember"><input type="checkbox" id="autoSpeech" disabled aria-describedby="speechHint">即時轉錄這場會議</label>
     <p id="speechHint" class="hint">登入後可查看 Deepgram 設定。</p>
     <div class="notes-choice">
       <label class="remember"><input type="checkbox" id="autoMinutes" disabled aria-describedby="minutesHint">用 Gemini 自動整理這場會議</label>
       <p id="minutesHint" class="hint">登入後可查看設定。</p>
     </div>
     <div class="row"><button disabled id="start">● 開始錄音</button><button id="stop" class="stop" disabled>■ 結束錄音</button></div>
+    <div id="captureTools" hidden>
+      <button id="lastFifteen" type="button">★ 標記剛才 15 秒</button>
+      <button id="backLive" class="small" type="button">回到即時文字 ↓</button>
+      <p class="hint" id="streamStatus" role="status"></p>
+    </div>
     <button disabled id="retry" class="secondary">重試待上傳片段</button>
     <p class="hint">每約 5 分鐘保存一次。Safari 鎖屏或切換 App 可能中斷錄音，正式使用前請先測試。</p>
   </div>
@@ -115,11 +120,30 @@
     <button id="saveNames" class="small" type="button">儲存姓名</button>
     <span id="namesStatus" class="hint" role="status"></span>
   </div>
+  <div id="markTools" hidden>
+    <div class="mark-top">
+      <strong id="picked">選取發言</strong>
+      <button class="small" id="clearPick" type="button">取消選取</button>
+    </div>
+    <div class="mark-options" id="tagOptions"></div>
+    <div id="markEdit" hidden>
+      <label><span id="markLabel"></span><textarea id="markText" maxlength="600" rows="2"></textarea></label>
+      <button class="small" id="saveMark" type="button">儲存</button>
+      <button class="small" id="cancelMark" type="button">取消</button>
+    </div>
+    <p class="hint" id="markHint">點發言可多選，同一次標記的內容會視為同一議題。校正保留原文。</p>
+    <p id="markStatus" role="status"></p>
+  </div>
   <div id="turns" role="region" tabindex="0" aria-label="發言內容"></div>
+  <div id="partial" hidden></div>
+  <button id="followLive" class="small" type="button" hidden>跳到最新發言 ↓</button>
+  <details id="markList" hidden>
+    <summary id="markCount"></summary><div id="markRows"></div>
+  </details>
   <div class="row" id="speechActions" hidden>
     <button id="downloadText" class="secondary" type="button">下載逐字稿</button>
     <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>用 Gemini 產生摘要</button>
   </div>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-gemini3"></script></body></html>
+</main><script src="/static/app.js?v=20261216-live1"></script><script src="/static/live.js?v=20261216-live1"></script></body></html>

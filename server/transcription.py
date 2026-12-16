@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import requests
 
 from server.audio_slice import RATE
-from server import minutes
+from server import minutes, segments, marks
 
 
 class Problem(Exception):
@@ -50,8 +50,7 @@ def deepgram(path):
         text = result["channels"][0]["alternatives"][0]["transcript"]
         if text.strip():
             turns = [{"transcript": text, "start": 0}]
-    return [{"at": round(float(t["start"]), 2), "speaker": t.get("speaker"),
-             "text": t["transcript"].strip()} for t in turns if t["transcript"].strip()]
+    return segments.batch_turns(turns)
 
 
 def transcribe(directory, count, skip):
@@ -88,6 +87,34 @@ _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech")
 _guard = threading.Lock()
 _pending = {}
 _active = set()
+_streams = set()
+
+
+def claim_stream(d):
+    with _guard:
+        if d in _streams or d in _active or load(d)["turns"]:
+            return False
+        _streams.add(d)
+        return True
+
+
+def release_stream(d):
+    with _guard:
+        _streams.discard(d)
+
+
+def commit_stream(d, turns):
+    with _guard:
+        if d not in _streams or d in _active:
+            return None
+        state = load(d)
+        if state["final"]:
+            return None
+        state["turns"].extend(turns)
+        state.update(status="preview", updated=time.time(),
+                     samples=round(turns[-1]["end"] * RATE), message="")
+        save(d, state)
+        return len(state["turns"]), state["updated"]
 
 
 def status(d):
@@ -102,6 +129,7 @@ def brief(d):
     data = status(d)
     return {"status": data["status"], "updated": data.get("updated"),
             "message": data.get("message", ""), "has_text": bool(data["turns"]),
+            "marks_version": marks.read(d)["version"],
             "minutes": minutes.status(d, data, brief=True)}
 
 
@@ -130,6 +158,13 @@ def enqueue(d, meeting, *, retry=False):
     summarize = bool(meeting.get("auto_minutes"))
     with _guard:
         data = load(d)
+        if count and d in _streams:
+            # The same audio must not also go through the batch preview API.
+            if summarize and data["turns"]:
+                minutes.enqueue(d, data)
+            return
+        if not count:
+            _streams.discard(d)
         if data["final"] or (count and data.get("parts", 0) >= count):
             return
         if d in _active:
@@ -155,6 +190,8 @@ def _worker(d):
                 end, turns = transcribe(d, count, skip)
                 for turn in turns:
                     turn["at"] = round(turn["at"] + skip / RATE, 2)
+                    if "end" in turn:
+                        turn["end"] = round(turn["end"] + skip / RATE, 3)
                     if count:
                         # Labels in different requests do not identify the same person.
                         turn["part"] = count

@@ -1,0 +1,347 @@
+"use strict";
+
+// Keep capture independent. A failed relay must never call MediaRecorder.stop().
+let capture = null;
+function openAudio() {
+  try {
+    const audio = new AudioContext();
+    if (!audio.audioWorklet || !window.WebSocket || audio.sampleRate < 16000) {
+      void audio.close();
+      return null;
+    }
+    void audio.resume().catch(() => {});
+    return audio;
+  } catch { return null; }
+}
+
+function isStreaming(id) {
+  return capture?.meeting.id === id && capture.running;
+}
+
+function closeRelay(c) {
+  c.running = false;
+  clearInterval(c.guard);
+  if (c.node) {
+    c.node.port.onmessage = null;
+    c.node.disconnect();
+  }
+  c.source?.disconnect();
+  if (c.audio && c.audio.state !== "closed") void c.audio.close().catch(() => {});
+  if (c.ws) {
+    c.ws.onclose = c.ws.onmessage = c.ws.onerror = null;
+    if (c.ws.readyState === WebSocket.OPEN) c.ws.send("stop");
+    c.ws.close();
+  }
+  c.tail = "";
+  showPartial();
+}
+
+function stopStreaming() {
+  if (capture) closeRelay(capture);
+  capture = null;
+  $("captureTools").hidden = $("partial").hidden = $("followLive").hidden = true;
+  $("partial").textContent = "";
+}
+
+function showPartial() {
+  const tail = isStreaming(speechId) && capture.tail;
+  $("partial").hidden = !tail;
+  $("partial").textContent = tail ? "辨識中　" + tail : "";
+}
+
+function receiveTurns(c, data) {
+  if (speechId !== c.meeting.id) return;
+  if (!currentSpeech || currentSpeech.final || currentSpeech.turns.length + data.turns.length !== data.count) {
+    if (!currentSpeech || currentSpeech.turns.length < data.count) void watchSpeech(c.meeting, false);
+    return;
+  }
+  currentSpeech.status = "preview";
+  currentSpeech.updated = data.updated;
+  currentSpeech.turns.push(...data.turns);
+  $("speechState").textContent = "已分段 · 點選發言可標記，會後再核對講者與內容。";
+  renderTurns(true);
+}
+
+async function startStreaming(meeting, stream, audio) {
+  const c = capture = {meeting, audio, running:true, tail:"", ready:false};
+  $("captureTools").hidden = false;
+  $("streamStatus").textContent = "連接 Deepgram 即時轉錄中…";
+  $("livePanel").closest("section").after($("speechPanel"));
+  $("speechPanel").after($("notesPanel"));
+  const fallback = () => {
+    if (capture !== c || !c.running) return;
+    closeRelay(c);
+    $("streamStatus").textContent = "即時轉錄無法連線，已切換為每約 5 分鐘分段轉錄。原始錄音繼續保存。";
+    void refresh().catch(() => {});
+  };
+  try {
+    if (!audio) return fallback();
+    let lastPCM = Date.now();
+    c.guard = setInterval(() => {
+      if (Date.now() - lastPCM > 8000) fallback();
+    }, 2000);
+    await audio.audioWorklet.addModule("/static/pcm.js?v=20261216-live1");
+    if (!c.running) return;
+    const ws = c.ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") +
+      location.host + "/api/meetings/" + meeting.id + "/live");
+    const waiting = [];
+    // Offset the worklet setup delay on the MediaRecorder timeline.
+    for (let n = Math.round((Date.now() - started) / 100); n > 0 && n <= 80; n--) {
+      waiting.push(new ArrayBuffer(3200));
+    }
+    ws.onopen = () => { if (c.running) ws.send(tabKey || "device"); };
+    ws.onerror = ws.onclose = fallback;
+    ws.onmessage = event => {
+      if (!c.running) return;
+      const data = JSON.parse(event.data);
+      if (data.kind === "ready") {
+        c.ready = true;
+        for (const frame of waiting) ws.send(frame);
+        waiting.length = 0;
+        $("streamStatus").textContent = "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
+      } else if (data.kind === "turns") receiveTurns(c, data);
+      else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
+    };
+    c.source = audio.createMediaStreamSource(stream);
+    c.node = new AudioWorkletNode(audio, "meeting-pcm", {channelCount:1, channelCountMode:"explicit"});
+    c.node.onprocessorerror = fallback;
+    c.node.port.onmessage = event => {
+      if (!c.running) return;
+      lastPCM = Date.now();
+      if (waiting.length >= 105 || ws.bufferedAmount > 256000) return fallback();
+      if (!c.ready) waiting.push(event.data);
+      else if (ws.readyState === WebSocket.OPEN) ws.send(event.data);
+      else fallback();
+    };
+    c.source.connect(c.node).connect(audio.destination);
+  } catch { fallback(); }
+}
+
+$("backLive").onclick = async () => {
+  if (!capture) return;
+  if (speechId !== capture.meeting.id) await watchSpeech(capture.meeting, false);
+  $("speechPanel").scrollIntoView({block:"start"});
+  follow();
+};
+
+const picks = new Set();
+let markData = {version:0, items:[]};
+let editTag = "";
+const markTags = ["重點", "略過", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"];
+function element(tag, value, cls = "") {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  node.className = cls;
+  return node;
+}
+function smallButton(value, click) {
+  const b = element("button", value, "small");
+  b.type = "button";
+  b.onclick = click;
+  return b;
+}
+function spanOf(turn) {
+  return {start:turn.at, end:turn.end || turn.at + 1};
+}
+function overlaps(t, s) {
+  const end = t.end || t.at + 1;
+  return Math.min(end,s.end) - Math.max(t.at,s.start) >=
+    Math.min(.25,.45 * Math.max(.01,Math.min(end - t.at,s.end - s.start)));
+}
+function rangeText(m) {
+  return m.spans.map(s => displayClock(s.start) + "–" + displayClock(s.end)).join("、");
+}
+function markName(m) {
+  return m.tag + (m.note ? " · " + m.note : "");
+}
+function exportMarks() {
+  if (!markData.items.length) return "";
+  return "\n\n紀錄者標記（逐字稿保留原文）\n" +
+    markData.items.map(m => rangeText(m) + "　" + markName(m)).join("\n");
+}
+function adoptMarks(data) {
+  if (data && data.version >= markData.version) markData = data;
+}
+function resetMarks() {
+  markData = {version:0, items:[]};
+  $("markRows").replaceChildren();
+  $("markList").open = false;
+  $("markStatus").textContent = "";
+  $("markTools").hidden = $("markList").hidden = $("partial").hidden = $("followLive").hidden = true;
+  $("partial").textContent = "";
+  clearPick();
+}
+function clearPick() {
+  picks.clear();
+  editTag = "";
+  $("markText").value = "";
+  $("markEdit").hidden = true;
+  updatePick();
+}
+function updatePick() {
+  $("picked").textContent = picks.size ? "已選 " + picks.size + " 段" : "點選下方一段或多段";
+  $("clearPick").hidden = !picks.size;
+  for (const b of $("tagOptions").children) {
+    b.disabled = !picks.size || (b.dataset.tag === "校正" && picks.size !== 1);
+  }
+  for (const b of $("turns").querySelectorAll(".pick")) {
+    b.setAttribute("aria-pressed", String(picks.has(Number(b.dataset.index))));
+  }
+}
+function reportMark(text) {
+  $("markStatus").textContent = text;
+}
+function follow() {
+  $("turns").scrollTop = $("turns").scrollHeight;
+  $("followLive").hidden = true;
+}
+$("followLive").onclick = follow;
+
+function renderTurns(append = false) {
+  const box = $("turns"), turns = currentSpeech.turns;
+  const old = box.scrollTop;
+  const atEnd = box.scrollHeight - old - box.clientHeight < 65;
+  const start = append ? box.childElementCount : 0;
+  if (!append) box.replaceChildren();
+  for (let index=start; index<turns.length; index++) {
+    const turn = turns[index];
+    const row = element("p", "");
+    row.id = "turn-" + (index + 1);
+    row.tabIndex = -1;
+    const pick = element("button", "", "pick");
+    pick.type = "button";
+    pick.dataset.index = index;
+    pick.setAttribute("aria-pressed", String(picks.has(index)));
+    pick.append(element("strong",turnLabel(turn)),document.createTextNode(turn.text));
+    pick.onclick = () => {
+      if (editTag) return reportMark("請先完成或取消目前的編輯。");
+      if (picks.has(index)) picks.delete(index);
+      else if (picks.size < 100) picks.add(index);
+      else return reportMark("一次最多選取 100 段。");
+      updatePick();
+      reportMark("");
+    };
+    row.append(pick);
+    for (const m of markData.items) {
+      if (m.spans.some(s=>overlaps(turn,s))) {
+        const tag = element("span", markName(m), "mark-chip");
+        tag.dataset.tag = m.tag;
+        row.append(tag);
+      }
+    }
+    box.append(row);
+  }
+  $("speechActions").hidden = !turns.length;
+  $("markTools").hidden = !turns.length && !markData.items.length;
+  if (!append) updatePick();
+  if (!currentSpeech.final && capture?.meeting.id === speechId && !picks.size && atEnd) follow();
+  else {
+    box.scrollTop = old;
+    $("followLive").hidden = currentSpeech.final || !turns.length || (atEnd && !picks.size);
+  }
+  renderMarkList();
+}
+
+function renderMarkList() {
+  const list = $("markRows");
+  list.replaceChildren();
+  $("markList").hidden = !markData.items.length;
+  let review = 0;
+  for (const m of markData.items) {
+    const row = element("div", "", "marked-item");
+    const matching = currentSpeech.turns;
+    const refs = m.spans.map(s=>matching.findIndex(t=>overlaps(t,s)));
+    const missing = refs.includes(-1) || (m.tag === "校正" && matching.filter(t=>overlaps(t,m.spans[0])).length !== 1);
+    if (missing) review++;
+    row.append(element("strong", markName(m)));
+    if (missing) row.append(element("span", currentSpeech.final ? "時間未能精確對應，請覆核" : "等待完整比對", "mark-warn"));
+    m.spans.forEach((s,i)=>{
+      const jump = smallButton(displayClock(s.start) + "–" + displayClock(s.end), () => {
+        const t = $("turn-" + (refs[i]+1));
+        if (t) { t.focus({preventScroll:true}); t.scrollIntoView({block:"center"}); }
+      });
+      jump.disabled = refs[i] < 0;
+      row.append(jump);
+    });
+    row.append(smallButton("移除", () => {
+      if (confirm("移除此筆標記？逐字稿原文會保留。")) void saveChange(speechId,m,true);
+    }));
+    list.append(row);
+  }
+  $("markCount").textContent = "紀錄者標記 · " + markData.items.length + " 筆" + (review ? "　" + review + " 筆待核對" : "");
+}
+
+const pendingMarks = new Map();
+function newMark(tag, spans, note = "") {
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+  return {tag, spans, note, id};
+}
+async function saveChange(id, mark, remove = false) {
+  const session = epoch;
+  if (!signedIn || !id) return;
+  const base = "/api/meetings/" + id + "/marks";
+  try {
+    const res = remove ? await api(base + "/" + mark.id,{method:"DELETE"}) :
+      await api(base,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(mark)});
+    const state = await res.json();
+    pendingMarks.delete(mark.id);
+    if (session !== epoch) return;
+    if (id === speechId) {
+      adoptMarks(state);
+      if (currentSpeech) {
+        renderTurns();
+        renderMinutes(currentSpeech.minutes, {auto_minutes: capture?.meeting.auto_minutes});
+      }
+      reportMark(remove ? "已移除標記" : "已儲存「" + mark.tag + "」");
+    }
+    if (id === capture?.meeting.id && !remove) {
+      $("streamStatus").textContent = (capture.running ? "即時轉錄" : "分段轉錄") +
+        " · 已標記 " + displayClock(mark.spans[0].start) + "「" + mark.tag + "」";
+    }
+  } catch (err) {
+    if (session !== epoch) return;
+    if (!err.status || err.status >= 500) {
+      pendingMarks.set(mark.id,{id,mark,remove});
+      message("標記尚未儲存，請保留本頁。網路恢復後會重試。");
+    }
+    if (id === speechId) reportMark("標記未儲存。" + err.message);
+  }
+}
+function retryMarks() {
+  for (const {id,mark,remove} of pendingMarks.values()) void saveChange(id,mark,remove);
+}
+window.addEventListener("online",retryMarks);
+$("retry").addEventListener("click",retryMarks);
+$("lastFifteen").onclick = () => {
+  if (!capture) return;
+  const end = Math.max(.1,(Date.now()-started)/1000);
+  void saveChange(capture.meeting.id,newMark("重點",[{start:Math.max(0,end-15),end}]));
+};
+function applyMark(tag,note = "") {
+  if (!picks.size || !currentSpeech) return;
+  const spans = [...picks].sort((a,b)=>a-b).map(i=>spanOf(currentSpeech.turns[i]));
+  const mark = newMark(tag,spans,note);
+  clearPick();
+  void saveChange(speechId,mark);
+}
+for (const tag of markTags) {
+  const b = smallButton(tag === "重點" ? "★ 重點" : tag, () => {
+    if (editTag) return reportMark("請先儲存或取消編輯。");
+    if (!["校正","備註"].includes(tag)) return applyMark(tag);
+    editTag = tag;
+    $("markEdit").hidden = false;
+    $("markLabel").textContent = tag === "校正" ? "文字校正（原文保留）" : "議題備註";
+    $("markText").value = tag === "校正" ? currentSpeech.turns[[...picks][0]].text : "";
+    $("markText").focus();
+  });
+  b.dataset.tag = tag;
+  $("tagOptions").append(b);
+}
+$("clearPick").onclick = clearPick;
+$("cancelMark").onclick = clearPick;
+$("saveMark").onclick = () => {
+  const text = $("markText").value.trim();
+  if (!text) return reportMark("請填寫內容。");
+  if (editTag) applyMark(editTag,text);
+};
+void restore();

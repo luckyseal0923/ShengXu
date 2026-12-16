@@ -204,6 +204,8 @@ function resetLogin(text = "") {
   epoch++;
   listVersion++;
   clearTimeout(listTimer);
+  stopStreaming();
+  pendingMarks.clear();
   resetSpeech();
   sending?.abort();
   sending = null;
@@ -418,15 +420,21 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   const generation = epoch;
   controls();
   let stream;
+  const audio = $("autoSpeech").checked ? openAudio() : null;
   try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (generation !== epoch) throw Error("登入狀態已變更");
   const automatic = signedIn && speechReady && $("autoSpeech").checked;
   const summarize = automatic && minutesReady && $("autoMinutes").checked;
-  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}`, {method:"POST"})).json();
+  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}`, {method:"POST"})).json();
   active=m.id;
-  if (automatic) void watchSpeech(m, false);
+
   $("autoSpeech").checked = $("autoMinutes").checked = false;
-  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。") }catch(e){stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
+  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
+  if (automatic) {
+    void watchSpeech(m, false);
+    void startStreaming(m, stream, audio);
+  } else if (audio) void audio.close();
+  } catch(e){if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
 $("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;recorder.stop();message("正在儲存最後片段…") }};
@@ -505,7 +513,8 @@ async function refresh(rechecks = 5) {
   if (!list.length) box.textContent = "目前沒有錄音";
   const shown = list.find(m => m.id === speechId);
   if (shown && speechVersion !== speechStamp(shown)) void watchSpeech(shown, false);
-  if (list.some(m => m.speech?.status === "working" || m.speech?.minutes?.status === "working") ||
+  if ((shown?.stream && shown.state === "recording" && !isStreaming(shown.id) && Date.now()/1000 - shown.created_at < 28800) ||
+      list.some(m => m.speech?.status === "working" || m.speech?.minutes?.status === "working") ||
       (rechecks > 0 && list.some(m => m.drive?.status === "uploading"))) {
     listTimer = setTimeout(() => {
       if (signedIn) refresh(rechecks - 1).catch(() => {});
@@ -542,6 +551,7 @@ function resetSpeech() {
   speechRequest++;
   speechReady = minutesReady = false;
   clearMinutes();
+  resetMarks();
   $("autoMinutes").checked = false;
   $("minutesHint").textContent = "登入後可查看設定。";
   speechId = speechVersion = "";
@@ -560,10 +570,10 @@ async function speechSettings() {
     speechReady = settings.configured;
     minutesReady = !!settings.gemini;
     $("minutesHint").textContent = minutesReady
-      ? "勾選後會一併啟用轉錄。每段逐字稿送 Google 更新暫定重點，會後再核對整場。會使用 API 額度，請先確認與會者同意。"
+      ? "勾選後會一併啟用轉錄。每約 5 分鐘將逐字稿、標記、校正和備註送 Google 更新重點，標記有變動時會重讀目前全稿，會後再核對整場。會使用額度，請先取得同意。"
       : "尚未設定 Gemini，可先保留逐字稿。";
     $("speechHint").textContent = speechReady
-      ? "勾選後，每約 5 分鐘送新增音訊到 Deepgram，會後再送整場統一標記發言者。兩次都會用到額度。請先取得同意，勿傳病人資料。"
+      ? "勾選後，即時將音訊送 Deepgram 辨識，連線中斷時改為分段轉錄，會後再送整場統一標記發言者。兩次都會用到額度。請先取得同意，勿傳病人資料。"
       : "尚未設定 Deepgram 金鑰，仍可錄音，之後再選擇轉錄。";
     controls();
   } catch {
@@ -573,7 +583,7 @@ async function speechSettings() {
 
 const speechLabels = {idle:"等待音訊", working:"轉錄中…", preview:"會中暫稿", complete:"整場轉錄完成",
                       waiting:"等候可解碼的片段", failed:"轉錄失敗"};
-const speechStamp = m => [m.id, m.state, m.speech?.status, m.speech?.updated, m.speech?.minutes?.status, m.speech?.minutes?.updated].join("/");
+const speechStamp = m => [m.id, m.state, m.speech?.status, m.speech?.updated, m.speech?.marks_version, m.speech?.minutes?.status, m.speech?.minutes?.updated].join("/");
 const speechPath = id => "/api/meetings/" + id + "/transcription";
 
 function speechRow(m, row) {
@@ -605,7 +615,7 @@ function speechRow(m, row) {
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並摘要" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
-      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
+      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
       if (!confirm("確認與會者同意將" + purpose + "？會使用額度，請勿傳送病人資料或機密內容。")) return;
       start.disabled = true;
       try {
@@ -627,6 +637,7 @@ async function watchSpeech(m, scroll) {
   const same = speechId === m.id;
   if (!same) {
     clearMinutes();
+    resetMarks();
     currentSpeech = null;
     $("turns").replaceChildren();
     $("speakerNames").hidden = $("speechActions").hidden = true;
@@ -641,7 +652,13 @@ async function watchSpeech(m, scroll) {
   try {
     const data = await (await api(speechPath(m.id))).json();
     if (request !== speechRequest || !signedIn) return;
+    if (same && currentSpeech && !data.final && currentSpeech.turns.length > data.turns.length) {
+      data.turns = currentSpeech.turns;
+    }
+    if (!data.final && isStreaming(m.id) && data.turns.length) data.status = "preview";
     const keepNames = same && currentSpeech?.final && data.final && currentSpeech.updated === data.updated;
+    if (currentSpeech && !currentSpeech.final && data.final) resetMarks();
+    adoptMarks(data.marks);
     currentSpeech = data;
     renderMinutes(data.minutes, m);
     if (scroll) ($("notesPanel").hidden ? $("speechPanel") : $("notesPanel")).scrollIntoView({block:"start"});
@@ -649,8 +666,8 @@ async function watchSpeech(m, scroll) {
       (data.status !== "working" && data.message ? data.message : data.final
         ? (data.turns.length ? "請核對內容和發言者，再填入姓名。" : "未辨識到語音。")
         : m.state === "complete" && data.status === "working" ? "正在核對整場發言者，完成後自動更新。"
-        : "暫稿的發言者編號僅限當段，會後以整場轉錄為準。");
-    if (keepNames) return;
+        : "暫稿的發言者編號僅供參考，會後以整場轉錄為準。");
+    if (keepNames) { renderTurns(); return; }
     $("namesStatus").textContent = "";
     $("nameFields").replaceChildren();
     if (data.final) {
@@ -669,6 +686,7 @@ async function watchSpeech(m, scroll) {
     }
     $("speakerNames").hidden = !$("nameFields").childElementCount;
     renderTurns();
+    if (isStreaming(m.id)) showPartial();
   } catch (err) {
     if (request === speechRequest) {
       speechVersion = "";
@@ -693,19 +711,6 @@ function turnLabel(turn) {
   return time + "  " + part + (currentSpeech.names[turn.speaker] || speakerLabel(turn.speaker));
 }
 
-function renderTurns() {
-  $("turns").replaceChildren(...currentSpeech.turns.map((turn, index) => {
-    const p = document.createElement("p");
-    const label = document.createElement("strong");
-    p.id = "turn-" + (index + 1);
-    p.tabIndex = -1;
-    label.textContent = turnLabel(turn);
-    p.append(label, document.createTextNode(turn.text));
-    return p;
-  }));
-  $("speechActions").hidden = !currentSpeech.turns.length;
-}
-
 $("saveNames").onclick = async () => {
   const request = speechRequest;
   const names = {};
@@ -724,7 +729,7 @@ $("saveNames").onclick = async () => {
 };
 const speechText = () => currentSpeech.turns.map(t => turnLabel(t) + "　" + t.text).join("\n");
 $("downloadText").onclick = () => {
-  const url = URL.createObjectURL(new Blob(["\uFEFF", speechText()], {type:"text/plain;charset=utf-8"}));
+  const url = URL.createObjectURL(new Blob(["\uFEFF", speechText() + exportMarks()], {type:"text/plain;charset=utf-8"}));
   const a = document.createElement("a");
   a.href = url;
   a.download = (currentSpeech.final ? "逐字稿-" : "暫稿-") + speechId + ".txt";
@@ -753,13 +758,14 @@ function renderMinutes(result, meeting) {
   const working = result.status === "working";
   const failed = result.status === "failed";
   const notes = result.notes;
+  const stale = !!notes && (result.stale || (result.version || 0) !== markData.version);
   if (!ready && !notes && !failed && !working && !meeting?.auto_minutes) return;
   if (!minutesReady && !notes && !failed && !working) return;
   $("notesPanel").hidden = false;
   $("notesTitle").textContent = ready ? "會後摘要" : "會中暫定重點";
   $("notesMeeting").textContent = $("speechTitle").textContent;
-  $("makeNotes").hidden = !ready || !minutesReady || working || !!notes;
-  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : "用 Gemini 產生摘要";
+  $("makeNotes").hidden = !ready || !minutesReady || working || (!!notes && !stale);
+  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : stale ? "依標記更新摘要" : "用 Gemini 產生摘要";
   const action = $("speechNotes");
   action.hidden = $("makeNotes").hidden && !notes && !working;
   action.textContent = !$("makeNotes").hidden ? $("makeNotes").textContent
@@ -767,6 +773,7 @@ function renderMinutes(result, meeting) {
   $("notesState").textContent = working
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
+    : stale ? (ready ? "已更新紀錄者標記，下方仍為舊版。請按「依標記更新摘要」。" : "新標記會納入下一次整理。")
     : notes ? (ready ? "點時間可核對原始發言。請確認內容後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
     : ready ? "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。"
     : currentSpeech.final ? "未辨識到語音，沒有送出摘要。"
@@ -832,6 +839,7 @@ function renderMinutes(result, meeting) {
   section("討論重點", notes.discussion);
   section("明確決議", notes.decisions, "尚未確認有正式決議。");
   section("待辦事項", notes.actions, "尚未確認有待辦事項。");
+  section("下次追蹤", notes.followups || []);
   section("待確認事項", notes.questions);
   notesDownload = lines.join("\n");
   $("downloadNotes").hidden = false;
@@ -847,7 +855,7 @@ $("speechNotes").onclick = () => {
 
 $("makeNotes").onclick = async () => {
   if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
-      !confirm("確認與會者同意後，將整場逐字稿送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
+      !confirm("確認與會者同意後，將整場逐字稿、時間對應的標記、校正及備註送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;
   $("notesState").textContent = "正在送出 Gemini 摘要請求…";
@@ -855,6 +863,7 @@ $("makeNotes").onclick = async () => {
   try {
     const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
     if (generation !== epoch || speechId !== id) return;
+    currentSpeech.minutes = result;
     renderMinutes(result);
     await refresh();
   } catch (err) {
@@ -871,5 +880,3 @@ $("downloadNotes").onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
-
-void restore();

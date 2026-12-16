@@ -98,3 +98,36 @@ footer {color:#546f68}
 #notesBody .task {font-size:14px; font-weight:600; color:#2b6256}
 .source-time {margin:4px 0 0 6px; padding:6px 9px; font-variant-numeric:tabular-nums}
 #turns p:focus {outline:2px solid #347965; outline-offset:-2px; border-radius:8px; padding:8px; background:#eef8ef}
+
+/* Realtime transcript and time-linked feedback */
+#captureTools {display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:14px}
+#lastFifteen {background:#fff2d8;color:#764a0e;padding:12px 14px}
+#streamStatus {width:100%;margin:0;color:#365f56}
+#speechPanel {scroll-margin-top:10px;overflow-wrap:anywhere}
+#speechPanel .top {gap:6px;flex-wrap:wrap}
+#markTools {padding:12px;background:#f4f8f6;border-radius:13px;margin:12px 0}
+.mark-top {display:flex;align-items:center;justify-content:space-between;min-height:32px;font-size:14px}
+.mark-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:7px 0}
+.mark-options .small {padding:9px 2px;font-size:14px;background:white;border:1px solid #d6e5de}
+.mark-options [data-tag="重點"],.mark-chip[data-tag="重點"] {color:#744908;background:#fff3d6}
+.mark-options [data-tag="待決議"],.mark-chip[data-tag="待決議"] {color:#953b18;background:#fff1e7}
+.mark-options [data-tag="下次追蹤"],.mark-chip[data-tag="下次追蹤"] {color:#244d90;background:#e7f0ff}
+#markHint,#markStatus {margin:6px 0 0;color:#42665d;font-size:13px}
+#markStatus:empty {display:none}
+#markText {font-size:16px;resize:vertical}
+#turns {max-height:46vh;overscroll-behavior:contain}
+#turns p {padding-bottom:6px;margin-bottom:6px}
+#turns .pick {display:block;width:100%;font:inherit;text-align:left;color:inherit;padding:9px 10px;background:transparent;overflow-wrap:anywhere}
+#turns .pick:hover {background:#f5faf7}
+#turns .pick[aria-pressed=true] {background:#e6f4ee;box-shadow:inset 3px 0 #2b8067}
+#turns .pick[aria-pressed=true] strong:after {content:"　✓ 已選取"}
+.mark-chip {display:inline-block;padding:3px 8px;margin:3px 4px 3px 9px;border-radius:8px;background:#e8f3ed;color:#205746;font-size:13px;max-width:95%;white-space:pre-wrap}
+#partial {color:#637971;background:#f2f6f4;padding:10px;border-radius:10px;margin:8px 0;font-size:15px}
+#markList {padding:12px 0;border-top:1px solid #dfece6;margin-top:12px}
+#markList summary {cursor:pointer;color:#255b50;font-size:14px;font-weight:650}
+.marked-item {display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-bottom:1px solid #e4ede8;padding:10px 0;font-size:14px}
+.marked-item strong {width:100%}
+.mark-warn {color:#95410c;font-size:13px}
+@media (pointer:coarse){#speechPanel .small,#captureTools .small{min-height:44px}}
+@media (max-width:460px){#speechPanel{padding:14px}.mark-options .small{font-size:13px}#markTools{padding:8px}#speechActions button{font-size:14px}}
+@media (max-width:360px){.mark-options{grid-template-columns:repeat(3,minmax(0,1fr))}}
