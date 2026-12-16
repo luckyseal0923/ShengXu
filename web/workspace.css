@@ -101,6 +101,14 @@ main:has(#notesPanel[hidden]) [data-jump="notesPanel"] {display:none}
 #notesBody .overview {padding:16px 18px;line-height:1.8}
 #notesBody .task {font-size:15px;margin:5px 0}
 #notesBody .source-time {font-size:14px;font-variant-numeric:tabular-nums;min-height:34px}
+#minutesFormat {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin:16px 0}
+.minutes-switch {display:flex;flex:0 1 260px;padding:4px;gap:4px;background:#edf4ef;border-radius:13px}
+.minutes-switch button {flex:1;min-height:44px;padding:8px 10px;background:transparent;color:#245c53}
+.minutes-switch button[aria-pressed="true"] {background:#226451;color:white}
+#minutesHint {margin:0;flex:1 1 260px;color:#40645d;font-size:14px}
+#notesBody .evidence {margin:6px 0 14px;font-size:15px;color:#365951}
+#notesBody .evidence summary {cursor:pointer;color:#226451;font-weight:600;padding:6px 0;width:fit-content}
+#notesBody .evidence p {margin:4px 0;padding:8px 12px;border-left:3px solid #bfd9cc;background:#f5f9f7}
 #turns .pick {font-size:17px;line-height:1.75}
 #turns .inline-btn {font-size:14px;min-height:36px}
 #turns .person-link {font-size:14px}

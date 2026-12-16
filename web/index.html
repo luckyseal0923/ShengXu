@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-review1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-minutes1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -257,20 +257,27 @@
   <p class="hint" id="sharedStatus" role="status" hidden></p>
 </section>
 <section class="card" id="notesPanel" tabindex="-1" hidden aria-labelledby="notesTitle">
-  <div class="top"><h2 id="notesTitle">會議摘要</h2><span class="badge">Gemini</span></div>
+  <div class="top"><h2 id="notesTitle">會議紀錄</h2><span class="badge">Gemini</span></div>
   <div class="result-links"><button class="jump-link" data-jump="speechPanel">查看逐字稿 ↓</button><button class="jump-link" data-jump="libraryTitle">回錄音清單</button></div>
   <p id="notesMeeting" class="hint"></p>
   <p id="notesState" role="status" class="hint"></p>
+  <div id="minutesFormat" hidden>
+    <div class="minutes-switch" role="group" aria-label="會議紀錄版本" aria-describedby="minutesHint">
+      <button type="button" id="minutesBrief" aria-controls="notesBody" aria-pressed="true">摘要版</button>
+      <button type="button" id="minutesFull" aria-controls="notesBody" aria-pressed="false">詳細版</button>
+    </div>
+    <p id="minutesHint" class="hint"></p>
+  </div>
   <div id="notesBody"></div>
   <div class="row">
-    <button type="button" id="makeNotes" hidden>用 Gemini 產生摘要</button>
-    <button type="button" id="downloadNotes" class="small" hidden>下載摘要 TXT</button>
+    <button type="button" id="makeNotes" hidden>產生會議紀錄</button>
+    <button type="button" id="downloadNotes" class="small" hidden>下載會議紀錄 TXT</button>
   </div>
 </section>
 <section class="card" id="speechPanel" tabindex="-1" hidden>
   <div id="transcriptColumn">
   <div class="top"><h2>繁中逐字稿</h2><span class="badge">Deepgram · Nova-3</span></div>
-  <div class="result-links"><button class="jump-link" data-jump="notesPanel">查看摘要</button><button class="jump-link" data-jump="libraryTitle">回錄音清單</button></div>
+  <div class="result-links"><button class="jump-link" data-jump="notesPanel">查看會議紀錄</button><button class="jump-link" data-jump="libraryTitle">回錄音清單</button></div>
   <p class="hint" id="speechTitle"></p>
   <p class="hint" id="speechState" role="status"></p>
   <div id="voiceBox">
@@ -353,7 +360,7 @@
   </details>
   <div class="row" id="speechActions" hidden>
     <button id="downloadText" class="secondary" type="button">下載逐字稿</button>
-    <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>用 Gemini 產生摘要</button>
+    <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>產生會議紀錄</button>
   </div>
   </div>
   <aside id="speakerRail" aria-label="講者管理" hidden>
@@ -389,7 +396,7 @@
       <select id="recordingFilter" aria-label="篩選錄音">
         <option value="all">全部錄音</option><option value="live">即時錄音</option>
         <option value="upload">上傳錄音</option><option value="simulation">模擬與練習</option>
-        <option value="summary">已有摘要</option><option value="attention">需要處理</option>
+        <option value="summary">已有紀錄</option><option value="attention">需要處理</option>
       </select>
       <button disabled id="refresh" class="small">重新整理</button>
     </div>
@@ -407,4 +414,4 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/app.js?v=20261217-review1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-minutes1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

@@ -839,24 +839,24 @@ function speechRow(m, row, tools) {
     if (m.speech?.message && state !== "working") status.textContent += " · " + m.speech.message;
   }
   const notesStatus = m.speech?.minutes?.status;
-  if (notesStatus === "working") status.textContent += " · 摘要整理中";
-  if (notesStatus === "complete") status.textContent += finished && state === "complete" ? " · 會後摘要已完成" : " · 暫定摘要已更新";
-  if (notesStatus === "failed") status.textContent += " · 摘要待重試";
+  if (notesStatus === "working") status.textContent += " · 紀錄整理中";
+  if (notesStatus === "complete") status.textContent += finished && state === "complete" ? " · 會議紀錄已完成" : " · 暫定摘要已更新";
+  if (notesStatus === "failed") status.textContent += " · 紀錄待重試";
   status.className=state==="failed" || notesStatus==="failed" ? "needs-attention" : "transcript-status";
   row.append(status);
   if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
     view.className = "recording-open";
     view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看會議資料與標記" :
-      notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
-      (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生摘要" : "查看逐字稿");
+      notesStatus && notesStatus !== "idle" ? (state === "complete" ? "查看會議紀錄與逐字稿" : "查看暫定摘要與逐字稿") :
+      (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生會議紀錄" : "查看逐字稿");
     view.onclick = () => watchSpeech(m, true);
     tools.insertBefore(view,tools.lastChild);
   }
   if (!finished || !speechReady || ["working","complete"].includes(state)) return;
   function offer(summarize) {
     const start = document.createElement("button");
-    start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並摘要" : "轉錄整場錄音");
+    start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
       const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿、會前參考資料及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
@@ -952,7 +952,10 @@ $("downloadText").onclick = () => {
 };
 
 let notesDownload = "";
-function clearMinutes() {
+let detailedMinutes = false;
+function clearMinutes(resetFormat = true) {
+  if (resetFormat) detailedMinutes = false;
+  $("minutesFormat").hidden = true;
   $("notesPanel").hidden = true;
   $("speechNotes").hidden = $("makeNotes").hidden = $("downloadNotes").hidden = true;
   $("notesBody").replaceChildren();
@@ -960,7 +963,7 @@ function clearMinutes() {
 }
 
 function renderMinutes(result, meeting) {
-  clearMinutes();
+  clearMinutes(false);
   if (!currentSpeech || !result) return;
   const ready = currentSpeech.final && currentSpeech.turns.length > 0;
   const working = result.status === "working";
@@ -970,26 +973,40 @@ function renderMinutes(result, meeting) {
   if (!ready && !notes && !failed && !working && !meeting?.auto_minutes) return;
   if (!minutesReady && !notes && !failed && !working) return;
   $("notesPanel").hidden = false;
-  $("notesTitle").textContent = ready ? "會後摘要" : "會中暫定重點";
+  $("notesTitle").textContent = ready ? "會議紀錄" : "會中暫定重點";
   $("notesMeeting").textContent = (planOf().topic || $("speechTitle").textContent) + (planOf().attendees ? " · 出席 "+planOf().attendees+" 人" : "");
-  $("makeNotes").hidden = !ready || !minutesReady || working || (!!notes && !stale);
-  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : stale ? "更新會議摘要" : "用 Gemini 產生摘要";
+  $("makeNotes").hidden = !ready || !minutesReady || working || (!!notes && !stale && !failed);
+  $("makeNotes").textContent = failed ? "重新產生會議紀錄" : stale ? "更新會議紀錄" : "產生會議紀錄";
   const action = $("speechNotes");
   action.hidden = $("makeNotes").hidden && !notes && !working;
   action.textContent = !$("makeNotes").hidden ? $("makeNotes").textContent
-    : working ? "查看摘要進度" : ready ? "查看 Gemini 摘要" : "查看暫定摘要";
+    : working ? "查看整理進度" : ready ? "產生會議紀錄" : "查看暫定摘要";
   $("notesState").textContent = working
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
-    : stale ? (ready ? "會議資料或標記已變更，下方仍為舊版。請按「更新會議摘要」。" : "新資料會納入下一次整理。")
-    : notes ? (ready ? "點時間可核對原始發言。請確認內容後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
+    : stale ? (ready ? "會議資料或標記已變更，下方仍為舊版。請按「更新會議紀錄」。" : "新資料會納入下一次整理。")
+    : notes ? (ready ? "可直接切換版本，不會重複使用 Gemini 額度。點時間核對原始發言後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
     : ready ? "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。"
-    : currentSpeech.final ? "未辨識到語音，沒有送出摘要。"
+    : currentSpeech.final ? "未辨識到語音，沒有送出會議紀錄請求。"
     : currentSpeech.status === "failed" ? "轉錄尚未完成，請先處理錄音。" : "等候可用的逐字稿。";
   if (!notes) return;
 
+  renderMinutesBody(notes, ready);
+}
+
+function renderMinutesBody(notes, ready) {
+  const full = ready && detailedMinutes;
+  const edition = full ? "詳細版" : "摘要版";
+  $("minutesFormat").hidden = !ready;
+  $("minutesBrief").setAttribute("aria-pressed", String(!full));
+  $("minutesFull").setAttribute("aria-pressed", String(full));
+  $("minutesHint").textContent = full
+    ? "包含討論脈絡與理由，可展開原文核對。下載檔保留時間，不附原文。"
+    : "快速掌握決議、待辦和待確認事項。選詳細版可看討論過程。";
+  $("downloadNotes").textContent = ready ? "下載" + edition + " TXT" : "下載暫定重點 TXT";
   const body = $("notesBody");
-  const lines = [$("notesTitle").textContent, $("notesMeeting").textContent, "", notes.overview];
+  body.replaceChildren();
+  const lines = [$("notesTitle").textContent + (ready ? " · " + edition : ""), $("notesMeeting").textContent, "", notes.overview];
   const intro = document.createElement("p");
   intro.textContent = notes.overview;
   intro.className = "overview";
@@ -1021,11 +1038,23 @@ function renderMinutes(result, meeting) {
         li.append(task);
       }
       const times = [];
+      const evidence = full ? document.createElement("details") : null;
+      if (evidence) {
+        evidence.className = "evidence";
+        const label = document.createElement("summary");
+        label.textContent = "核對引用原文";
+        evidence.append(label);
+      }
       for (const ref of item.refs) {
         const turn = currentSpeech.turns[ref - 1];
         if (!turn) continue;
         const time = displayClock(turn.at);
         times.push(time);
+        if (evidence) {
+          const quote = document.createElement("p");
+          quote.textContent = time + "　" + turn.text;
+          evidence.append(quote);
+        }
         const jump = document.createElement("button");
         jump.type = "button";
         jump.className = "small source-time";
@@ -1039,12 +1068,13 @@ function renderMinutes(result, meeting) {
         };
         li.append(jump);
       }
+      if (evidence && times.length) li.append(evidence);
       lines.push("- " + item.text + " [" + times.join("、") + "]" + (action ? "\n  " + action : ""));
       list.append(li);
     }
     body.append(list);
   }
-  section("討論重點", notes.discussion);
+  if (!ready || full) section(ready ? "討論過程與理由" : "討論重點", notes.discussion);
   section("明確決議", notes.decisions, "尚未確認有正式決議。");
   section("待辦事項", notes.actions, "尚未確認有待辦事項。");
   section("下次追蹤", notes.followups || []);
@@ -1053,9 +1083,19 @@ function renderMinutes(result, meeting) {
   $("downloadNotes").hidden = false;
 }
 
+function chooseMinutesFormat(full) {
+  if (!currentSpeech?.final || !currentSpeech.minutes?.notes || $("minutesFormat").hidden) return;
+  detailedMinutes = full;
+  renderMinutesBody(currentSpeech.minutes.notes, true);
+}
+$("minutesBrief").onclick = () => chooseMinutesFormat(false);
+$("minutesFull").onclick = () => chooseMinutesFormat(true);
+
 $("speechNotes").onclick = () => {
   if ($("makeNotes").hidden) {
-    $("notesPanel").scrollIntoView({block:"start"});
+    // Reuse the saved Gemini result for both editions, including when offline.
+    if (currentSpeech?.final && currentSpeech.minutes?.notes) chooseMinutesFormat(detailedMinutes);
+    library.jump("notesPanel");
     return;
   }
   $("makeNotes").click();
@@ -1063,10 +1103,10 @@ $("speechNotes").onclick = () => {
 
 $("makeNotes").onclick = async () => {
   if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
-      !confirm("確認與會者同意後，將整場逐字稿、會前參考資料、時間對應的標記、校正及備註送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
+      !confirm("確認與會者同意後，將整場逐字稿、會前參考資料、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;
-  $("notesState").textContent = "正在送出 Gemini 摘要請求…";
+  $("notesState").textContent = "正在請 Gemini 產生會議紀錄…";
   $("notesPanel").scrollIntoView({block:"start"});
   try {
     const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
@@ -1084,7 +1124,7 @@ $("downloadNotes").onclick = () => {
   const url = URL.createObjectURL(new Blob(["\uFEFF", notesDownload], {type:"text/plain;charset=utf-8"}));
   const a = document.createElement("a");
   a.href = url;
-  a.download = (currentSpeech.final ? "會後摘要-" : "暫定重點-") + speechId + ".txt";
+  a.download = (currentSpeech.final ? "會議紀錄-" + (detailedMinutes ? "詳細版-" : "摘要版-") : "暫定重點-") + speechId + ".txt";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
