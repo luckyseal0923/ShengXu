@@ -182,9 +182,8 @@ function voiceMarkName(m) {
 }
 function updateVoiceButtons() {
   const block = !!voiceMode || voiceBusy || !!editTag;
-  $("assignBtn").disabled = block || !picks.size;
-  $("splitBtn").disabled = block || picks.size!==1;
-  $("mergeBtn").disabled = block || !currentSpeech?.turns.length;
+  $("assignBtn").disabled = block || picks.size < 2;
+  $("mergeBtn").disabled = block || !directory?.used.size || directory.available.size < 2;
   $("suggestBtn").disabled = block || !minutesReady || !currentSpeech?.turns.length;
   $("updatePlan").disabled = block;
   $("saveVoice").disabled = $("addRole").disabled = voiceBusy;
@@ -303,9 +302,11 @@ function editVoice(mode) {
   $("voiceEditor").scrollIntoView({block:"nearest"});
 }
 $("assignBtn").onclick=()=>editVoice("assign");
-$("splitBtn").onclick=()=>editVoice("split");
-$("mergeBtn").onclick=()=>editVoice("merge");
-$("cancelVoice").onclick=closeVoiceEditor;
+$("mergeBtn").onclick=()=>{
+  if (compactPeople.matches) setPeopleOpen(false);
+  editVoice("merge");
+};
+$("cancelVoice").onclick=()=>picks.size===1 ? clearPick() : closeVoiceEditor();
 $("cutAt").oninput=previewCut;
 $("addRole").onclick=async()=>{
   const name=$("extraRole").value.trim();
@@ -411,9 +412,11 @@ $("suggestBtn").onclick=async()=>{
   const refs=selectedRefs(), id=speechId;
   const range=refs.length?"選取的 "+refs.length+" 段":"最近最多 40 段";
   if (!confirm("將"+range+"及各段前後最多兩段文字、講者代碼與候選角色清單傳給 Google Gemini，會使用額度。請確認已取得同意且無敏感資料。只提供建議，不自動修改。")) return;
+  if (compactPeople.matches) setPeopleOpen(false);
   voiceBusy=true;
   updateVoiceButtons();
   reportMark("正在分析講者，仍可閱讀逐字稿。");
+  $("markStatus").scrollIntoView({block:"nearest"});
   try {
     const end=currentSpeech.turns.length;
     const recent=Array.from({length:Math.min(end,40)},(_,i)=>end-i);
@@ -421,7 +424,7 @@ $("suggestBtn").onclick=async()=>{
     advice=result;
     adviceStamp=stampVoice();
     showAdvice();
-    reportMark(advice.length?"請核對下方建議，接受後才會套用。":"沒有足夠依據提出講者變更。");
+    reportMark(advice.length?"請核對上方建議，接受後才會套用。":"沒有足夠依據提出講者變更。");
   } catch (err) { if (speechId===id) reportMark(err.message); }
   finally { voiceBusy=false; updateVoiceButtons(); }
 };

@@ -137,14 +137,14 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #streamStatus {width:100%;margin:0;color:#365f56}
 #speechPanel {scroll-margin-top:10px;overflow-wrap:anywhere}
 #speechPanel .top {gap:6px;flex-wrap:wrap}
-#markTools {padding:12px;background:#f4f8f6;border-radius:13px;margin:12px 0}
+#batchTools {padding:8px 12px;background:#f4f8f6;border:1px solid #d6e5de;border-radius:13px;margin:8px 0;scroll-margin-top:8px}
 .mark-top {display:flex;align-items:center;justify-content:space-between;min-height:32px;font-size:14px}
 .mark-options {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:7px 0}
 .mark-options .small {padding:9px 2px;font-size:14px;background:white;border:1px solid #d6e5de}
 .mark-options [data-tag="重點"],.mark-chip[data-tag="重點"] {color:#744908;background:#fff3d6}
 .mark-options [data-tag="待決議"],.mark-chip[data-tag="待決議"] {color:#953b18;background:#fff1e7}
 .mark-options [data-tag="下次追蹤"],.mark-chip[data-tag="下次追蹤"] {color:#244d90;background:#e7f0ff}
-#markHint,#markStatus {margin:6px 0 0;color:#42665d;font-size:13px}
+#markStatus {margin:6px 0;color:#42665d;font-size:13px}
 #markStatus:empty {display:none}
 #markText {font-size:16px;resize:vertical}
 #turns {max-height:62vh;max-height:62dvh;overscroll-behavior:contain;scroll-padding:8px;scrollbar-gutter:stable}
@@ -162,8 +162,8 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 .marked-item strong {width:100%}
 .mark-warn {color:#95410c;font-size:13px}
 @media (pointer:coarse){#speechPanel .small,#captureTools .small{min-height:44px}}
-@media (max-width:460px){#speechPanel{padding:14px}.mark-options .small{font-size:13px}#markTools{padding:8px}#speechActions button{font-size:14px}}
-@media (max-width:360px){.mark-options{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:460px){#speechPanel{padding:14px}.mark-options .small{font-size:13px}#batchTools{padding:6px}#speechActions button{font-size:14px}}
+@media (max-width:359px){.mark-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #quickLive {display:flex;flex-wrap:wrap;gap:6px;justify-content:space-between;margin:8px 0}
 #quickFlag {background:#fff2d8;color:#764a0e}
 
@@ -221,9 +221,9 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #voiceBox {border-block:1px solid #dfebe5;padding:10px 0;margin-bottom:10px}
 #currentPlan {margin:0}
 #voiceWarning {margin:4px 0}
-.voice-actions {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.voice-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:6px 12px 12px}
 .voice-actions button.small {padding:10px 1px;background:#deeee9;font-size:14px}
-#voiceEditor,#voiceAdvice {padding:12px;background:white;border-radius:10px;margin:10px 0}
+#voiceEditor,#voiceAdvice {padding:12px;background:#f4f8f6;border-radius:10px;margin:10px 0}
 #voiceEditor h3 {font-size:15px;margin:0 0 8px}
 #addRoleBox {align-items:center}
 #cutAt {padding:0;accent-color:#236a57}
@@ -235,12 +235,18 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 .suggest-card p {margin:6px 0}
 .suggest-card button {margin-right:5px}
 .suggest-card button:nth-last-child(2) {background:#246553;color:white}
-@media(max-width:490px){.voice-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.voice-selects label{min-width:100px}}
+@media(max-width:490px){.voice-selects label{min-width:100px}}
 
 /* Inline feedback stays attached to the stable turn during streaming. */
-#markTools {padding:9px 12px}
-.inline-hint {font-size:13px;color:#41665d;margin:0 0 5px;line-height:1.6}
-#batchTools summary {color:#266554;font-size:14px;font-weight:650;cursor:pointer;padding:6px 0}
+#transcriptHelp {font-size:14px;color:#41665d;line-height:1.6;padding:6px 12px;background:#f4f8f6;border-radius:10px;margin:8px 0}
+#transcriptHelp p {margin:5px 0}
+.mark-options #assignBtn {background:#deeee9}
+@media (min-width:900px) {.mark-options{grid-template-columns:repeat(8,minmax(0,1fr))}}
+.turn-extra {margin-left:auto}
+.turn-extra summary.inline-btn {cursor:pointer;list-style:none;display:inline-grid;place-items:center;font-size:17px;font-weight:700;vertical-align:middle;padding:4px}
+.turn-extra summary::-webkit-details-marker {display:none}
+.turn-extra[open] summary {background:#deeee9}
+.turn-extra button {margin:2px;vertical-align:middle}
 #turns .turn-row {padding:4px 2px 12px;margin-bottom:4px;border-color:#d8e6df}
 #turns .pick {padding:6px 8px;line-height:1.55}
 #turns .pick strong {margin-bottom:2px}
@@ -357,6 +363,8 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
   #speechPanel:has(#speakerRail:not([hidden],.folded)) .inline-tags {grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:1079px) {
+  #batchTools,#voiceEditor,#markStatus {scroll-margin-top:76px}
+  #speechPanel:has(#speakerRail.avoid-tags:not([hidden])) #transcriptColumn > .top:first-child .badge {visibility:hidden}
   #speakerRail {position:fixed;top:auto;bottom:max(12px,env(safe-area-inset-bottom));right:12px;width:min(430px,calc(100% - 24px));z-index:10}
   #speakerRail:not(.in-view) {visibility:hidden}
   #speakerRail.folded {width:auto}

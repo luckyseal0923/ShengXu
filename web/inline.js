@@ -112,6 +112,17 @@ function addInline(row,pick,t,index,opts,matches) {
       plus.disabled=true;
       plus.title="正在比對本場聲音，完成後即可新增講者";
     }
+    if (n===0) {
+      const menu=element("details","","turn-extra");
+      const toggle=element("summary","⋯","inline-btn");
+      toggle.setAttribute("aria-label",time+" 更多講者操作");
+      toggle.title="更多講者操作";
+      const split=inlineButton("拆分講者","split","");
+      split.disabled=Array.from(t.text).length<2;
+      menu.append(toggle,split);
+      if (parts.length===2) menu.append(inlineButton("整段改為一人","assign",""));
+      bar.append(menu);
+    }
     controls.append(bar);
   }
   const tags=element("div","","inline-tags");
@@ -218,7 +229,7 @@ function quickSpeaker(index,n,key) {
     if (!parts[n] || parts[n].who===key) return "";
     let body={action:"assign",target:key,refs:[index+1]};
     if (parts.length===2) {
-      if (parts[1-n].who===key) throw Error("前後段講者相同，請改用上方的指定講者。");
+      if (parts[1-n].who===key) throw Error("前後段講者相同，請從「⋯」選擇整段改為一人。");
       body={...body,action:"split",target:n===0?key:parts[0].who,
         other:n===1?key:parts[1].who,cut:Array.from(parts[0].text).length};
     }
@@ -235,6 +246,16 @@ inlineList.addEventListener("click",e=>{
   if (!b || !currentSpeech) return;
   const index=Number(b.closest(".turn-row").dataset.index);
   const {action,value}=b.dataset;
+  if (action==="split" || action==="assign") {
+    if (voiceMode || editTag || voiceBusy || inlineDraft) return inlineNotice(index,"請先完成目前的編輯。",true);
+    if (picks.size>=2) return inlineNotice(index,"請先取消批次選取。",true);
+    b.closest("details").open=false;
+    picks.clear();
+    picks.add(index);
+    updatePick();
+    editVoice(action);
+    return;
+  }
   if (action==="more") {
     const previous=inlineMore;
     inlineMore=previous===index?-1:index;

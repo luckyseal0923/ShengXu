@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-brief1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-batch2"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -207,7 +207,16 @@
   <p class="hint" id="speechTitle"></p>
   <p class="hint" id="speechState" role="status"></p>
   <div id="voiceBox">
-    <div class="voice-count" id="voiceCount"></div>
+    <div class="top">
+      <div class="voice-count" id="voiceCount"></div>
+      <button class="small" type="button" id="helpToggle" aria-controls="transcriptHelp" aria-expanded="false">操作說明</button>
+    </div>
+    <div id="transcriptHelp" hidden>
+      <p>直接按發言旁的標籤，再按一次可取消。只標關鍵句即可，Gemini 摘要會參考前後各 5 筆發言並追蹤同一議題。</p>
+      <p>點發言文字可選取或取消。選取兩段以上會顯示批次工具列，可一起標記、備註或指定講者。</p>
+      <p>點講者標題可命名，按講者代號可換人，按「⋯」可拆分講者。合併講者與 Gemini 建議在「講者管理」，建議經你確認後才套用。</p>
+      <p>「回聽」只播該段。現場錄音請戴耳機，避免再次錄入。</p>
+    </div>
     <div id="soundPanel" hidden>
       <div class="top"><strong id="soundTitle">本場聲音比對</strong><button class="small" type="button" id="soundStop">停用並清除樣本</button></div>
       <label class="remember" id="soundAutoLabel"><input type="checkbox" id="soundAuto" checked>確認 3 段後自動校正高相似發言，疑似相符的句子集中待核對</label>
@@ -232,19 +241,19 @@
     <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
   </div>
   <div id="markTools" hidden>
-    <p class="inline-hint">點講者代號可命名，點發言文字可多選。每段可換講者、加標籤或撤銷自動校正。再點同一個單段標籤可取消。「回聽」只播該段，現場錄音請戴耳機，避免再次錄入。</p>
-    <details id="batchTools">
-    <summary>多段標記、拆分與 Gemini 建議</summary>
-    <div class="mark-top">
-      <strong id="picked">選取發言</strong>
-      <button class="small" id="clearPick" type="button">取消選取</button>
-    </div>
-    <div class="mark-options" id="tagOptions"></div>
-    <div class="voice-actions">
-      <button type="button" id="assignBtn" class="small">指定講者</button>
-      <button type="button" id="splitBtn" class="small">拆分講者</button>
-      <button type="button" id="mergeBtn" class="small">合併講者</button>
-      <button type="button" id="suggestBtn" class="small">Gemini 建議</button>
+    <div id="batchTools" role="group" aria-label="批次操作" hidden>
+      <div class="mark-top">
+        <strong id="picked" aria-live="polite"></strong>
+        <button class="small" id="clearPick" type="button">取消選取</button>
+      </div>
+      <div class="mark-options" id="tagOptions">
+        <button type="button" id="assignBtn" class="small">指定講者</button>
+      </div>
+      <div id="markEdit" hidden>
+        <label>議題備註<textarea id="markText" maxlength="600" rows="2"></textarea></label>
+        <button class="small" id="saveMark" type="button">儲存</button>
+        <button class="small" id="cancelMark" type="button">取消</button>
+      </div>
     </div>
     <div id="voiceEditor" hidden>
       <h3 id="voiceTitle"></h3>
@@ -267,13 +276,6 @@
       </div>
     </div>
     <div id="voiceAdvice" hidden></div>
-    <div id="markEdit" hidden>
-      <label><span id="markLabel"></span><textarea id="markText" maxlength="600" rows="2"></textarea></label>
-      <button class="small" id="saveMark" type="button">儲存</button>
-      <button class="small" id="cancelMark" type="button">取消</button>
-    </div>
-    <p class="hint" id="markHint">點發言可多選，講者校正會保留原文。Gemini 建議只在你確認後套用。</p>
-    </details>
     <p id="markStatus" role="status"></p>
   </div>
   <div id="turns" role="region" tabindex="0" aria-label="發言內容"></div>
@@ -299,6 +301,10 @@
         <button class="small" id="savePeople" type="button">儲存</button>
       </div>
       <div class="people-help">儲存後，講者標籤會顯示姓名或職稱。清空可恢復代號。</div>
+      <div class="voice-actions">
+        <button type="button" id="mergeBtn" class="small">合併講者</button>
+        <button type="button" id="suggestBtn" class="small">Gemini 建議</button>
+      </div>
       <div id="nameFields"></div>
       <div class="name-footer">
         <span id="namesStatus" role="status"></span>
@@ -309,4 +315,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-brief1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-brief1"></script><script src="/static/speakers.js?v=20261216-brief1"></script><script src="/static/inline.js?v=20261216-brief1"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-brief1"></script><script src="/static/accounts.js?v=20261216-brief1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-brief1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261216-brief1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

@@ -242,7 +242,8 @@ function renderPeople() {
     p.card.remove();
     people.delete(key);
   }
-  rail.hidden=!keys.length;
+  // Keep speaker tools reachable during an unassigned or pending turn.
+  rail.hidden=!keys.length && !currentSpeech.turns.length;
   $("speakerTotal").textContent=String(keys.length);
   $("peopleCount").textContent=keys.length+" 位";
   keys.forEach((key,i)=>{

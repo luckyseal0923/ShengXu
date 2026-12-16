@@ -204,3 +204,64 @@ class MinutesTests(unittest.TestCase):
         user_content = self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
         self.assertNotIn("前段已處理的內容",user_content)
         self.assertIsNotNone(json.loads(user_content)["舊暫稿"])
+
+    def test_context_windows_preserve_separate_mark_targets(self):
+        turns = [turn(i) for i in range(1, 51)]
+        feedback = [
+            dict(tag="忽略", note="", refs=[2, 4, 28], review=False),
+            dict(tag="已決議", note="", refs=[8], review=False),
+            dict(tag="校正", note="不可送出", refs=[18, 19], review=True),
+        ]
+        prior = dict(notes=example(), count=47, marks=feedback)
+        source = gemini.summary_source(turns, False, prior)
+        self.assertEqual(source["紀錄者標記"], [
+            {"標記":"忽略", "說明":"", "refs":[2, 4, 28], "參考範圍":[[1, 9], [23, 33]]},
+            {"標記":"已決議", "說明":"", "refs":[8], "參考範圍":[[3, 13]]},
+        ])
+        ids = [row[0] for row in source["發言（編號、片段、匿名講者、內容）"]]
+        self.assertEqual(ids, [*range(1, 14), *range(23, 34), *range(45, 51)])
+        self.assertNotIn("不可送出", str(source))
+
+    def test_picc_topic_survives_interruption_then_final_realigns(self):
+        from server import marks
+        self.create()
+        turns = [dict(turn(i), part=i // 10, text=f"其他事項 {i+1}") for i in range(40)]
+        turns[4]["text"] = "PICC 提議兩個病房試辦八週。"
+        turns[9]["text"] = "這個先等等。"
+        turns[14]["text"] = "一般內科人力不足。"
+        turns[20]["text"] = "回到 PICC，改為只在腫瘤病房試辦四週，先送審。"
+        turns[39]["text"] = "PICC 的單一病房四週方案已通過。"
+        mark = marks.Mark(id="c"*32, tag="待決議", spans=[{"start":90, "end":91}])
+        marks.change(self.path, mark.id, mark)
+
+        def run(rows, section, text, refs, final=False):
+            notes = dict(overview=text, discussion=[], decisions=[], actions=[], questions=[])
+            notes[section] = [dict(text=text, refs=refs)]
+            self.answer(notes)
+            minutes.enqueue(self.path, {"turns":rows, "final":final})
+            self.wait()
+            self.assertEqual(minutes.status(self.path, {"turns":rows, "final":final})["status"], "complete")
+            raw = self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+            source = json.loads(raw)
+            return source, [r[0] for r in source["發言（編號、片段、匿名講者、內容）"]]
+
+        first, ids = run(turns[:10], "questions", "試辦範圍待確認", [5, 10])
+        self.assertEqual(ids, list(range(1, 11)))
+        self.assertEqual(first["紀錄者標記"][0]["參考範圍"], [[5, 10]])
+        self.assertNotIn("人力不足", str(first))
+        second, ids = run(turns[:30], "questions", "四週方案等候核准", [21])
+        self.assertEqual(second["紀錄者標記"][0]["參考範圍"], [[5, 15]])
+        self.assertIn(5, ids)
+        self.assertIn(15, ids)
+        self.assertIn("試辦範圍待確認", str(second["舊暫稿"]))
+        third, ids = run(turns, "decisions", "一個病房四週", [21, 40])
+        self.assertEqual(ids, [*range(5, 16), 21, *range(28, 41)])
+        self.assertEqual(third["舊暫稿"]["questions"][0]["refs"], [21])
+        self.assertEqual(third["紀錄者標記"][0]["refs"], [10])
+        # Final transcription has different row numbers at the same timestamp.
+        final, ids = run(turns[2:], "decisions", "一個病房四週", [19, 38], final=True)
+        self.assertIsNone(final["舊暫稿"])
+        self.assertEqual(final["紀錄者標記"][0]["refs"], [8])
+        self.assertEqual(final["紀錄者標記"][0]["參考範圍"], [[3, 13]])
+        self.assertEqual(ids, list(range(1, 39)))
+        self.assertEqual(self.post.call_count, 4)

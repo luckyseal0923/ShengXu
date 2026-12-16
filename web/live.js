@@ -172,11 +172,16 @@ function exportMarks() {
 function adoptMarks(data) {
   if (data && data.version >= markData.version) markData = data;
 }
+function showTranscriptHelp(open) {
+  $("transcriptHelp").hidden = !open;
+  $("helpToggle").setAttribute("aria-expanded", String(open));
+}
+$("helpToggle").onclick = () => showTranscriptHelp($("transcriptHelp").hidden);
 function resetMarks() {
   stopTurnAudio(false);
   directory=null;
   resetInline();
-  $("batchTools").open = false;
+  showTranscriptHelp(false);
   markData = {version:0, items:[]};
   $("markRows").replaceChildren();
   $("markList").open = false;
@@ -196,12 +201,9 @@ function clearPick() {
 }
 function updatePick() {
   updateVoiceButtons();
-  if (picks.size) $("batchTools").open = true;
-  $("picked").textContent = picks.size ? "已選 " + picks.size + " 段" : "點選下方一段或多段";
-  $("clearPick").hidden = !picks.size;
-  for (const b of $("tagOptions").children) {
-    b.disabled = !picks.size || (b.dataset.tag === "校正" && picks.size !== 1);
-  }
+  const batch = picks.size >= 2;
+  $("batchTools").hidden = !batch;
+  $("picked").textContent = batch ? "已選 " + picks.size + " 段" : "";
   for (const b of $("turns").querySelectorAll(".pick")) {
     b.setAttribute("aria-pressed", String(picks.has(Number(b.dataset.index))));
   }
@@ -240,7 +242,7 @@ function resumeFollow() {
   followFrame=requestAnimationFrame(()=>{
     followFrame=0;
     if (!liveFeed()) return resetFollow();
-    if (inlineDraft || editTag || voiceMode || turnPlayback) return updateFollowButton();
+    if (inlineDraft || editTag || voiceMode || turnPlayback || picks.size >= 2) return updateFollowButton();
     const rect=feed.getBoundingClientRect();
     const show=firstTurn || (rect.bottom>0 && rect.top<innerHeight);
     firstTurn=false;
@@ -294,11 +296,14 @@ function renderTurns(append = false) {
     const stack = element("div","","voice-stack");
     const selectTurn=()=> {
       if (voiceMode || editTag) return reportMark("請先完成或取消目前的編輯。");
+      const wasBatch = picks.size >= 2;
       if (picks.has(index)) picks.delete(index);
       else if (picks.size < 100) picks.add(index);
       else return reportMark("一次最多選取 100 段。");
       updatePick();
       reportMark("");
+      if (!wasBatch && picks.size === 2) $("batchTools").scrollIntoView({block:"nearest"});
+      if (wasBatch && picks.size < 2) resumeFollow();
     };
     for (const p of voiceLines(turn,index)) {
       const line = element("div","","voice-line");
@@ -426,24 +431,25 @@ $("lastFifteen").onclick = () => {
   void saveChange(capture.meeting.id,newMark("重點",[{start:Math.max(0,end-15),end}]));
 };
 function applyMark(tag,note = "") {
-  if (!picks.size || !currentSpeech) return;
+  if (picks.size < 2 || !currentSpeech) return;
   const spans = [...picks].sort((a,b)=>a-b).map(i=>spanOf(currentSpeech.turns[i]));
   const mark = newMark(tag,spans,note);
   clearPick();
   void saveChange(speechId,mark);
 }
 for (const tag of markTags) {
+  if (tag === "校正") continue; // Text corrections belong to one utterance.
   const b = smallButton(tag === "重點" ? "★ 重點" : tag, () => {
     if (voiceMode || editTag) return reportMark("請先儲存或取消編輯。");
-    if (!["校正","備註"].includes(tag)) return applyMark(tag);
+    if (tag !== "備註") return applyMark(tag);
     editTag = tag;
     $("markEdit").hidden = false;
-    $("markLabel").textContent = tag === "校正" ? "文字校正（原文保留）" : "議題備註";
-    $("markText").value = tag === "校正" ? currentSpeech.turns[[...picks][0]].text : "";
+    updateVoiceButtons();
+    $("markText").value = "";
     $("markText").focus();
   });
   b.dataset.tag = tag;
-  $("tagOptions").append(b);
+  $("tagOptions").insertBefore(b, $("assignBtn"));
 }
 $("clearPick").onclick = clearPick;
 $("cancelMark").onclick = clearPick;
