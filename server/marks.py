@@ -8,6 +8,21 @@ _guard = Lock()
 Tag = Literal["重點", "略過", "待決議", "已決議", "待辦", "下次追蹤", "校正", "備註"]
 
 
+class Plan(BaseModel):
+    attendees: int | None = Field(default=None, ge=1, le=100000)
+    expected: int | None = Field(default=None, ge=1, le=100000)
+    roles: list[str] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_plan(self):
+        self.roles = [s.strip() for s in self.roles]
+        if (any(not r or len(r) > 40 or not r.isprintable() for r in self.roles)
+                or len(set(self.roles)) != len(self.roles)
+                or (self.expected and self.attendees and self.expected > self.attendees)):
+            raise ValueError("請確認出席人數、預計發言人數和角色")
+        return self
+
+
 class Span(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     start: float = Field(ge=0, le=86400)
@@ -37,7 +52,37 @@ def read(d):
     return json.loads(path.read_text("utf8")) if path.exists() else {"version": 0, "items": []}
 
 
-def change(d, key, mark=None):
+def _save(d, data, *, plan_only=False):
+    previous = data.get("summary_version", data["version"])
+    data["version"] += 1
+    if plan_only:
+        data["summary_version"] = previous
+    else:
+        data.pop("summary_version", None)
+    tmp = d / "marks.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
+    tmp.replace(d / "marks.json")
+    return data
+
+
+def set_plan(d, plan, version=0):
+    with _guard:
+        data = read(d)
+        if data["version"] != version:
+            raise ValueError("紀錄已更新，請重新讀取。")
+        old = data.get("plan", {}).get("roles", [])
+        for item in data["items"]:
+            for edit in item.get("edits", []):
+                for key in edit["who"]:
+                    if key.startswith("r"):
+                        i = int(key[1:])
+                        if i >= len(plan.roles) or plan.roles[i] != old[i]:
+                            raise ValueError("已指定的角色不可直接調換或刪除，請保留原順序或先移除對應校正。")
+        data["plan"] = plan.model_dump()
+        return _save(d, data, plan_only=True)
+
+
+def change(d, key, mark=None, *, revision=None):
     with _guard:
         data = read(d)
         items = data["items"]
@@ -46,16 +91,14 @@ def change(d, key, mark=None):
                 return data
             if len(items) >= 1000:
                 raise ValueError("標記已達上限")
-            items.append(mark.model_dump())
+            if revision is not None and revision != data["version"]:
+                raise ValueError("資料已更新，請重新讀取再校正。")
+            items.append(mark.model_dump() if revision is None else mark)
         else:
             data["items"] = [m for m in items if m["id"] != key]
             if len(items) == len(data["items"]):
                 return data
-        data["version"] += 1
-        tmp = d / "marks.tmp"
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")
-        tmp.replace(d / "marks.json")
-        return data
+        return _save(d, data)
 
 
 def align(items, turns):

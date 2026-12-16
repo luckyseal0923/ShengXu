@@ -130,6 +130,8 @@ $("pickFile").ondrop = event => {
 
 $("uploadFile").onclick = async () => {
   if (!signedIn || signingIn || busy() || !selected) return;
+  const plan = preflightPlan();
+  if (plan === false) return;
   const job = selected;
   const {file, key} = job;
   const controller = new AbortController();
@@ -159,7 +161,11 @@ $("uploadFile").onclick = async () => {
       $("fileProgress").value = Math.floor(100 * job.offset / file.size);
     }
     clearFile();
-    fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
+    try {
+      if (plan) await putPlan(key,plan,0);
+      resetPrePlan();
+      fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
+    } catch { fileMessage("音檔已上傳，人數設定未儲存。請在逐字稿中編輯。","error"); }
     try { await refresh(); }
     catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
   } catch (error) {
@@ -195,6 +201,7 @@ function saveTab(key) {
 function controls() {
   const blocked = busy();
   updateModes();
+  $("preFields").querySelectorAll("input,textarea").forEach(el=>el.disabled=blocked || !signedIn);
   $("autoSpeech").disabled = !signedIn || blocked || signingIn || !speechReady;
   $("autoMinutes").disabled = $("autoSpeech").disabled || !minutesReady;
   $("logout").disabled = blocked || signingIn;
@@ -209,6 +216,7 @@ function resetLogin(text = "") {
   listVersion++;
   clearTimeout(listTimer);
   clearSimulation();
+  resetPrePlan();
   stopStreaming();
   pendingMarks.clear();
   resetSpeech();
@@ -421,6 +429,8 @@ async function drain() {
   }
 }
 $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)return;
+  const plan = preflightPlan();
+  if (plan === false) return;
   starting = true;
   const generation = epoch;
   controls();
@@ -430,7 +440,8 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   if (generation !== epoch) throw Error("登入狀態已變更");
   const automatic = signedIn && speechReady && $("autoSpeech").checked;
   const summarize = automatic && minutesReady && $("autoMinutes").checked;
-  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}`, {method:"POST"})).json();
+  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  resetPrePlan();
   active=m.id;
 
   $("autoSpeech").checked = $("autoMinutes").checked = false;
@@ -565,6 +576,7 @@ function resetSpeech() {
   speechReady = minutesReady = false;
   clearMinutes();
   resetMarks();
+  resetVoicePanel();
   $("autoMinutes").checked = false;
   $("minutesHint").textContent = "登入後可查看設定。";
   speechId = speechVersion = "";
@@ -618,7 +630,7 @@ function speechRow(m, row) {
   if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
     view.className = "small";
-    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看時間標記" :
+    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看講者設定與標記" :
       notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
       (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生摘要" : "查看逐字稿");
     view.onclick = () => watchSpeech(m, true);
@@ -654,6 +666,7 @@ async function watchSpeech(m, scroll) {
   if (!same) {
     clearMinutes();
     resetMarks();
+    resetVoicePanel();
     currentSpeech = null;
     $("turns").replaceChildren();
     $("speakerNames").hidden = $("speechActions").hidden = true;
@@ -673,7 +686,11 @@ async function watchSpeech(m, scroll) {
     }
     if (!data.final && isStreaming(m.id) && data.turns.length) data.status = "preview";
     const keepNames = same && currentSpeech?.final && data.final && currentSpeech.updated === data.updated;
-    if (currentSpeech && !currentSpeech.final && data.final) resetMarks();
+    if (currentSpeech && !currentSpeech.final && data.final) { resetMarks(); resetVoicePanel(); }
+    if (same && data.marks.version < markData.version && currentSpeech?.final===data.final) {
+      data.voices=currentSpeech.voices;
+      data.review=currentSpeech.review;
+    }
     adoptMarks(data.marks);
     currentSpeech = data;
     renderMinutes(data.minutes, m);
@@ -744,7 +761,7 @@ $("saveNames").onclick = async () => {
   } catch (err) { if (request === speechRequest) $("namesStatus").textContent = err.message; }
   finally { $("saveNames").disabled = false; }
 };
-const speechText = () => currentSpeech.turns.map(t => turnLabel(t) + "　" + t.text).join("\n");
+const speechText = () => currentSpeech.turns.map((t,i) => voiceLines(t,i).map(p=>p.label + "　" + p.text).join("\n")).join("\n");
 $("downloadText").onclick = () => {
   const url = URL.createObjectURL(new Blob(["\uFEFF", speechText() + exportMarks()], {type:"text/plain;charset=utf-8"}));
   const a = document.createElement("a");
@@ -775,7 +792,7 @@ function renderMinutes(result, meeting) {
   const working = result.status === "working";
   const failed = result.status === "failed";
   const notes = result.notes;
-  const stale = !!notes && (result.stale || (result.version || 0) !== markData.version);
+  const stale = !!notes && (result.stale || (result.version || 0) !== (markData.summary_version ?? markData.version));
   if (!ready && !notes && !failed && !working && !meeting?.auto_minutes) return;
   if (!minutesReady && !notes && !failed && !working) return;
   $("notesPanel").hidden = false;

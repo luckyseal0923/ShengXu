@@ -11,13 +11,14 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from server import gemini, minutes, transcription
+from server import gemini, minutes, transcription, marks
 from server.audio_slice import RATE, MAX_SAMPLES
 
 
 class Options(BaseModel):
     mode: Literal["stream", "replay"]
     summarize: bool = False
+    plan: marks.Plan | None = None
 
 
 class Progress(BaseModel):

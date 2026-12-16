@@ -4,11 +4,17 @@ import json
 import threading
 import time
 
-from server import gemini, marks
+from server import gemini, marks, speakers
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minutes")
 _lock = threading.Lock()
 _jobs = {}
+
+
+def _feedback(d):
+    data = marks.read(d)
+    data["version"] = data.get("summary_version", data["version"])
+    return data
 
 
 def _read(d):
@@ -31,7 +37,7 @@ def status(d, speech, *, brief=False):
         data.setdefault("status", "idle")
         if d in _jobs and _jobs[d]["final"] == speech.get("final"):
             data.update(status="working", message="")
-        data["stale"] = bool(data.get("notes") and data.get("version", 0) != marks.read(d)["version"])
+        data["stale"] = bool(data.get("notes") and data.get("version", 0) != _feedback(d)["version"])
         if brief:
             return {"status": data["status"], "updated": data.get("updated")}
         return data
@@ -43,7 +49,7 @@ def enqueue(d, speech):
     if not speech["turns"]:
         return
     with _lock:
-        feedback = marks.read(d)
+        feedback = _feedback(d)
         job = {"final": speech["final"], "turns": speech["turns"], "feedback": feedback}
         active = _jobs.get(d)
         if active:
@@ -74,8 +80,10 @@ def _worker(d):
             try:
                 # A revised mark may refer to an older turn. Re-read the full source then.
                 context = dict(prior) if prior.get("version", 0) == version else {}
-                context["marks"] = marks.align(job["feedback"]["items"], job["turns"])
-                notes = gemini.summarize(job["turns"], job["final"], context)
+                ordinary = [m for m in job["feedback"]["items"] if "edits" not in m]
+                context["marks"] = marks.align(ordinary, job["turns"])
+                turns = speakers.for_minutes(job, job["feedback"])
+                notes = gemini.summarize(turns, job["final"], context)
                 result["version"] = version
                 result.update(status="complete", count=len(job["turns"]), notes=notes)
             except Exception as exc:

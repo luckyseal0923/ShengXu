@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation
+from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -138,7 +138,8 @@ def terms():
 
 
 @app.post("/api/meetings")
-def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False):
+def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False,
+           plan: marks.Plan | None = None):
     auth(request)
     if summarize and not transcribe:
         raise HTTPException(400, "請先選擇自動轉錄。")
@@ -151,6 +152,8 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
          "auto_minutes": summarize, "stream": transcribe and stream}
+    if plan:
+        marks.set_plan(d, plan)
     write(d, m); return m
 
 
@@ -175,6 +178,8 @@ def simulate(meeting: str, body: simulation.Options, request: Incoming):
     d = DATA / uuid.uuid4().hex
     with lock:
         meta, seed = simulation.prepare(source, read(source), d, body)
+        if body.plan:
+            marks.set_plan(d, body.plan)
         write(d, meta)
     return {"meeting": meta, "seed": seed}
 
@@ -270,8 +275,42 @@ def transcript(meeting: str, request: Incoming):
     d = folder(meeting)
     data = transcription.status(d)
     data["marks"] = marks.read(d)
+    data.update(speakers.project(data, data["marks"]))
     data["minutes"] = minutes.status(d, data)
     return data
+
+
+@app.put("/api/meetings/{meeting}/speaker-plan")
+def speaker_plan(meeting: str, plan: marks.Plan, version: int, request: Incoming):
+    auth(request)
+    try:
+        return marks.set_plan(folder(meeting), plan, version)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/meetings/{meeting}/speaker-edits")
+def speaker_edit(meeting: str, edit: speakers.Edit, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    try:
+        speech = transcription.status(d)
+        data = speakers.apply(d, speech, edit)
+        return {"marks":data, **speakers.project(speech,data)}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/meetings/{meeting}/speaker-suggestions")
+def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming):
+    auth(request)
+    d = folder(meeting)
+    try:
+        return speakers.suggest(transcription.status(d), marks.read(d), body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except gemini.Problem as exc:
+        raise HTTPException(502, str(exc)) from exc
 
 
 @app.post("/api/meetings/{meeting}/transcription", status_code=202)
@@ -366,7 +405,7 @@ async def stream_audio(meeting: str, ws: WebSocket):
 
 
 @app.put("/api/meetings/{meeting}/speakers")
-def speakers(meeting: str, names: dict[str, str], request: Incoming):
+def save_speaker_names(meeting: str, names: dict[str, str], request: Incoming):
     auth(request)
     try:
         return transcription.rename(folder(meeting), names)

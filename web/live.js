@@ -152,6 +152,7 @@ function rangeText(m) {
   return m.spans.map(s => displayClock(s.start) + "–" + displayClock(s.end)).join("、");
 }
 function markName(m) {
+  if (m.edits) return voiceMarkName(m);
   return m.tag + (m.note ? " · " + m.note : "");
 }
 function exportMarks() {
@@ -172,6 +173,7 @@ function resetMarks() {
   clearPick();
 }
 function clearPick() {
+  closeVoiceEditor();
   picks.clear();
   editTag = "";
   $("markText").value = "";
@@ -179,6 +181,7 @@ function clearPick() {
   updatePick();
 }
 function updatePick() {
+  updateVoiceButtons();
   $("picked").textContent = picks.size ? "已選 " + picks.size + " 段" : "點選下方一段或多段";
   $("clearPick").hidden = !picks.size;
   for (const b of $("tagOptions").children) {
@@ -212,9 +215,13 @@ function renderTurns(append = false) {
     pick.type = "button";
     pick.dataset.index = index;
     pick.setAttribute("aria-pressed", String(picks.has(index)));
-    pick.append(element("strong",turnLabel(turn)),document.createTextNode(turn.text));
+    for (const p of voiceLines(turn,index)) {
+      const line = element("span","","voice-line");
+      line.append(element("strong",p.label),document.createTextNode(p.text));
+      pick.append(line);
+    }
     pick.onclick = () => {
-      if (editTag) return reportMark("請先完成或取消目前的編輯。");
+      if (voiceMode || editTag) return reportMark("請先完成或取消目前的編輯。");
       if (picks.has(index)) picks.delete(index);
       else if (picks.size < 100) picks.add(index);
       else return reportMark("一次最多選取 100 段。");
@@ -223,6 +230,7 @@ function renderTurns(append = false) {
     };
     row.append(pick);
     for (const m of markData.items) {
+      if (m.edits) continue;
       if (m.spans.some(s=>overlaps(turn,s))) {
         const tag = element("span", markName(m), "mark-chip");
         tag.dataset.tag = m.tag;
@@ -240,6 +248,7 @@ function renderTurns(append = false) {
     box.scrollTop = old;
     $("followLive").hidden = currentSpeech.final || !turns.length || (atEnd && !picks.size);
   }
+  renderVoicePanel();
   renderMarkList();
 }
 
@@ -252,7 +261,7 @@ function renderMarkList() {
     const row = element("div", "", "marked-item");
     const matching = currentSpeech.turns;
     const refs = m.spans.map(s=>matching.findIndex(t=>overlaps(t,s)));
-    const missing = refs.includes(-1) || (m.tag === "校正" && matching.filter(t=>overlaps(t,m.spans[0])).length !== 1);
+    const missing = m.edits ? currentSpeech.review?.includes(m.id) : refs.includes(-1) || (m.tag === "校正" && matching.filter(t=>overlaps(t,m.spans[0])).length !== 1);
     if (missing) review++;
     row.append(element("strong", markName(m)));
     if (missing) row.append(element("span", currentSpeech.final ? "時間未能精確對應，請覆核" : "等待完整比對", "mark-warn"));
@@ -289,6 +298,10 @@ async function saveChange(id, mark, remove = false) {
     if (session !== epoch) return;
     if (id === speechId) {
       adoptMarks(state);
+      if (remove && mark.edits) {
+        await refreshVoiceProjection(id);
+        return reportMark("已移除講者校正。");
+      }
       if (currentSpeech) {
         renderTurns();
         renderMinutes(currentSpeech.minutes, {auto_minutes: capture?.meeting.auto_minutes});
@@ -331,7 +344,7 @@ function applyMark(tag,note = "") {
 }
 for (const tag of markTags) {
   const b = smallButton(tag === "重點" ? "★ 重點" : tag, () => {
-    if (editTag) return reportMark("請先儲存或取消編輯。");
+    if (voiceMode || editTag) return reportMark("請先儲存或取消編輯。");
     if (!["校正","備註"].includes(tag)) return applyMark(tag);
     editTag = tag;
     $("markEdit").hidden = false;

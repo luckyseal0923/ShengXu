@@ -359,6 +359,8 @@ $("simFinish").onclick = ()=>finishRun("finish");
 
 $("simBegin").onclick = async () => {
   if (busy() || !signedIn || $("simBegin").disabled || $("simPanel").hidden) return;
+  const plan = preflightPlan();
+  if (plan === false) return;
   const file = simPicked, saved = simSource();
   const mode = $("simReplay").checked ? "replay" : "stream";
   const summarize = $("simGemini").checked && minutesReady;
@@ -382,8 +384,9 @@ $("simBegin").onclick = async () => {
     run.source = file ? await importPractice(run,file) : saved.id;
     simCheck(run);
     simMessage("正在建立獨立的模擬紀錄…");
-    const result = await simPost(simPath(run.source),{mode,summarize},run.abort.signal);
+    const result = await simPost(simPath(run.source),{mode,summarize,plan},run.abort.signal);
     simCheck(run);
+    resetPrePlan();
     run.meeting = result.meeting;
     run.seed = result.seed;
     simPicked = null;
