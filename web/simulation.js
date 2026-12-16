@@ -384,13 +384,15 @@ $("simBegin").onclick = async () => {
     run.source = file ? await importPractice(run,file) : saved.id;
     simCheck(run);
     simMessage("正在建立獨立的模擬紀錄…");
-    const result = await simPost(simPath(run.source),{mode,summarize,plan},run.abort.signal);
+    const result = await simPost(simPath(run.source),{mode,summarize,plan,voice_match:$("soundOpt").checked},run.abort.signal);
     simCheck(run);
     resetPrePlan();
     run.meeting = result.meeting;
+    $("soundOpt").checked=false;
     run.seed = result.seed;
     simPicked = null;
     capture = {meeting:run.meeting, running:true, tail:"", ready:false};
+    startSoundMatch(run.meeting);
     $("simPanel").closest("section").after($("speechPanel"));
     $("speechPanel").after($("notesPanel"));
     $("jumpToStop").textContent = "回播放控制 ↑";

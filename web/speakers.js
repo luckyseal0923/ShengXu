@@ -256,18 +256,20 @@ async function voiceRequest(suffix,details) {
   }
   return result;
 }
-async function saveVoiceEdit(body, inline = false) {
+async function saveVoiceEdit(body, inline = false, useSample = true) {
   if (voiceBusy) return;
   voiceBusy=true;
   updateVoiceButtons();
   const id=speechId;
   try {
-    const result=await voiceRequest("edits",{...body,id:newKey()});
+    const editId=newKey();
+    const result=await voiceRequest("edits",{...body,id:editId});
     adoptMarks(result.marks);
     currentSpeech.voices=result.voices;
     currentSpeech.review=result.review;
     if (!inline) clearPick();
     redrawVoices();
+    if (useSample && body.action==="assign" && body.refs.length===1) learnSound(body.refs[0],editId);
     reportMark("講者校正已儲存，原稿保留。可從紀錄者標記移除。");
     return true;
   } catch(err) {
@@ -308,7 +310,7 @@ function showAdvice() {
         return;
       }
       const previous=advice, id=speechId;
-      if (await saveVoiceEdit({refs:[item.ref],target:item.target,action:"assign"}) && id===speechId) {
+      if (await saveVoiceEdit({refs:[item.ref],target:item.target,action:"assign"},false,false) && id===speechId) {
         adviceStamp=stampVoice();
         advice=previous.filter(s=>s!==item && !currentSpeech.voices?.[s.ref-1]);
         showAdvice();

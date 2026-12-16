@@ -53,6 +53,9 @@ function switchMode(file, sim = false) {
   $("simMode").setAttribute("aria-pressed", String(sim));
   $("simPanel").hidden = !sim;
   $("filePanel").hidden = !file;
+  $("soundSetup").hidden = file;
+  $("soundOpt").checked = false;
+  updateSoundOption();
   $("sharedStatus").hidden = true;
   if (!file) $("preview").pause();
 }
@@ -204,6 +207,7 @@ function controls() {
   $("preFields").querySelectorAll("input,textarea").forEach(el=>el.disabled=blocked || !signedIn);
   $("autoSpeech").disabled = !signedIn || blocked || signingIn || !speechReady;
   $("autoMinutes").disabled = $("autoSpeech").disabled || !minutesReady;
+  updateSoundOption();
   $("logout").disabled = blocked || signingIn;
   $("keep").disabled = blocked || signingIn;
   $("start").disabled = !signedIn || blocked || signingIn;
@@ -215,6 +219,8 @@ function resetLogin(text = "") {
   epoch++;
   listVersion++;
   clearTimeout(listTimer);
+  soundReady=false;
+  $("soundOpt").checked=false;
   clearSimulation();
   resetPrePlan();
   stopStreaming();
@@ -440,9 +446,10 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   if (generation !== epoch) throw Error("登入狀態已變更");
   const automatic = signedIn && speechReady && $("autoSpeech").checked;
   const summarize = automatic && minutesReady && $("autoMinutes").checked;
-  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}&match=${$("soundOpt").checked}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
   active=m.id;
+  $("soundOpt").checked=false;
 
   $("autoSpeech").checked = $("autoMinutes").checked = false;
   sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
@@ -594,6 +601,7 @@ async function speechSettings() {
     if (generation !== epoch) return;
     speechReady = settings.configured;
     minutesReady = !!settings.gemini;
+    soundReady=!!settings.voice_match;
     $("minutesHint").textContent = minutesReady
       ? "勾選後會一併啟用轉錄。每約 5 分鐘將逐字稿、標記、校正和備註送 Google 更新重點，標記有變動時會重讀目前全稿，會後再核對整場。會使用額度，請先取得同意。"
       : "尚未設定 Gemini，可先保留逐字稿。";
@@ -771,7 +779,7 @@ $("downloadText").onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 $("autoSpeech").onchange = () => {
-  if (!$("autoSpeech").checked) $("autoMinutes").checked = false;
+  if (!$("autoSpeech").checked) $("soundOpt").checked = $("autoMinutes").checked = false;
 };
 $("autoMinutes").onchange = () => {
   if ($("autoMinutes").checked) $("autoSpeech").checked = true;

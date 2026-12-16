@@ -6,7 +6,7 @@ import time
 from urllib.parse import urlencode
 
 from websockets.asyncio.client import connect
-from server import transcription
+from server import transcription, voice_match
 from server.segments import Segmenter
 
 URL = "wss://api.deepgram.com/v1/listen?" + urlencode(dict(
@@ -46,6 +46,7 @@ async def relay(ws, directory, authorized, *, playback=None):
                 sent += len(frame)
                 if sent > 32000 * min(28800, now - start + 14):
                     raise ValueError()
+                voice_match.observe(directory, sent-len(frame), frame)
                 await upstream.send(frame)
 
         async def download():

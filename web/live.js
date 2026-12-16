@@ -19,6 +19,7 @@ function isStreaming(id) {
 }
 
 function closeRelay(c) {
+  stopSoundMatch();
   c.running = false;
   clearInterval(c.guard);
   if (c.node) {
@@ -64,6 +65,7 @@ function receiveTurns(c, data) {
 
 async function startStreaming(meeting, stream, audio) {
   const c = capture = {meeting, audio, running:true, tail:"", ready:false};
+  startSoundMatch(meeting);
   $("quickLive").hidden = $("captureTools").hidden = false;
   $("streamStatus").textContent = "連接 Deepgram 即時轉錄中…";
   $("livePanel").closest("section").after($("speechPanel"));
@@ -254,6 +256,7 @@ function renderTurns(append = false) {
     active.focus({preventScroll:true});
     active.setSelectionRange(...caret);
   }
+  refreshSoundMatch();
   if (!currentSpeech.final && capture?.meeting.id === speechId && !picks.size && atEnd && !holdInline()) follow();
   else {
     box.scrollTop = old;

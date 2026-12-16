@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
+from server import voice_model, voice_match
 from starlette.concurrency import run_in_threadpool
 from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -139,7 +140,7 @@ def terms():
 
 @app.post("/api/meetings")
 def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False,
-           plan: marks.Plan | None = None):
+           plan: marks.Plan | None = None, match: bool = False):
     auth(request)
     if summarize and not transcribe:
         raise HTTPException(400, "請先選擇自動轉錄。")
@@ -151,7 +152,7 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
-         "auto_minutes": summarize, "stream": transcribe and stream}
+         "auto_minutes": summarize, "stream": transcribe and stream, "voice_match": match and transcribe and stream}
     if plan:
         marks.set_plan(d, plan)
     write(d, m); return m
@@ -266,7 +267,8 @@ def audio(meeting: str, request: Incoming):
 @app.get("/api/transcription")
 def transcription_settings(request: Incoming):
     auth(request)
-    return {"configured": transcription.configured(), "gemini": gemini.configured()}
+    return {"configured": transcription.configured(), "gemini": gemini.configured(),
+            "voice_match":voice_model.PATH.is_file()}
 
 
 @app.get("/api/meetings/{meeting}/transcription")
@@ -359,12 +361,50 @@ def remove_mark(meeting: str, key: str, request: Incoming):
     return marks.change(folder(meeting), key)
 
 
-@app.websocket("/api/meetings/{meeting}/live")
-async def stream_audio(meeting: str, ws: WebSocket):
+def valid_origin(ws):
     origin = ws.headers.get("origin", "")
     host = ws.headers.get("host", "")
     local = host.split(":")[0] in ("localhost", "127.0.0.1")
-    if not host or not (origin == "https://" + host or (local and origin == "http://" + host)):
+    return host and (origin == "https://" + host or (local and origin == "http://" + host))
+
+
+@app.websocket("/api/meetings/{meeting}/voice-match")
+async def match_voices(meeting: str, ws: WebSocket):
+    if not valid_origin(ws):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    try:
+        marker = await asyncio.wait_for(ws.receive_text(), timeout=5)
+        device = marker == "device"
+        token = ws.cookies.get(COOKIE) if device else marker
+        if sessions.lookup(token,device) is None or not voice_model.PATH.is_file():
+            await ws.close(code=1008)
+            return
+        d = folder(meeting)
+
+        def authorized():
+            m = read(d)
+            return (m.get("voice_match") and m["state"] in ("recording","simulating")
+                    and sessions.lookup(token,device) is not None)
+
+        if not authorized():
+            await ws.close(code=1008)
+            return
+        await voice_match.serve(ws,d,read(d).get("source")=="simulation",authorized)
+    except Exception:
+        # This opt-in socket must not affect the main recorder or expose provider data.
+        pass
+    finally:
+        try:
+            await ws.close()
+        except (RuntimeError,OSError,WebSocketDisconnect):
+            pass
+
+
+@app.websocket("/api/meetings/{meeting}/live")
+async def stream_audio(meeting: str, ws: WebSocket):
+    if not valid_origin(ws):
         await ws.close(code=1008)
         return
     await ws.accept()

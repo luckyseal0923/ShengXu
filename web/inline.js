@@ -74,7 +74,7 @@ function addInline(row,t,index,opts,matches) {
       bar.append(more);
     }
     const plus=inlineButton("＋ 新講者","speaker","new");
-    plus.title="只指定這一段，不會訓練語音模型";
+    plus.title="新增本場代號，指定這一段";
     bar.append(plus);
     row.append(bar);
   }
@@ -188,7 +188,7 @@ function quickSpeaker(index,n,key) {
     inlineMore=-1;
     if (old!==-1 && rowAt(old)) rowAt(old).rowStamp=null;
     if (!await saveVoiceEdit(body,true)) throw Error("講者尚未儲存，請重試。");
-    return "已指定 "+voiceName(pieces(t,index)[n]?.who)+(key==="new"?"。只校正本段，不會學習聲音。":"");
+    return "已指定 "+voiceName(pieces(t,index)[n]?.who)+(key==="new" && !soundSession?"。未啟用聲音比對。":"");
   });
 }
 

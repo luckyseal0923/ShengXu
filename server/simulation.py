@@ -18,6 +18,7 @@ from server.audio_slice import RATE, MAX_SAMPLES
 class Options(BaseModel):
     mode: Literal["stream", "replay"]
     summarize: bool = False
+    voice_match: bool = False
     plan: marks.Plan | None = None
 
 
@@ -44,7 +45,7 @@ def prepare(source, original, d, options):
     meeting = {"id": d.name, "source": "simulation", "mode": options.mode, "origin": source.name,
                "original_title": title, "filename": "模擬 · " + title, "state": "simulating",
                "created_at": time.time(), "mime": original["mime"], "size": (source/"recording.original").stat().st_size,
-               "parts": {}, "stream": streaming, "auto_transcribe": streaming,
+               "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match,
                "auto_minutes": options.summarize, "position": 0, "checkpoint": 0}
     d.mkdir()
     try:

@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-inline1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-sound1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -54,6 +54,10 @@
     <summary>出席與發言設定（選填）</summary>
     <div id="preFields"></div>
   </details>
+  <div id="soundSetup">
+    <label class="remember"><input type="checkbox" id="soundOpt" disabled>本場聲音比對 <span class="badge">試用</span></label>
+    <p class="hint" id="soundInfo">請先取得與會者同意。校正單段講者後，以該段聲音比對後續發言。只在聲緒伺服器記憶體處理，會後清除聲音特徵，保留原錄音及已確認的校正。</p>
+  </div>
   <div id="livePanel">
     <div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div>
     <div id="timer">00:00</div>
@@ -173,6 +177,10 @@
   <p class="hint" id="speechState" role="status"></p>
   <div id="voiceBox">
     <div class="voice-count" id="voiceCount"></div>
+    <div id="soundPanel" hidden>
+      <div class="top"><strong id="soundTitle">本場聲音比對</strong><button class="small" type="button" id="soundStop">停用並清除樣本</button></div>
+      <p id="soundStatus" class="hint" role="status"></p>
+    </div>
     <p id="voiceWarning" class="mark-warn" hidden></p>
     <details class="voice-plan" id="currentPlan">
       <summary>編輯人數與角色</summary>
@@ -192,7 +200,7 @@
     <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
   </div>
   <div id="markTools" hidden>
-    <p class="inline-hint">每段可直接換講者、加標籤。再點同一個單段標籤可取消。新增講者只校正本段，不會學習聲音。</p>
+    <p class="inline-hint">每段可直接換講者、加標籤。再點同一個單段標籤可取消。本場聲音比對須先開啟，建議經確認才套用。</p>
     <details id="batchTools">
     <summary>多段標記、拆分與 Gemini 建議</summary>
     <div class="mark-top">
@@ -248,4 +256,4 @@
   </div>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-inline1"></script><script src="/static/live.js?v=20261216-inline1"></script><script src="/static/speakers.js?v=20261216-inline1"></script><script src="/static/inline.js?v=20261216-inline1"></script><script src="/static/simulation.js?v=20261216-inline1"></script></body></html>
+</main><script src="/static/app.js?v=20261216-sound1"></script><script src="/static/live.js?v=20261216-sound1"></script><script src="/static/speakers.js?v=20261216-sound1"></script><script src="/static/inline.js?v=20261216-sound1"></script><script src="/static/voice-match.js?v=20261216-sound1"></script><script src="/static/simulation.js?v=20261216-sound1"></script></body></html>

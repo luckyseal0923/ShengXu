@@ -230,3 +230,13 @@ footer {color:#546f68}
   #turns .pick {padding-inline:4px}
 }
 @media(pointer:coarse) {.inline-btn {min-height:44px;min-width:40px}}
+
+#soundSetup,#soundPanel {background:#f0f6f3;border-radius:12px;padding:12px;margin:10px 0 14px}
+#soundSetup label {margin:0;flex-wrap:wrap}
+#soundSetup .hint,#soundPanel .hint {margin:5px 0 0;color:#42635a}
+#soundPanel strong {font-size:14px}
+.sound-result {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px;color:#216751;font-size:13px}
+.sound-result button {font-size:13px}
+.sound-tip {border-radius:10px;background:#e9f1fc;color:#224b79;padding:8px}
+.sound-tip button {background:white;color:#224b79}
+.sound-tip button:first-of-type {background:#246451;color:white}
