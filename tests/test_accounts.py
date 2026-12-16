@@ -1,8 +1,11 @@
 from collections import deque
+from contextlib import closing
 import io
+import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +14,7 @@ import wave
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from server.sessions import Sessions
+from server.sessions import Sessions, password_hash
 
 
 class Accounts(unittest.TestCase):
@@ -27,7 +30,7 @@ class Accounts(unittest.TestCase):
         self.queue = self.enterContext(patch.object(app,"queue_drive_upload"))
         self.app = app
         self.admin, self.a, self.b = [self.browser() for _ in range(3)]
-        self.pw = secrets.token_urlsafe(23)
+        self.pw = secrets.token_urlsafe(18)+"012345"
         self.profile = dict(fullName="測試同仁",phone="02-12345678 分機 123",email="tester@example.org",
                             jobTitle="教師",department="教學部",organization="測試機構")
         self.admin.post("/api/login?persistent=true",json=dict(username="shengxu",password=token)).raise_for_status()
@@ -37,17 +40,18 @@ class Accounts(unittest.TestCase):
                                  headers={"X-ShengXu-Session":"device"}))
 
     def register(self, client, name):
-        response = client.post("/api/register",json=dict(username=name,password=self.pw,**self.profile))
+        profile = {**self.profile, "email":name.lower()+"@example.org"}
+        response = client.post("/api/register",json=dict(password=self.pw,**profile))
         self.assertEqual(response.status_code,201)
         self.assertEqual(response.json(),{"status":"pending"})
         users = self.admin.get("/api/accounts").json()
-        self.assertNotIn(self.pw,str(users))
-        member = next(m for m in users if m["name"]==name)
-        self.assertEqual(member["profile"],self.profile)
+        member = next(m for m in users if m["name"]==profile["email"])
+        self.assertEqual(set(member),{"id","name","created","status","profile"})
+        self.assertEqual(member["profile"],profile)
         return "/api/accounts/"+member["id"]
 
     def login(self,client,name):
-        return client.post("/api/login?persistent=true",json=dict(username=name,password=self.pw))
+        return client.post("/api/login?persistent=true",json=dict(username=name+"@example.org",password=self.pw))
 
     def approved(self,client,name):
         url = self.register(client,name)
@@ -56,7 +60,7 @@ class Accounts(unittest.TestCase):
         return url
 
     def test_contacts_required_and_private(self):
-        data = dict(username="teacher",password=self.pw,**self.profile)
+        data = dict(password=self.pw,**self.profile)
         for key in self.profile:
             result=self.a.post("/api/register",json={**data,key:" "})
             self.assertEqual(result.status_code,400)
@@ -64,8 +68,53 @@ class Accounts(unittest.TestCase):
         for key, value in (("phone","abc"),("email","test@"),("username","../bad"),("password","x")):
             self.assertEqual(self.a.post("/api/register",json={**data,key:value}).status_code,400)
         self.assertEqual(self.a.post("/api/register",headers={"Sec-Fetch-Site":"cross-site"},json=data).status_code,403)
-        self.assertEqual(self.a.post("/api/register",json={**data,"username":"ShengXu"}).status_code,409)
+        self.assertEqual(self.a.post("/api/register",json={**data,"username":"ShengXu"}).status_code,400)
         self.assertEqual(self.admin.get("/api/accounts").json(),[])
+
+    def test_member_password_requires_six_digits_anywhere(self):
+        for invalid in ("12345", "long-password-12!345", "abcdef", "a"*251+"123456"):
+            response = self.a.post("/api/register",json=dict(password=invalid,**self.profile))
+            self.assertEqual(response.status_code,400)
+            self.assertIn("6 個數字",response.text)
+        for name, password in (("plain","001234"),("mixed","A1!23b4#56"),("extra","1234567")):
+            self.pw = password
+            self.approved(self.a,name)
+            self.assertEqual(self.a.get("/api/session").json()["username"],name+"@example.org")
+
+    def test_email_is_unique_across_members_and_administrator(self):
+        data = dict(password=self.pw,**self.profile)
+        self.a.post("/api/register",json={**data,"email":"  TESTER@Example.org "}).raise_for_status()
+        self.assertEqual(self.b.post("/api/register",json=data).status_code,409)
+        user, = self.admin.get("/api/accounts").json()
+        self.assertEqual(user["name"],self.profile["email"])
+        self.assertEqual(user["profile"],self.profile)
+        self.admin.post("/api/accounts/"+user["id"]+"/approve").raise_for_status()
+        with self.assertRaises(ValueError):
+            self.app.sessions.provision_admin("TESTER@example.org",self.pw)
+        self.app.sessions.provision_admin("owner@example.org",secrets.token_urlsafe(16))
+        self.assertEqual(self.b.post("/api/register",json={**data,"email":"Owner@example.org"}).status_code,409)
+        self.login(self.a,"TESTER").raise_for_status()
+        self.assertEqual(self.a.get("/api/session").json()["owner"],user["id"])
+        self.assertEqual(self.a.get("/api/accounts").status_code,403)
+
+    def test_legacy_logins_keep_password_and_avoid_shared_email(self):
+        sessions = self.app.sessions
+        password = "legacy-without-digits"
+        def insert_legacy(name):
+            salt = secrets.token_bytes(16)
+            with closing(sqlite3.connect(sessions.path)) as db, db:
+                db.execute("INSERT INTO members VALUES (?,?,?,?,?,?,?)",
+                           (secrets.token_hex(16),name,salt,password_hash(password,salt),1,
+                            json.dumps({**self.profile,"email":"Tester@example.org"}),"active"))
+        insert_legacy("oldname")
+        first = sessions.authenticate("oldname",password)
+        self.assertEqual(first[1],"oldname")
+        self.assertEqual(sessions.authenticate("TESTER@example.org",password),first)
+        self.assertFalse(sessions.register(self.pw,self.profile))
+        insert_legacy("second")
+        self.assertIsNone(sessions.authenticate("tester@example.org",password))
+        self.assertEqual(sessions.authenticate("OLDNAME",password),first)
+        self.assertNotEqual(sessions.authenticate("second",password)[0],first[0])
 
     def test_pending_rejected_and_revoked_on_all_devices(self):
         url = self.register(self.a,"alice")
@@ -75,13 +124,13 @@ class Accounts(unittest.TestCase):
         self.assertEqual(self.a.post(url+"/approve").status_code,401)
         self.admin.post(url+"/approve").raise_for_status()
         self.assertEqual(self.admin.post(url+"/approve").status_code,409)
-        self.assertEqual(self.a.post("/api/login",json=dict(username="alice",password="wrong")).status_code,401)
+        self.assertEqual(self.a.post("/api/login",json=dict(username="alice@example.org",password="wrong")).status_code,401)
         self.login(self.a,"alice").raise_for_status()
         self.login(self.b,"ALICE").raise_for_status()
         self.assertNotIn(self.pw.encode(),self.app.sessions.path.read_bytes())
         self.assertEqual(self.a.get("/api/accounts").status_code,403)
         self.assertEqual(self.a.post(url+"/disable").status_code,403)
-        self.assertEqual(self.a.get("/api/session").json()["username"],"alice")
+        self.assertEqual(self.a.get("/api/session").json()["username"],"alice@example.org")
         self.assertEqual(self.a.get("/api/meetings",headers={"X-ShengXu-Owner":"shengxu"}).status_code,401)
         self.admin.post(url+"/disable").raise_for_status()
         for client in (self.a,self.b):
@@ -125,7 +174,7 @@ class Accounts(unittest.TestCase):
                     with self.b.websocket_connect(path+suffix,headers={"Origin":"https://testserver"}) as ws:
                         ws.send_text("device")
                         ws.receive_json()
-        uid=next(m["id"] for m in self.admin.get("/api/accounts").json() if m["name"]=="alice")
+        uid=next(m["id"] for m in self.admin.get("/api/accounts").json() if m["name"]=="alice@example.org")
         self.queue.assert_called_once_with(key,uid)
         from types import SimpleNamespace
         with patch.object(self.app.drive,"status",return_value={"connected": True}), \
@@ -134,7 +183,7 @@ class Accounts(unittest.TestCase):
             self.do_backup(key,uid)
             self.do_backup(key,uid)
             send.assert_called_once_with(key,self.root/".members"/uid/key/"recording.original","",
-                                         owner=uid,username="alice",source="live",label="",
+                                         owner=uid,username=f"member-{uid[:12]}",source="live",label="",
                                          created_at=self.a.get(path).json()["created_at"])
             self.assertEqual(self.a.get(path).json()["drive"],{"status":"uploaded"})
             self.assertEqual(self.a.get("/api/storage").json()["backed_up"],7)
@@ -178,7 +227,7 @@ class Accounts(unittest.TestCase):
         for path in ("/login","/register","/admin"):
             r=self.b.get(path)
             self.assertEqual(r.status_code,200)
-            self.assertNotIn(self.profile["email"],r.text)
+            self.assertNotIn("registered@example.org",r.text)
         for path in ("/api/accounts","/api/storage/accounts","/api/accounts/pending"):
             self.assertEqual(self.a.get(path).status_code,403)
             self.assertEqual(self.b.get(path).status_code,401)

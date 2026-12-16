@@ -27,11 +27,11 @@ def password_hash(password, salt):
         return hashlib.scrypt(password.encode(), salt=salt, n=2**15, r=8, p=3, maxmem=64*1024**2)
 
 
-def clean_name(value):
-    name = value.strip().lower()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,39}", name):
-        raise ValueError("帳號請用 3 至 40 個英文字母、數字、句點、底線或連字號，開頭須為英數字。")
-    return name
+def members_by_email(db, email):
+    # Older accounts could share a contact address. Never pick one arbitrarily.
+    return db.execute("SELECT id,salt,verifier,status,name FROM members WHERE name=? OR "
+                      "(instr(name,'@')=0 AND lower(trim(json_extract(profile,'$.email')))=?) LIMIT 2",
+                      (email, email)).fetchall()
 
 
 class PasswordChangeRequired(Exception):
@@ -83,6 +83,9 @@ class Sessions:
         salt = secrets.token_bytes(16)
         verifier = password_hash(initial, salt)
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if members_by_email(db, email):
+                raise ValueError("此信箱已由會員使用，請改用其他管理者信箱。")
             result = db.execute("INSERT OR IGNORE INTO administrator VALUES (1,?,?,?,1)",
                                 (email, salt, verifier))
             if not result.rowcount:
@@ -177,17 +180,22 @@ class Sessions:
             return [dict(id=uid, name=name, created=created, status=status, profile=json.loads(profile))
                     for uid,name,created,status,profile in rows]
 
-    def register(self, username, password, profile):
-        name = clean_name(username)
-        if len(password.strip()) < 15 or len(password) > 256:
-            raise ValueError("請使用 15 至 256 個字元的密碼。")
-        if name == ADMIN:
-            return False
+    def register(self, password, profile):
+        email = profile["email"].strip().lower()
+        if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("請確認 Email 格式。")
+        if len(password) > 256 or sum("0" <= ch <= "9" for ch in password) < 6:
+            raise ValueError("密碼至少須含 6 個數字（0–9），可加英文字母或符號，最多 256 個字元。")
+        profile = {**profile, "email": email}
         salt = secrets.token_bytes(16)
         verifier = password_hash(password, salt)
         with closing(sqlite3.connect(self.path)) as db, db:
+            # Reserve the address across both tables, including pending applications.
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM administrator WHERE email=?", (email,)).fetchone() or members_by_email(db, email):
+                return False
             added = db.execute("INSERT OR IGNORE INTO members(id,name,salt,verifier,created,profile) VALUES(?,?,?,?,?,?)",
-                               (uuid.uuid4().hex,name,salt,verifier,int(time.time()),json.dumps(profile,ensure_ascii=False)))
+                               (uuid.uuid4().hex,email,salt,verifier,int(time.time()),json.dumps(profile,ensure_ascii=False)))
             return bool(added.rowcount)
 
     def review(self, uid, action):
@@ -211,10 +219,12 @@ class Sessions:
         if "@" in name or name == ADMIN:
             with closing(sqlite3.connect(self.path)) as db, db:
                 row = db.execute("SELECT email,salt,verifier,temporary FROM administrator WHERE id=1").fetchone()
-                if row:
+                if row and name == ADMIN:
+                    return None
+                if row and name == row[0]:
                     email, salt, expected, temporary = row
                     candidate = password_hash(password, salt)
-                    if not hmac.compare_digest(expected, candidate) or name != email:
+                    if not hmac.compare_digest(expected, candidate):
                         return None
                     if temporary:
                         if replacement is None:
@@ -229,15 +239,18 @@ class Sessions:
                             return None
                         db.execute("DELETE FROM sessions")
                     return ADMIN, email
-        name = clean_name(username)
         if name == ADMIN:
             return (ADMIN,ADMIN) if hmac.compare_digest(password.encode(),self.key) else None
         with closing(sqlite3.connect(self.path)) as db:
-            row = db.execute("SELECT id,salt,verifier,status FROM members WHERE name=?", (name,)).fetchone()
+            if "@" in name:
+                matches = members_by_email(db, name)
+                row = matches[0] if len(matches) == 1 else None
+            else:
+                row = db.execute("SELECT id,salt,verifier,status,name FROM members WHERE name=?", (name,)).fetchone()
         candidate = password_hash(password, row[1] if row else bytes(16))
         if not row or not hmac.compare_digest(row[2], candidate):
             return None
         if row[3] != "active":
             raise PermissionError({"pending":"帳號申請待管理者審核。","rejected":"帳號申請未通過，請聯絡管理者。",
                                    "disabled":"此帳號已停用，請聯絡管理者。"}[row[3]])
-        return row[0], name
+        return row[0], row[4]

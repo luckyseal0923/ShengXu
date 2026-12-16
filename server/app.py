@@ -136,7 +136,7 @@ async def account_input(request, action):
         data = json.loads(body.decode("utf-8"))
         if not isinstance(data,dict) or not all(isinstance(v,str) for v in data.values()):
             raise ValueError
-        if not data.get("username") or not data.get("password"):
+        if not data.get("password") or (action == "login" and not data.get("username")):
             raise ValueError
         for v in data.values():
             v.encode()
@@ -155,17 +155,17 @@ async def register(request: Incoming):
         if not value or not value.isprintable() or len(value)>limit:
             raise HTTPException(400,f"請填寫{label}，最多 {limit} 字。")
         profile[field] = value
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",profile["email"]):
-        raise HTTPException(400,"請確認 Email 格式。")
+    if "username" in data and data["username"].strip().lower() != profile["email"].lower():
+        raise HTTPException(400,"現在使用 Email 當作帳號，請重新整理頁面後再申請。")
     phone = profile["phone"]
     if not re.fullmatch(r"[+0-9 #()分機xX.-]+",phone) or not 7 <= sum(c.isdigit() for c in phone) <= 20:
         raise HTTPException(400,"請填寫可聯絡的電話，可包含區碼與分機。")
     try:
-        created = await run_in_threadpool(sessions.register,data["username"],data["password"],profile)
+        created = await run_in_threadpool(sessions.register,data["password"],profile)
     except ValueError as exc:
         raise HTTPException(400,str(exc)) from None
     if not created:
-        raise HTTPException(409,"此帳號無法使用，請更換帳號或聯絡管理者。")
+        raise HTTPException(409,"此 Email 無法使用，請更換信箱或聯絡管理者。")
     return {"status":"pending"}
 
 
@@ -776,6 +776,9 @@ def queue_drive_upload(meeting, owner):
             if not username or not eligible(current, sessions.backup_since(owner)):
                 result = {"status": "skipped"}
             else:
+                # Do not send a member's email address as a Drive folder name.
+                if "@" in username:
+                    username = f"member-{owner[:12]}"
                 info = drive.upload(meeting, d / "recording.original", current.get("mime", ""),
                                     owner=owner, username=username, created_at=current.get("created_at"),
                                     source=current.get("source", "live"), label=current.get("drive_label", ""))

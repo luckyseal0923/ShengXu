@@ -33,6 +33,11 @@ $("register").onsubmit=async event=>{
   if (signedIn || $("sendApplication").disabled) return;
   const form=event.currentTarget;
   const data=Object.fromEntries(new FormData(form));
+  if ((data.password.match(/[0-9]/g) || []).length < 6) {
+    $("sessionMessage").textContent="密碼至少須含 6 個數字（0–9），可加英文字母或符號。";
+    form.elements.namedItem("password").focus();
+    return;
+  }
   if (data.password!==data.repeat) {
     $("sessionMessage").textContent="兩次輸入的密碼不同。";
     form.elements.namedItem("repeat").focus();
@@ -44,8 +49,8 @@ $("register").onsubmit=async event=>{
   try {
     await api("/api/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
     showRegistration(false);
-    $("username").value=data.username.trim();
-    $("sessionMessage").textContent="申請已送出。請等待管理者核准，再用剛才設定的帳號與密碼登入。";
+    $("username").value=data.email.trim().toLowerCase();
+    $("sessionMessage").textContent="申請已送出。管理者核准後，請用此 Email 和密碼登入。";
   } catch(err) {
     $("sessionMessage").textContent=err.message;
   } finally {

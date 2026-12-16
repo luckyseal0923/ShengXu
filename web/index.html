@@ -64,7 +64,7 @@
   <form id="signIn" method="post" hidden>
     <h2>登入聲緒</h2>
     <p class="entry-note">登入後即可開始錄音或查看會議紀錄。</p>
-    <label>帳號<input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="輸入帳號或管理者電子郵件"></label>
+    <label>Email 帳號<input id="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="輸入 Email 或原有帳號"></label>
     <label>密碼<input id="token" type="password" autocomplete="current-password" required placeholder="輸入密碼"></label>
     <div id="replacePassword" hidden>
       <p class="hint">首次登入請設定個人密碼，完成後暫時密碼就會失效。</p>
@@ -83,15 +83,15 @@
     <div class="registration">
       <label>姓名<input name="fullName" required maxlength="60" autocomplete="name"></label>
       <label>電話<input type="tel" name="phone" required maxlength="32" autocomplete="tel" placeholder="可包含區碼與分機"></label>
-      <label>Email<input type="email" name="email" required maxlength="254" autocomplete="email"></label>
+      <label>Email（登入帳號）<input type="email" name="email" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="name@example.com"></label>
       <label>職稱<input name="jobTitle" required maxlength="80" autocomplete="organization-title"></label>
       <label>服務機構<input name="organization" required maxlength="120" autocomplete="organization" placeholder="例如 ○○醫院"></label>
       <label>服務單位<input name="department" required maxlength="120" placeholder="例如 教學部"></label>
     </div>
-    <h3>登入資料</h3>
+    <h3>設定密碼</h3>
+    <p class="hint" id="passwordHint">至少含 6 個數字（0–9），不必連續。可加入英文字母或符號，最多 256 個字元。</p>
     <div class="registration login-fields">
-      <label>帳號<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="40" placeholder="3–40 個英數字，可含 . _ -"></label>
-      <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="15" maxlength="256" placeholder="至少 15 個字元"></label>
+      <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="6" maxlength="256" aria-describedby="passwordHint" placeholder="至少含 6 個數字"></label>
       <label>再次輸入密碼<input type="password" name="repeat" autocomplete="new-password" required maxlength="256"></label>
     </div>
     <p class="hint"><strong>每個帳號預設 5 GB。</strong>自動備份預設關閉。你可在「帳號設定」同意將新錄音及一般上傳備份到管理者的 Google Drive。管理者可以查看備份。各帳號只能在聲緒查看自己的錄音。</p>
@@ -380,4 +380,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261217-portal1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-portal1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-portal1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-email1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
