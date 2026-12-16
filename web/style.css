@@ -1,4 +1,4 @@
-*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#203d3a;font:16px -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif}main{max-width:680px;margin:auto;padding:28px 18px 55px}header{display:flex;align-items:center;gap:15px;margin-bottom:25px}h1{font-size:30px;letter-spacing:.16em;margin:0}header p{margin:5px 0;color:#68827c;font-size:14px}.mark{display:grid;place-items:center;background:#245c53;color:#fff;width:55px;height:55px;border-radius:18px;font-size:25px}.card{background:#fff;border:1px solid #e1ebe6;border-radius:19px;padding:21px;margin-bottom:15px;box-shadow:0 6px 24px #153d300a}h2{font-size:17px;margin:0 0 18px}.top{display:flex;justify-content:space-between;align-items:baseline}.badge{font-size:12px;background:#e7f3ea;padding:6px 10px;border-radius:20px}#timer{font-size:44px;font-weight:650;letter-spacing:.03em}#state,.hint{color:#708781;font-size:13px;line-height:1.7}.row{display:flex;gap:10px}button{border:0;background:#276b58;color:white;padding:13px 16px;border-radius:11px;font-weight:650;font-size:15px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.row button{flex:1}.stop{background:#9e5550}.secondary{background:#edf4ef;color:#245c53;margin-top:10px;width:100%}.small{font-size:12px;padding:7px 10px;background:#edf4ef;color:#245c53}label{display:block;font-size:13px;font-weight:600;margin:14px 0}input,textarea{display:block;width:100%;border:1px solid #d6e3dc;border-radius:10px;padding:11px;margin-top:7px;font:inherit;font-weight:400;color:#203d3a}textarea{resize:vertical}.item{border-top:1px solid #e8efeb;padding:13px 0;overflow-wrap:anywhere}.item button{margin:6px 5px 0 0;font-size:12px;padding:8px}footer{text-align:center;color:#91a29c;font-size:12px;margin-top:24px}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f4;color:#203d3a;font:16px -apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif}main{max-width:1440px;margin:auto;padding:28px 18px 55px}header{display:flex;align-items:center;gap:15px;margin-bottom:25px}h1{font-size:30px;letter-spacing:.16em;margin:0}header p{margin:5px 0;color:#68827c;font-size:14px}.mark{display:grid;place-items:center;background:#245c53;color:#fff;width:55px;height:55px;border-radius:18px;font-size:25px}.card{background:#fff;border:1px solid #e1ebe6;border-radius:19px;padding:21px;margin-bottom:15px;box-shadow:0 6px 24px #153d300a}h2{font-size:17px;margin:0 0 18px}.top{display:flex;justify-content:space-between;align-items:baseline}.badge{font-size:12px;background:#e7f3ea;padding:6px 10px;border-radius:20px}#timer{font-size:44px;font-weight:650;letter-spacing:.03em}#state,.hint{color:#708781;font-size:13px;line-height:1.7}.row{display:flex;gap:10px}button{border:0;background:#276b58;color:white;padding:13px 16px;border-radius:11px;font-weight:650;font-size:15px;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.row button{flex:1}.stop{background:#9e5550}.secondary{background:#edf4ef;color:#245c53;margin-top:10px;width:100%}.small{font-size:12px;padding:7px 10px;background:#edf4ef;color:#245c53}label{display:block;font-size:13px;font-weight:600;margin:14px 0}input,textarea{display:block;width:100%;border:1px solid #d6e3dc;border-radius:10px;padding:11px;margin-top:7px;font:inherit;font-weight:400;color:#203d3a}textarea{resize:vertical}.item{border-top:1px solid #e8efeb;padding:13px 0;overflow-wrap:anywhere}.item button{margin:6px 5px 0 0;font-size:12px;padding:8px}footer{text-align:center;color:#91a29c;font-size:12px;margin-top:24px}
 
 .site-intro {align-items:flex-start; margin-bottom:18px}
 .site-intro .mark {flex:none; margin-top:3px}
@@ -115,7 +115,8 @@ footer {color:#546f68}
 #markHint,#markStatus {margin:6px 0 0;color:#42665d;font-size:13px}
 #markStatus:empty {display:none}
 #markText {font-size:16px;resize:vertical}
-#turns {max-height:62vh;overscroll-behavior:contain;scroll-padding:8px}
+#turns {max-height:62vh;max-height:62dvh;overscroll-behavior:contain;scroll-padding:8px;scrollbar-gutter:stable}
+#turns.is-live {overflow-anchor:none}
 #turns .turn-row {padding-bottom:6px;margin-bottom:6px}
 #turns .pick {display:block;width:100%;font:inherit;text-align:left;color:inherit;padding:9px 10px;background:transparent;overflow-wrap:anywhere}
 #turns .pick:hover {background:#f5faf7}
@@ -222,6 +223,19 @@ footer {color:#546f68}
 .inline-editor {padding:8px;border-radius:10px;background:#f2f7f4;margin:7px}
 .inline-editor textarea {font-size:16px;margin:0 0 7px;resize:vertical}
 .inline-editor button+button {margin-left:7px}
+/* Keep the transcript and its actions together, even when a speaker is split. */
+@media (min-width:840px) {
+  #turns .turn-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,47%);
+    align-items:start;gap:18px;padding:12px 8px 12px 2px;margin:0}
+  .turn-controls {border-left:1px solid #e0ebe6;padding-left:12px;min-width:0}
+  .turn-controls .inline-bar:first-child {margin-top:0}
+  #turns .pick {font-size:17px;line-height:1.65;padding-top:0}
+  #turns .pick strong {margin-bottom:4px}
+  .turn-content {min-width:0}
+}
+@media (min-width:840px) and (max-width:1179px) {
+  .inline-tags {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 @media (hover:hover) {.inline-btn:hover {border-color:#2a886b}}
 @media (max-width:585px) {
   .inline-tags {grid-template-columns:repeat(4,minmax(0,1fr))}

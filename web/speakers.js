@@ -175,6 +175,7 @@ function closeVoiceEditor() {
   $("voiceTarget").replaceChildren();
   $("voiceOther").replaceChildren();
   updateVoiceButtons();
+  resumeFollow();
 }
 function fillPeople(box,keys,selected) {
   box.replaceChildren(new Option("請選擇",""));

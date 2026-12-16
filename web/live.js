@@ -21,6 +21,7 @@ function isStreaming(id) {
 function closeRelay(c) {
   stopSoundMatch();
   c.running = false;
+  resetFollow();
   clearInterval(c.guard);
   if (c.node) {
     c.node.port.onmessage = null;
@@ -183,6 +184,7 @@ function clearPick() {
   $("markText").value = "";
   $("markEdit").hidden = true;
   updatePick();
+  resumeFollow();
 }
 function updatePick() {
   updateVoiceButtons();
@@ -199,16 +201,66 @@ function updatePick() {
 function reportMark(text) {
   $("markStatus").textContent = text;
 }
-function follow() {
-  $("turns").scrollTop = $("turns").scrollHeight;
-  $("followLive").hidden = true;
+// Each new turn follows the live edge, even if a previous tag changed row height.
+// Defer while writing, then catch up without waiting for another speaker.
+let followFrame = 0, followPending = false, firstTurn = true;
+const feed = $("turns");
+function liveFeed() {
+  return currentSpeech && !currentSpeech.final && capture?.running && capture.meeting.id===speechId;
 }
-$("followLive").onclick = follow;
+function resetFollow() {
+  cancelAnimationFrame(followFrame);
+  followFrame=0;
+  followPending=false;
+  firstTurn=true;
+  feed.classList.remove("is-live");
+  $("followLive").hidden=true;
+}
+function atLiveEdge() {
+  return feed.scrollHeight-feed.clientHeight-feed.scrollTop<=4;
+}
+function updateFollowButton() {
+  $("followLive").hidden=!liveFeed() || atLiveEdge();
+}
+function follow() {
+  followPending=false;
+  feed.scrollTop=feed.scrollHeight;
+  $("followLive").hidden=true;
+}
+function resumeFollow() {
+  if (!followPending || followFrame) return;
+  followFrame=requestAnimationFrame(()=>{
+    followFrame=0;
+    if (!liveFeed()) return resetFollow();
+    if (inlineDraft || editTag || voiceMode) return updateFollowButton();
+    const rect=feed.getBoundingClientRect();
+    const show=firstTurn || (rect.bottom>0 && rect.top<innerHeight);
+    firstTurn=false;
+    follow();
+    // Keep the bottom of a growing transcript visible without pulling the
+    // page away from playback controls when the user leaves the transcript.
+    if (show && !document.activeElement?.matches("input,textarea,select")) {
+      const space=$("partial").hidden ? (simulationRun?.seed ? 14 : 60) : $("partial").offsetHeight+18;
+      const gap=rect.bottom+space-innerHeight;
+      if (gap>0) window.scrollBy(0,Math.ceil(gap));
+    }
+  });
+}
+function requestFollow() {
+  if (!liveFeed() || !feed.childElementCount) return;
+  followPending=true;
+  resumeFollow();
+}
+feed.addEventListener("scroll",updateFollowButton,{passive:true});
+$("followLive").onclick=follow;
+window.addEventListener("resize",requestFollow);
 
 function renderTurns(append = false) {
   const box = $("turns"), turns = currentSpeech.turns;
   const old = box.scrollTop;
-  const atEnd = box.scrollHeight - old - box.clientHeight < 65;
+  const added = turns.length > box.childElementCount;
+  const atEnd = atLiveEdge();
+  box.classList.toggle("is-live",!!liveFeed());
   const opts = inlineOptions();
   const start = append && opts.stamp === box.dataset.people ? box.childElementCount : 0;
   box.dataset.people = opts.stamp;
@@ -243,8 +295,7 @@ function renderTurns(append = false) {
       updatePick();
       reportMark("");
     };
-    row.append(pick);
-    addInline(row,turn,index,opts,matches);
+    addInline(row,pick,turn,index,opts,matches);
     if (previous) previous.replaceWith(row);
     else box.append(row);
   }
@@ -257,13 +308,13 @@ function renderTurns(append = false) {
     active.setSelectionRange(...caret);
   }
   refreshSoundMatch();
-  if (!currentSpeech.final && capture?.meeting.id === speechId && !picks.size && atEnd && !holdInline()) follow();
-  else {
-    box.scrollTop = old;
-    $("followLive").hidden = currentSpeech.final || !turns.length || (!holdInline() && atEnd && !picks.size);
-  }
   renderVoicePanel();
   renderMarkList();
+  if (liveFeed() && turns.length && (added || atEnd)) requestFollow();
+  else {
+    box.scrollTop=old;
+    updateFollowButton();
+  }
 }
 
 function renderMarkList() {

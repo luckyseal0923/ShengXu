@@ -163,6 +163,8 @@ function drawSoundRow(s,i) {
   const stamp=JSON.stringify([tip,enrolled,canLearn,group[0]?.who,tip && voiceName(tip)]);
   const old=row.querySelector(".sound-result");
   if (old?.dataset.state===stamp) return;
+  if (!old && !tip && !enrolled && !canLearn) return;
+  if (row===inlineList.lastElementChild && atLiveEdge()) requestFollow();
   old?.remove();
   if (!tip && !enrolled && !canLearn) return;
   const box=element("div","","sound-result");

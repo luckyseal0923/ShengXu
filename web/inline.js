@@ -1,7 +1,7 @@
 "use strict";
 
 // Single-turn controls share the same time spans and revisions as batch edits.
-let inlineDraft = null, inlineMore = -1, inlineHold = 0;
+let inlineDraft = null, inlineMore = -1;
 let inlineQueue = Promise.resolve(), inlineEpoch = 0;
 const inlinePending = new Set();
 const inlineList = $("turns");
@@ -9,18 +9,11 @@ function resetInline() {
   inlineEpoch++;
   inlineDraft = null;
   inlineMore = -1;
-  inlineHold = 0;
+  resetFollow();
   inlinePending.clear();
   inlineQueue = Promise.resolve();
   inlineList.replaceChildren();
 }
-function holdInline() {
-  return !!inlineDraft || inlineMore >= 0 || Date.now() < inlineHold;
-}
-inlineList.addEventListener("pointerdown", e=>{
-  if (e.target.closest(".inline-bar,.inline-tags,.inline-editor")) inlineHold=Date.now()+2200;
-});
-$("followLive").addEventListener("click",()=>{ inlineHold=0; });
 
 function inlineOptions() {
   const {seen,used,available} = speakerSets();
@@ -48,8 +41,12 @@ function inlineButton(label,action,value,pressed) {
   if (pressed!==undefined) b.setAttribute("aria-pressed",String(pressed));
   return b;
 }
-function addInline(row,t,index,opts,matches) {
+function addInline(row,pick,t,index,opts,matches) {
   row.dataset.index=index;
+  const content=element("div","","turn-content");
+  const controls=element("div","","turn-controls");
+  content.append(pick);
+  row.append(content,controls);
   const time = displayClock(t.at);
   const parts=pieces(t,index);
   for (const [n,p] of parts.entries()) {
@@ -76,7 +73,7 @@ function addInline(row,t,index,opts,matches) {
     const plus=inlineButton("＋ 新講者","speaker","new");
     plus.title="新增本場代號，指定這一段";
     bar.append(plus);
-    row.append(bar);
+    controls.append(bar);
   }
   const tags=element("div","","inline-tags");
   tags.setAttribute("role","group");
@@ -88,21 +85,22 @@ function addInline(row,t,index,opts,matches) {
     if (has && label!=="校正" && label!=="備註") b.title="再點一次移除這段標籤";
     tags.append(b);
   }
-  row.append(tags);
+  controls.append(tags);
   for (const m of matches) {
     if (!m.note && exactSingle(m,t)) continue;
     const chip=element("span",markName(m)+(m.spans.length>1?" · 多段":""),"mark-chip");
     chip.dataset.tag=m.tag;
-    row.append(chip);
+    content.append(chip);
   }
   const status=element("div","","inline-status");
   status.setAttribute("role","status");
-  row.append(status);
-  if (inlineDraft?.index===index) row.append(inlineDraft.form);
+  content.append(status);
+  if (inlineDraft?.index===index) controls.append(inlineDraft.form);
 }
 function inlineNotice(index,text,error=false) {
   const node=rowAt(index)?.querySelector(".inline-status");
   if (!node) return;
+  if (liveFeed() && atLiveEdge()) requestFollow();
   node.textContent=text;
   node.classList.toggle("error",error);
 }
@@ -113,6 +111,7 @@ function repaintInline(index) {
 function closeInlineNote() {
   inlineDraft?.form.remove();
   inlineDraft=null;
+  resumeFollow();
 }
 function openInlineNote(index,label) {
   if (inlineDraft) {
@@ -131,7 +130,7 @@ function openInlineNote(index,label) {
   const save=inlineButton("儲存"+label,"write",label);
   form.append(input,save,inlineButton("取消","cancel",""));
   inlineDraft={index,label,input,form};
-  rowAt(index).append(form);
+  rowAt(index).querySelector(".turn-controls").append(form);
   input.focus({preventScroll:true});
   form.scrollIntoView({block:"nearest"});
 }
@@ -197,7 +196,6 @@ inlineList.addEventListener("click",e=>{
   if (!b || !currentSpeech) return;
   const index=Number(b.closest(".turn-row").dataset.index);
   const {action,value}=b.dataset;
-  inlineHold=Date.now()+2200;
   if (action==="more") {
     const previous=inlineMore;
     inlineMore=previous===index?-1:index;
