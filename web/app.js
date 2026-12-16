@@ -35,7 +35,42 @@ function busy() {
   return !!(timer || starting || sending || simulationRun);
 }
 
+function resetDriveLabel() {
+  $("driveLabel").value = "";
+  $("driveNaming").open = false;
+}
+function previewDriveName() {
+  const label = $("driveLabel").value.normalize("NFC").replace(/[\\/:*?"<>|_\p{Cc}\p{Cf}]+/gu, " ")
+    .replace(/\s+/g," ").replace(/^[ .-]+|[ .-]+$/g,"");
+  const fileMode = !$("filePanel").hidden;
+  const ext = fileMode && selected ? selected.file.name.split(".").pop().toLowerCase() : "m4a";
+  const parts = ["2026-12-17","09-30",label,fileMode ? "上傳錄音" : "即時錄音","A3F621"];
+  $("backupExample").textContent = "檔名範例　" + parts.filter(Boolean).join("_") + "." + ext;
+}
+function namingControls() {
+  $("driveNaming").hidden = !signedIn || !$("simPanel").hidden;
+  $("driveLabel").disabled = $("useTopic").disabled = busy() || signingIn;
+  if (!$("driveNaming").hidden) previewDriveName();
+}
+$("driveLabel").oninput = previewDriveName;
+$("useTopic").onclick = () => {
+  const topic = $("preTopic").value.trim();
+  if (!topic) {
+    $("prePlan").open = true;
+    $("preTopic").focus();
+    return;
+  }
+  $("driveLabel").value = Array.from(topic).slice(0,32).join("");
+  previewDriveName();
+  $("driveLabel").focus();
+};
+function nameHeader() {
+  const label = $("driveLabel").value.trim();
+  return label ? {"X-ShengXu-Drive-Label":encodeURIComponent(label)} : {};
+}
+
 function updateModes() {
+  namingControls();
   $("simMode").disabled = busy();
   $("liveMode").disabled = !!sending || !!simulationRun || starting;
   $("fileMode").disabled = starting || !!timer || !!simulationRun;
@@ -56,6 +91,8 @@ function switchMode(file, sim = false) {
   $("simMode").setAttribute("aria-pressed", String(sim));
   $("simPanel").hidden = !sim;
   $("filePanel").hidden = !file;
+  resetDriveLabel();
+  namingControls();
   updateSoundOption();
   $("sharedStatus").hidden = true;
   if (!file) $("preview").pause();
@@ -73,7 +110,10 @@ function clearFile() {
   preview.pause();
   preview.removeAttribute("src");
   preview.load();
-  if (selected) URL.revokeObjectURL(selected.url);
+  if (selected) {
+    URL.revokeObjectURL(selected.url);
+    resetDriveLabel();
+  }
   selected = null;
   $("audioFile").value = "";
   $("fileName").textContent = $("fileSize").textContent = "";
@@ -152,7 +192,7 @@ $("uploadFile").onclick = async () => {
       const path = `/api/uploads/${key}?offset=${job.offset}&size=${file.size}`;
       const r = await api(path, {
         method:"PUT", signal:controller.signal,
-        headers:{"X-ShengXu-Filename":encodeURIComponent(file.name), "Content-Type":"application/octet-stream"},
+        headers:{...(end === file.size ? nameHeader() : {}), "X-ShengXu-Filename":encodeURIComponent(file.name), "Content-Type":"application/octet-stream"},
         body:file.slice(job.offset, end)
       });
       const result = await r.json();
@@ -238,6 +278,7 @@ function resetLogin(text = "") {
   signedIn = remembered = persistent = false;
   accountOwner=accountUsername="";
   resetAccounts();
+  resetDriveLabel();
   $("username").value="";
   clearTimeout(expiryTimer);
   saveTab("");
@@ -255,6 +296,8 @@ function resetLogin(text = "") {
   $("driveStatus").textContent = "";
   $("driveOptions").open = false;
   $("meetings").textContent = "登入後顯示紀錄";
+  resetReplacement();
+  portal.firstPage();
   controls();
 }
 
@@ -311,7 +354,7 @@ async function enter(session) {
   $("register").hidden=true;
   $("register").reset();
   $("accountName").textContent=accountUsername;
-  $("accountPanel").hidden=!admin;
+  portal.workspace();
   if (admin) void loadAccounts();
   $("sessionMessage").textContent = "";
   $("logout").textContent = remembered ? "登出並忘記此裝置" : "登出";
@@ -336,16 +379,29 @@ async function restore() {
     if (status.connected) await enter(status);
     else resetLogin();
   } catch {
-    if (!signedIn) $("signIn").hidden = false;
+    if (!signedIn) { $("signIn").hidden = false; portal.firstPage(); }
     $("sessionMessage").textContent = "無法檢查連線，請確認網路後重新整理。";
   } finally { $("connect").disabled = false; }
 }
 
+function resetReplacement() {
+  $("replacePassword").hidden = true;
+  $("replacement").value = $("repeatReplacement").value = "";
+  $("connect").textContent = "登入";
+}
+
+$("username").oninput = resetReplacement;
 async function signIn(event) {
   event.preventDefault();
   const upgrade = event.currentTarget === $("keepSignedIn");
   if ($("connect").disabled || signingIn || busy() || signedIn !== upgrade) return;
   const input = upgrade ? $("confirmToken") : $("token");
+  const changing = !upgrade && !$("replacePassword").hidden;
+  if (changing && ($("replacement").value.trim().length < 15 ||
+      $("replacement").value !== $("repeatReplacement").value)) {
+    $("sessionMessage").textContent = "兩次輸入的新密碼必須相同，且至少 15 個字元。";
+    return;
+  }
   const keep = deviceOption && (upgrade || $("remember").checked);
   signingIn = true;
   $("connect").disabled = true;
@@ -355,9 +411,17 @@ async function signIn(event) {
     const username=upgrade ? accountUsername : $("username").value.trim();
     const result = await (await api("/api/login?persistent=" + keep, {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({username,password:input.value})
+      body:JSON.stringify({username,password:input.value,newPassword:changing ? $("replacement").value : undefined})
     })).json();
+    if (result.changeRequired) {
+      $("replacePassword").hidden = false;
+      $("connect").textContent = "設定新密碼並登入";
+      $("sessionMessage").textContent = "";
+      $("replacement").focus();
+      return;
+    }
     input.value = "";
+    resetReplacement();
     saveTab(result.tab);
     if (keep) {
       const status = await (await api("/api/session")).json();
@@ -370,6 +434,7 @@ async function signIn(event) {
     await enter(result);
   } catch (e) {
     input.value = "";
+    resetReplacement();
     $("sessionMessage").textContent = (upgrade ? "未變更登入方式，" : "登入失敗，") + e.message;
   }
   finally {
@@ -477,8 +542,9 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   if (generation !== epoch) throw Error("登入狀態已變更");
   const automatic = signedIn && speechReady && $("autoSpeech").checked;
   const summarize = automatic && minutesReady && $("autoMinutes").checked;
-  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
+  resetDriveLabel();
   active=m.id;
 
   $("autoSpeech").checked = $("autoMinutes").checked = false;
@@ -548,6 +614,7 @@ function meetingRow(m) {
   const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
   dr.textContent = "雲端備份：" + (status[m.drive?.status] || (m.practice ? "練習音檔不自動備份" : "待處理"));
   row.append(dr);
+  if (m.drive?.name) dr.append(" · "+m.drive.name);
   if (m.drive?.message) dr.append(" · "+m.drive.message);
   if (accountOwner==="shengxu" && m.drive?.url) {
     const link = document.createElement("a");

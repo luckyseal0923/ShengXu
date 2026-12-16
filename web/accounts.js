@@ -17,6 +17,8 @@ function resetAccounts() {
 }
 function showRegistration(open) {
   if (signedIn || signingIn) return;
+  resetReplacement();
+  portal.guest(open);
   $("signIn").hidden=open;
   $("register").hidden=!open;
   $("sessionMessage").textContent="";
@@ -149,6 +151,7 @@ function quotaEditor(id,name,s) {
         method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({gb:n.valueAsNumber})
       })).json();
       box.firstElementChild.replaceWith(storageMeter(result,true));
+      box.dispatchEvent(new CustomEvent("quota-saved",{bubbles:true,detail:result}));
       note.textContent=result.remaining ? "已儲存" : "已儲存。容量已滿，原錄音仍會保留。";
       if (id===accountOwner) void refreshStorage();
     } catch(err) { note.textContent=err.message; }
@@ -210,15 +213,10 @@ async function loadAccounts() {
     const usage=open ? await (await api("/api/storage/accounts")).json() : null;
     if (req!==accountRequest || !signedIn || accountOwner!=="shengxu") return;
     const count=open ? data.filter(m=>m.status==="pending").length : data.count;
-    $("pendingCount").textContent=count+" 筆待審核";
+    $("pendingCount").textContent=count ? count+" 筆待審核" : "";
     $("reviewInfo").textContent=open && !data.length ? "目前沒有帳號申請。":"";
-    const rows=[];
-    if (open) {
-      const admin=element("article","","member-row");
-      admin.append(element("strong","shengxu · 管理者"),quotaEditor("shengxu","shengxu",usage.shengxu));
-      rows.push(...data.map(m=>memberRow(m,usage[m.id])),admin);
-    }
-    $("accountRows").replaceChildren(...rows);
+    if (open) portal.directory(data,usage);
+    else $("accountRows").replaceChildren();
   } catch(err) {
     if (req===accountRequest) $("reviewInfo").textContent="讀取失敗，請重新整理名單。";
   }

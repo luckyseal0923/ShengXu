@@ -81,7 +81,7 @@ def verify(audio, extension):
         raise HTTPException(503, "暫時無法檢查錄音，請稍後重試")
 
 
-def save(root, key, name, offset, size, data, practice=False, started_at=None):
+def save(root, key, name, offset, size, data, practice=False, started_at=None, drive_label=""):
     stage = root / ".uploads" / key
     final = root / key
     extension = Path(name).suffix.lower()
@@ -137,6 +137,9 @@ def save(root, key, name, offset, size, data, practice=False, started_at=None):
         meeting["upload_started"] = float((d/"started").read_text(encoding="utf-8")) if (d/"started").exists() else 0
         if practice:
             meeting["practice"] = True
+        elif drive_label:
+            # Keep the label of the original successful upload even on a lost response.
+            meeting["drive_label"] = drive_label
         (d / "meeting.json").write_text(json.dumps(meeting, ensure_ascii=False), encoding="utf-8")
         os.rename(d, final)
         (final / "upload.json").unlink(missing_ok=True)

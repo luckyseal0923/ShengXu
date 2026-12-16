@@ -4,10 +4,10 @@ from pathlib import Path
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
+from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
 from server import voice_model, voice_match, speaker_names
 from starlette.concurrency import run_in_threadpool
-from server.sessions import ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
+from server.sessions import PasswordChangeRequired, ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from server import storage
@@ -39,6 +39,8 @@ async def private_responses(request: Incoming, call_next):
 
 
 def check_password(request):
+    if sessions.admin_email():
+        raise HTTPException(401, "管理者已啟用個人登入，請使用聲緒登入頁。")
     expected = ("Bearer " + TOKEN).encode()
     if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
         raise HTTPException(401, "存取密碼不正確")
@@ -56,7 +58,7 @@ def browser_key(request):
 
 def auth(request):
     if "authorization" in request.headers:
-        check_password(request)  # Existing Bearer integrations are administrative.
+        check_password(request)  # Legacy installations only.
         return ADMIN
     if not request.headers.get("x-shengxu-session"):
         raise HTTPException(401, "請先登入。")
@@ -171,7 +173,10 @@ async def register(request: Incoming):
 async def account_login(request: Incoming, response: Response, persistent: bool = False):
     data = await account_input(request,"login")
     try:
-        account = await run_in_threadpool(sessions.authenticate,data["username"],data["password"])
+        account = await run_in_threadpool(sessions.authenticate, data["username"], data["password"],
+                                          data.get("newPassword"))
+    except PasswordChangeRequired:
+        return {"changeRequired": True}
     except ValueError:
         account = None
     except PermissionError as exc:
@@ -219,7 +224,8 @@ def my_storage(request: Incoming):
 def account_storage(request: Incoming):
     require_admin(request)
     ids = [ADMIN] + [m["id"] for m in sessions.members()]
-    return {uid: usage(uid) for uid in ids}
+    return {uid: {**usage(uid), "backup_enabled": sessions.backup_since(uid) is not None}
+            for uid in ids}
 
 
 class Limit(BaseModel):
@@ -295,6 +301,9 @@ def write(d, v):
     tmp.write_text(json.dumps(v, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, d / "meeting.json")
 
+@app.get("/login", include_in_schema=False)
+@app.get("/register", include_in_schema=False)
+@app.get("/admin", include_in_schema=False)
 @app.get("/")
 def home(): return FileResponse(ROOT / "web" / "index.html", headers={"Cache-Control":"no-store"})
 
@@ -326,6 +335,9 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
          "auto_minutes": summarize, "stream": transcribe and stream, "voice_match": match and transcribe and stream}
+    label = recording_names.request_label(request)
+    if label:
+        m["drive_label"] = label
     if plan:
         marks.set_plan(d, plan)
     write(d, m); return m
@@ -342,7 +354,8 @@ async def import_recording(key: str, offset: int, size: int, request: Incoming, 
             root = recording_root(owner)
             if not (root / key).exists():
                 storage.require(root, sessions.quota(owner), size, upload=key)
-            return uploads.save(root, key, name, offset, size, data, practice, started_at)
+            return uploads.save(root, key, name, offset, size, data, practice, started_at,
+                                recording_names.request_label(request))
 
     try:
         received, created = await run_in_threadpool(save_import)
@@ -764,8 +777,11 @@ def queue_drive_upload(meeting, owner):
                 result = {"status": "skipped"}
             else:
                 info = drive.upload(meeting, d / "recording.original", current.get("mime", ""),
-                                    owner=owner, username=username)
+                                    owner=owner, username=username, created_at=current.get("created_at"),
+                                    source=current.get("source", "live"), label=current.get("drive_label", ""))
                 result = {"status": "uploaded"}
+                if info.get("name"):
+                    result["name"] = info["name"]
                 if owner == ADMIN:
                     result.update(file_id=info["id"], url=info.get("webViewLink"))
         except PermissionError:

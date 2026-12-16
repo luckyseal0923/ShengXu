@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-storage1"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-storage1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -11,6 +11,8 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
   </div>
+  <a id="openAdmin" class="portal-link" href="/admin" hidden>管理後台 <span id="pendingCount"></span></a>
+  <a id="exitAdmin" class="portal-link" href="/" hidden>← 返回錄音工作區</a>
   <details id="signedIn" hidden>
     <summary>帳號設定</summary>
     <div class="device-tools">
@@ -45,18 +47,39 @@
   </details>
 </header>
 <section class="card access">
+  <div class="entry-art" aria-hidden="true">
+    <div class="entry-logo"><span>聲</span>聲緒 <b>ShengXu</b></div>
+    <div class="entry-title">會議錄音與整理</div>
+    <p>即時錄音，或上傳已有的音檔。<br>在同一處核對逐字稿、回聽發言與整理決議。</p>
+    <svg viewBox="0 0 460 222" fill="none" stroke-linecap="round">
+      <path stroke="#83bdb1" opacity=".32" d="M4 96H456 M4 202H456"/>
+      <path stroke="#93e1bf" stroke-width="3.2" d="M8 93v6 M14 92v8 M20 89v14 M26 85v22 M32 85v22 M38 77v38 M44 68v56 M50 71v50 M56 81v30 M62 84v24 M68 79v34 M74 74v44 M80 73v46 M86 73v46 M92 47v98 M98 29v134 M104 35v122 M110 62v68 M116 36v120 M122 29v134 M128 47v98 M134 72v48 M140 73v46 M146 74v44 M152 79v34 M158 84v24 M164 82v28 M170 70v52 M176 62v68 M182 65v62 M188 72v48 M194 58v76 M200 57v78 M206 67v58 M212 81v30 M218 69v54 M224 58v76 M230 54v84 M236 64v64 M242 46v100 M248 19v154 M254 15v162 M260 39v114 M266 44v104 M272 22v148 M278 28v136 M284 53v86 M290 72v48 M296 65v62 M302 69v54 M308 77v38 M314 85v22 M320 75v42 M326 62v68 M332 57v78 M338 68v56 M344 59v74 M350 48v96 M356 57v78 M362 75v42 M368 82v28 M374 83v26 M380 87v18 M386 90v12 M392 91v10 M398 85v22 M404 78v36 M410 75v42 M416 83v26 M422 76v40 M428 78v36 M434 85v22 M440 91v10 M446 92v8 M452 93v6"/>
+      <path stroke="#f3c675" stroke-width="2" d="M180 7V202"/>
+      <circle cx="180" cy="8" r="5" fill="#f3c675"/>
+      <path d="M6 211H455" stroke="#80b4a8" stroke-width="6" stroke-dasharray="0.5 17"/>
+    </svg>
+  </div>
+  <div class="entry-form">
+  <div class="entry-brand"><span>聲</span>聲緒 <b>ShengXu</b></div>
   <form id="signIn" method="post" hidden>
     <h2>登入聲緒</h2>
-    <label>帳號<input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="40" placeholder="輸入帳號"></label>
+    <p class="entry-note">登入後即可開始錄音或查看會議紀錄。</p>
+    <label>帳號<input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="輸入帳號或管理者電子郵件"></label>
     <label>密碼<input id="token" type="password" autocomplete="current-password" required placeholder="輸入密碼"></label>
+    <div id="replacePassword" hidden>
+      <p class="hint">首次登入請設定個人密碼，完成後暫時密碼就會失效。</p>
+      <label>新密碼<input id="replacement" type="password" minlength="15" maxlength="256" autocomplete="new-password" placeholder="至少 15 個字元"></label>
+      <label>確認新密碼<input id="repeatReplacement" type="password" maxlength="256" autocomplete="new-password"></label>
+    </div>
     <label class="remember"><input type="checkbox" id="remember" aria-describedby="rememberHint">永久登入此裝置</label>
     <p class="hint" id="rememberHint">僅限私人裝置。共用電腦請勿勾選，使用後請登出。</p>
     <button id="connect" type="submit" disabled>登入</button>
-    <button id="showRegister" type="button" class="secondary">申請帳號</button>
+    <div class="register-invite">還沒有帳號？<button id="showRegister" type="button">註冊新帳號</button></div>
   </form>
   <form id="register" method="post" hidden>
-    <h2>申請聲緒帳號</h2>
+    <h2>註冊新帳號</h2>
     <p class="hint">以下皆為必填。聯絡資料供管理者核對身分與聯繫，審核通過後才能登入。請勿填寫病人資料。</p>
+    <h3>聯絡與服務資料</h3>
     <div class="registration">
       <label>姓名<input name="fullName" required maxlength="60" autocomplete="name"></label>
       <label>電話<input type="tel" name="phone" required maxlength="32" autocomplete="tel" placeholder="可包含區碼與分機"></label>
@@ -65,6 +88,7 @@
       <label>服務機構<input name="organization" required maxlength="120" autocomplete="organization" placeholder="例如 ○○醫院"></label>
       <label>服務單位<input name="department" required maxlength="120" placeholder="例如 教學部"></label>
     </div>
+    <h3>登入資料</h3>
     <div class="registration login-fields">
       <label>帳號<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="40" placeholder="3–40 個英數字，可含 . _ -"></label>
       <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="15" maxlength="256" placeholder="至少 15 個字元"></label>
@@ -76,14 +100,37 @@
   </form>
   <p role="status" class="hint" id="sessionMessage">正在讀取登入狀態…</p>
   <noscript>請啟用 JavaScript 後再使用聲緒。</noscript>
+  <nav class="entry-links" aria-label="使用須知"><a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a><a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a></nav>
+  </div>
 </section>
 <details class="card" id="accountPanel" hidden>
-  <summary>帳號管理 <span class="badge" id="pendingCount"></span></summary>
-  <div class="top"><p class="hint">請先核實申請人的身分及聯絡方式。核准後可使用平台的雲端額度，僅能查看自己的會議。審核結果需另行通知。</p>
-    <button class="small" id="reloadAccounts" type="button">重新整理名單</button></div>
+  <summary hidden>管理後台</summary>
+  <div class="admin-head">
+    <div><h2 id="adminHeading" tabindex="-1">管理後台</h2>
+    <p>審核帳號申請、調整錄音容量及查看雲端備份狀態。</p></div>
+    <button class="small" id="reloadAccounts" type="button">重新整理名單</button>
+  </div>
+  <div class="admin-stats" aria-label="帳號統計">
+    <button type="button" data-filter="pending"><span>待審核</span><strong id="statPending">—</strong></button>
+    <button type="button" data-filter="active"><span>已開通</span><strong id="statActive">—</strong></button>
+    <button type="button" data-filter="disabled"><span>已停用</span><strong id="statDisabled">—</strong></button>
+    <div><span>錄音已用空間</span><strong id="statUsed">—</strong></div>
+  </div>
+  <div class="member-toolbar">
+    <h3>帳號管理 <span id="resultCount"></span></h3>
+    <input id="accountSearch" type="search" aria-label="搜尋帳號" placeholder="搜尋帳號、姓名或單位" autocomplete="off">
+    <select id="accountFilter" aria-label="帳號狀態">
+      <option value="all">全部狀態</option>
+      <option value="pending">待審核</option>
+      <option value="active">已開通</option>
+      <option value="disabled">已停用</option>
+      <option value="rejected">未通過</option>
+    </select>
+  </div>
   <p id="reviewInfo" role="status"></p>
-  <p class="hint">每人預設 5 GB，可個別調整。練習音檔計入容量，模擬重播與備份不重複計算。未完成上傳最多預留 24 小時。調低上限不會刪除錄音。</p>
+  <div class="admin-columns" aria-hidden="true"><span>姓名與帳號</span><span>服務單位</span><span>錄音空間</span><span>狀態</span><span></span></div>
   <div id="accountRows"></div>
+  <p class="hint">核准前請核實申請資料，審核結果需另行通知。每人預設 5 GB。練習音檔計入用量，模擬重播及備份不重複計算。調低上限不會刪除錄音。</p>
 </details>
 <section class="card capture" aria-label="新增錄音">
   <div class="modes" role="group" aria-label="選擇錄音來源">
@@ -104,6 +151,13 @@
   <details class="voice-plan" id="prePlan">
     <summary>會議前資料設定<span class="plan-note">非必填，提供這些資料有助於提升會議紀錄的完整性。</span></summary>
     <div id="preFields"></div>
+  </details>
+  <details class="voice-plan" id="driveNaming" hidden>
+    <summary>自訂雲端檔名（選填）</summary>
+    <label>檔名簡稱<input id="driveLabel" maxlength="32" autocomplete="off" placeholder="例如 教學小組例會" aria-describedby="backupExample"></label>
+    <button type="button" id="useTopic" class="small">帶入會議主題</button>
+    <p class="hint" id="backupExample"></p>
+    <p class="hint">採用臺灣的錄音開始或上傳完成時間。留空時省略簡稱。此處只設定檔名，備份開關在「帳號設定」。請勿填入個資。</p>
   </details>
   <div id="soundSetup">
     <strong>本場聲音比對</strong> <span class="badge" id="soundBadge">自動啟用</span>
@@ -326,4 +380,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261217-storage1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-storage1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-portal1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-portal1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

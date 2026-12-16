@@ -103,6 +103,27 @@ class DriveAuthTests(unittest.TestCase):
                 patch.object(drive, "build", return_value=service):
             self.assertEqual(drive.upload("a" * 32, self.path, "audio/webm", owner="shengxu", username="shengxu")["id"], "existing")
 
+    def test_readable_backup_name_preserves_private_owner_and_meeting_keys(self):
+        from unittest.mock import MagicMock
+        service = MagicMock()
+        create = service.files.return_value.create
+        create.return_value.next_chunk.return_value = (None, {"id":"test"})
+        owner, meeting = "b"*32, "a"*32
+        with patch.object(drive, "credentials"), patch.object(drive, "build", return_value=service), \
+                patch.object(drive, "MediaFileUpload"), \
+                patch.object(drive, "private_folder", side_effect=["root","account"]) as folders, \
+                patch.object(drive, "_find", return_value=[]) as find:
+            drive.upload(meeting, self.path, "audio/wav", owner=owner, username="alice",
+                         created_at=0, source="upload", label="教學小組")
+        folders.assert_called_with(service, "shengxuOwner", owner, "alice", "root")
+        for key in (owner, meeting, "'account' in parents"):
+            self.assertIn(key, find.call_args.args[1])
+        self.assertEqual(create.call_args.kwargs["body"], {
+            "name": "1970-01-01_08-00_教學小組_上傳錄音_AAAAAA.wav",
+            "parents": ["account"],
+            "appProperties":{"shengxuOwner":owner, "shengxuMeeting":meeting},
+        })
+
     def test_private_subfolder(self):
         from unittest.mock import MagicMock
         service = MagicMock()

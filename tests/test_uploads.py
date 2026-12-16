@@ -144,5 +144,5 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(create.call_args.kwargs["body"]["parents"],["sub"])
         self.assertEqual(create.call_args.kwargs["body"]["appProperties"]["shengxuOwner"],"a"*32)
         self.assertEqual(result["id"], "example")
-        self.assertEqual(create.call_args.kwargs["body"]["name"], "聲緒-" + self.key + ".mp3")
+        self.assertEqual(create.call_args.kwargs["body"]["name"], "日期不詳_即時錄音_" + self.key[:6].upper() + ".mp3")
         self.assertEqual(media.call_args.kwargs["mimetype"], "audio/mpeg")

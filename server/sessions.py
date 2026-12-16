@@ -34,6 +34,10 @@ def clean_name(value):
     return name
 
 
+class PasswordChangeRequired(Exception):
+    """A valid bootstrap password authorizes replacement only, never a session."""
+
+
 class Sessions:
     def __init__(self, data: Path, password: str):
         self.path = data / ".sessions.sqlite3"
@@ -44,6 +48,9 @@ class Sessions:
             db.execute("CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, "
                        "salt BLOB NOT NULL, verifier BLOB NOT NULL, created INTEGER NOT NULL, profile TEXT NOT NULL, "
                        "status TEXT NOT NULL DEFAULT 'pending')")
+            db.execute("CREATE TABLE IF NOT EXISTS administrator (id INTEGER PRIMARY KEY CHECK(id=1), "
+                       "email TEXT NOT NULL, salt BLOB NOT NULL, verifier BLOB NOT NULL, "
+                       "temporary INTEGER NOT NULL)")
             # Keep member tickets out of the original administrator-only table.
             db.execute("CREATE TABLE IF NOT EXISTS member_sessions (digest BLOB PRIMARY KEY, "
                        "expires INTEGER NOT NULL, member TEXT NOT NULL)")
@@ -61,6 +68,27 @@ class Sessions:
         purpose = b"device:" if device else b"tab:"
         return hmac.digest(self.key, purpose + value.encode(), "sha256")
 
+    def admin_email(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT email FROM administrator WHERE id=1").fetchone()
+            return row[0] if row else None
+
+    def provision_admin(self, email, initial):
+        # Only the interactive server CLI calls this. The existing owner ID is stable.
+        email = email.strip().lower()
+        if len(email)>254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("請確認管理者電子郵件地址。")
+        if not 8 <= len(initial) <= 256:
+            raise ValueError("暫時密碼長度無效。")
+        salt = secrets.token_bytes(16)
+        verifier = password_hash(initial, salt)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            result = db.execute("INSERT OR IGNORE INTO administrator VALUES (1,?,?,?,1)",
+                                (email, salt, verifier))
+            if not result.rowcount:
+                raise ValueError("已有管理者，未變更。")
+            db.execute("DELETE FROM sessions")
+
     def issue(self, device, *, persistent=False, owner=ADMIN):
         if persistent and not device:
             raise ValueError("A tab login cannot be permanent")
@@ -70,6 +98,8 @@ class Sessions:
         with closing(sqlite3.connect(self.path)) as db, db:
             self.prune(db, now)
             if owner == ADMIN:
+                if db.execute("SELECT 1 FROM administrator WHERE temporary=1").fetchone():
+                    raise ValueError("請先設定個人密碼。")
                 db.execute("INSERT INTO sessions VALUES (?, ?)", (self.digest(value, device), expires))
             else:
                 added = db.execute("INSERT INTO member_sessions SELECT ?, ?, id FROM members "
@@ -97,11 +127,13 @@ class Sessions:
                              "JOIN members m ON s.member=m.id WHERE s.digest=? AND m.status='active'",
                              (ADMIN,ADMIN,key,key)).fetchone()
             if row and ((device and row[2] == PERMANENT) or row[2] > time.time()):
+                if row[0] == ADMIN:
+                    admin = db.execute("SELECT email,temporary FROM administrator WHERE id=1").fetchone()
+                    if admin:
+                        return None if admin[1] else (ADMIN,admin[0],row[2])
                 return row
             if row:
-                db.execute("CREATE TABLE IF NOT EXISTS drive_consent (owner TEXT PRIMARY KEY, enabled_from REAL NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS storage_limits (owner TEXT PRIMARY KEY, gb INTEGER NOT NULL)")
-            self.prune(db, int(time.time()))
+                self.prune(db, int(time.time()))
         return None
 
     def account_name(self, owner):
@@ -172,10 +204,32 @@ class Sessions:
                 db.execute("DELETE FROM member_sessions WHERE member=?", (uid,))
                 db.execute("DELETE FROM drive_consent WHERE owner=?", (uid,))
 
-    def authenticate(self, username, password):
-        name = clean_name(username)
+    def authenticate(self, username, password, replacement=None):
         if not 1 <= len(password) <= 256:
             return None
+        name = username.strip().lower()
+        if "@" in name or name == ADMIN:
+            with closing(sqlite3.connect(self.path)) as db, db:
+                row = db.execute("SELECT email,salt,verifier,temporary FROM administrator WHERE id=1").fetchone()
+                if row:
+                    email, salt, expected, temporary = row
+                    candidate = password_hash(password, salt)
+                    if not hmac.compare_digest(expected, candidate) or name != email:
+                        return None
+                    if temporary:
+                        if replacement is None:
+                            raise PasswordChangeRequired()
+                        if not 15 <= len(replacement.strip()) <= 256 or replacement == password:
+                            raise ValueError("請設定 15 至 256 字元的新密碼。")
+                        new_salt = secrets.token_bytes(16)
+                        changed = db.execute("UPDATE administrator SET salt=?, verifier=?, temporary=0 "
+                                             "WHERE id=1 AND temporary=1 AND verifier=?",
+                                             (new_salt, password_hash(replacement,new_salt),expected))
+                        if not changed.rowcount:
+                            return None
+                        db.execute("DELETE FROM sessions")
+                    return ADMIN, email
+        name = clean_name(username)
         if name == ADMIN:
             return (ADMIN,ADMIN) if hmac.compare_digest(password.encode(),self.key) else None
         with closing(sqlite3.connect(self.path)) as db:

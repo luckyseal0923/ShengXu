@@ -13,7 +13,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from server.uploads import MIME
+from server import recording_names
 
 EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -168,7 +168,7 @@ def private_folder(service, key, value, name, parent=None):
     return item["id"]
 
 
-def upload(meeting_id, path, mime, *, owner, username):
+def upload(meeting_id, path, mime, *, owner, username, created_at=None, source="live", label=""):
     """Scope retry identifiers to the account, including client-chosen import IDs."""
     if not re.fullmatch("[a-f0-9]{32}", meeting_id) or not re.fullmatch("shengxu|[a-f0-9]{32}", owner):
         raise ValueError("無效的備份識別碼")
@@ -182,11 +182,9 @@ def upload(meeting_id, path, mime, *, owner, username):
                       % (folder_id, owner, meeting_id))
         if found:
             return found[0]
-        suffix = next((ext for ext, kind in MIME.items() if kind == mime), None)
-        if not suffix:
-            suffix = ".m4a" if "mp4" in mime else ".webm" if "webm" in mime else ".audio"
+        name = recording_names.filename(meeting_id, mime, created_at=created_at, source=source, label=label)
         media = MediaFileUpload(str(path), mimetype=mime or "application/octet-stream", resumable=True, chunksize=5 * 1024 * 1024)
-        req = service.files().create(body={"name": "聲緒-" + meeting_id + suffix, "parents": [folder_id], "appProperties": {"shengxuMeeting": meeting_id, "shengxuOwner": owner}}, media_body=media, fields="id,name,webViewLink")
+        req = service.files().create(body={"name": name, "parents": [folder_id], "appProperties": {"shengxuMeeting": meeting_id, "shengxuOwner": owner}}, media_body=media, fields="id,name,webViewLink")
         response = None
         while response is None:
             _, response = req.next_chunk(num_retries=3)

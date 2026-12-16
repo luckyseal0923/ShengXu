@@ -133,11 +133,73 @@ class Accounts(unittest.TestCase):
              patch.object(self.app,"backup_worker",SimpleNamespace(submit=lambda f:f())):
             self.do_backup(key,uid)
             self.do_backup(key,uid)
-            send.assert_called_once_with(key,self.root/".members"/uid/key/"recording.original","",owner=uid,username="alice")
+            send.assert_called_once_with(key,self.root/".members"/uid/key/"recording.original","",
+                                         owner=uid,username="alice",source="live",label="",
+                                         created_at=self.a.get(path).json()["created_at"])
             self.assertEqual(self.a.get(path).json()["drive"],{"status":"uploaded"})
             self.assertEqual(self.a.get("/api/storage").json()["backed_up"],7)
             self.assertEqual(self.a.post(path+"/drive-upload").status_code,200)
             self.assertEqual(self.queue.call_args.args,(key,uid))
+
+    def test_owner_transition_preserves_legacy_recordings_and_blocks_old_sessions(self):
+        email = "owner@example.org"
+        initial = secrets.token_urlsafe(9)
+        replacement = secrets.token_urlsafe(24)
+        prior=self.admin.post("/api/meetings").json()["id"]
+        path="/api/meetings/"+prior
+        self.admin.put(path+"/parts/0",content=b"sample").raise_for_status()
+        self.admin.post(path+"/finish",json={"expected":1}).raise_for_status()
+        self.app.sessions.provision_admin(email,initial)
+        with self.assertRaises(ValueError):
+            self.app.sessions.provision_admin("other@example.org",initial)
+        self.assertEqual(self.admin.get(path).status_code,401)
+        self.assertEqual(self.admin.get(path,headers={"Authorization":"Bearer "+self.app.TOKEN}).status_code,401)
+        legacy={"username":"shengxu","password":self.app.TOKEN}
+        self.assertEqual(self.admin.post("/api/login",json=legacy).status_code,401)
+        payload={"username":email.upper(),"password":initial}
+        first=self.admin.post("/api/login?persistent=true", json=payload)
+        self.assertEqual(first.json(),{"changeRequired": True})
+        self.assertNotIn("set-cookie",first.headers)
+        self.assertEqual(self.admin.get("/api/accounts").status_code,401)
+        self.assertEqual(self.admin.post("/api/login",json={**payload,"newPassword":"short"}).status_code,401)
+        r=self.admin.post("/api/login?persistent=true",json={**payload,"newPassword":replacement})
+        self.assertEqual(r.json()["owner"],"shengxu")
+        self.assertEqual(self.admin.get("/api/session").json()["username"],email)
+        self.assertEqual(self.admin.get(path+"/audio").content,b"sample")
+        self.admin.get("/api/accounts").raise_for_status()
+        self.assertEqual(self.b.post("/api/login",json=payload).status_code,401)
+        self.b.post("/api/login",json={**payload,"password":replacement}).raise_for_status()
+        contents=self.app.sessions.path.read_bytes()
+        self.assertNotIn(initial.encode(),contents)
+        self.assertNotIn(replacement.encode(),contents)
+
+    def test_admin_views_are_authenticated_and_private(self):
+        self.approved(self.a, "registered")
+        for path in ("/login","/register","/admin"):
+            r=self.b.get(path)
+            self.assertEqual(r.status_code,200)
+            self.assertNotIn(self.profile["email"],r.text)
+        for path in ("/api/accounts","/api/storage/accounts","/api/accounts/pending"):
+            self.assertEqual(self.a.get(path).status_code,403)
+            self.assertEqual(self.b.get(path).status_code,401)
+        owner=self.a.get("/api/session").json()["owner"]
+        self.assertFalse(self.admin.get("/api/storage/accounts").json()[owner]["backup_enabled"])
+        self.a.put("/api/backup-choice",json={"enabled":True,"acknowledge_admin_access":True}).raise_for_status()
+        self.assertTrue(self.admin.get("/api/storage/accounts").json()[owner]["backup_enabled"])
+
+    def test_names_are_explicit_not_inferred_from_private_topic(self):
+        from urllib.parse import quote
+        from server import recording_names as names
+        from datetime import datetime, timezone
+        at=datetime(2026,12,16,16,7,tzinfo=timezone.utc).timestamp()
+        self.assertEqual(names.filename("abc123"+"1"*26,"audio/mp4;codecs=aac",created_at=at,label="例會/教學"),
+                         "2026-12-17_00-07_例會 教學_即時錄音_ABC123.m4a")
+        self.assertEqual(names.filename("abc123"+"1"*26,"audio/wav",created_at=at,source="upload"),
+                         "2026-12-17_00-07_上傳錄音_ABC123.wav")
+        private=self.admin.post("/api/meetings",json={"topic":"私人主題"}).json()
+        self.assertNotIn("drive_label",private)
+        headers={"X-ShengXu-Drive-Label":quote("例會 / 教學")}
+        self.assertEqual(self.admin.post("/api/meetings",headers=headers).json()["drive_label"],"例會 教學")
 
     def test_upload_same_id_stays_separate(self):
         self.approved(self.a,"alice")
