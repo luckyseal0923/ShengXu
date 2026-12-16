@@ -174,7 +174,11 @@ $("uploadFile").onclick = async () => {
     catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
   } catch (error) {
     if (controller !== sending) return;
-    if ([400, 409, 413, 415, 422].includes(error.status)) {
+    if (error.status===507) {
+      void refreshStorage();
+      $("uploadFile").textContent = "重試上傳";
+      fileMessage(error.message,"error");
+    } else if ([400, 409, 413, 415, 422].includes(error.status)) {
       clearFile();
       fileMessage(error.message + "。請重新選擇檔案。", "error");
     } else {
@@ -303,6 +307,7 @@ async function enter(session) {
   $("upgrade").hidden = persistent || !deviceOption;
   const admin=accountOwner==="shengxu";
   $("backup").hidden = !admin;
+  $("personalBackup").hidden = admin;
   $("register").hidden=true;
   $("register").reset();
   $("accountName").textContent=accountUsername;
@@ -430,7 +435,8 @@ async function drain() {
         await del("parts", part.key);
         changed = true;
       } catch (err) {
-        message("片段已保存在手機，等待重試：" + err.message);
+        if (err.status===507) void refreshStorage();
+        message("片段已暫存在這台裝置，請勿清除網站資料。"+err.message+" 恢復後按「重試待上傳片段」。");
         return;
       }
     }
@@ -530,19 +536,27 @@ function meetingRow(m) {
     finally { download.disabled = false; }
   };
   row.append(download);
-  if (accountOwner!=="shengxu") return row;
+  if (m.practice) {
+    row.append(element("div","練習音檔不自動備份。","hint"));
+    return row;
+  }
+  if (!m.backup_allowed && m.drive?.status!=="uploaded") {
+    row.append(element("div","此錄音未納入雲端備份。","hint"));
+    return row;
+  }
   const dr = document.createElement("div");
   const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
   dr.textContent = "雲端備份：" + (status[m.drive?.status] || (m.practice ? "練習音檔不自動備份" : "待處理"));
   row.append(dr);
-  if (m.drive?.url) {
+  if (m.drive?.message) dr.append(" · "+m.drive.message);
+  if (accountOwner==="shengxu" && m.drive?.url) {
     const link = document.createElement("a");
     link.href = m.drive.url;
     link.textContent = " 開啟 Drive";
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     dr.append(link);
-  } else {
+  } else if (m.drive?.status!=="uploaded") {
     const retry = document.createElement("button");
     retry.className = "small";
     retry.textContent = "上傳／重試 Drive";
@@ -560,6 +574,7 @@ function meetingRow(m) {
 }
 
 async function refresh(rechecks = 5) {
+  void refreshStorage();
   const version = ++listVersion;
   clearTimeout(listTimer);
   const list = await (await api("/api/meetings")).json();

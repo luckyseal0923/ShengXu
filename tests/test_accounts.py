@@ -23,6 +23,7 @@ class Accounts(unittest.TestCase):
             from server import app
         self.enterContext(patch.multiple(app, DATA=self.root, TOKEN=token,
                                          sessions=Sessions(self.root,token), _attempts=deque()))
+        self.do_backup = app.queue_drive_upload
         self.queue = self.enterContext(patch.object(app,"queue_drive_upload"))
         self.app = app
         self.admin, self.a, self.b = [self.browser() for _ in range(3)]
@@ -98,6 +99,7 @@ class Accounts(unittest.TestCase):
         self.approved(self.a,"alice")
         self.approved(self.b,"bob")
         self.assertEqual(self.a.get("/api/meetings").json(),[])
+        self.a.put("/api/backup-choice",json={"enabled":True,"acknowledge_admin_access":True}).raise_for_status()
         key=self.a.post("/api/meetings",json={"topic":"私人會議"}).json()["id"]
         path="/api/meetings/"+key
         self.a.put(path+"/parts/0",content=b"private").raise_for_status()
@@ -116,20 +118,33 @@ class Accounts(unittest.TestCase):
         self.assertEqual(self.b.put(path+"/parts/0",content=b"edit").status_code,404)
         self.assertEqual(self.a.get("/api/drive/status").status_code,403)
         self.assertEqual(self.a.post("/api/drive/connect").status_code,403)
-        self.assertEqual(self.a.post(path+"/drive-upload").status_code,403)
+        self.assertEqual(self.b.post(path+"/drive-upload").status_code,404)
         with patch.object(self.app.voice_model,"PATH",Path(__file__)), patch.object(self.app.transcription,"configured",return_value=True):
             for suffix in ("/live","/voice-match"):
                 with self.assertRaises(WebSocketDisconnect):
                     with self.b.websocket_connect(path+suffix,headers={"Origin":"https://testserver"}) as ws:
                         ws.send_text("device")
                         ws.receive_json()
-        self.queue.assert_not_called()
+        uid=next(m["id"] for m in self.admin.get("/api/accounts").json() if m["name"]=="alice")
+        self.queue.assert_called_once_with(key,uid)
+        from types import SimpleNamespace
+        with patch.object(self.app.drive,"status",return_value={"connected": True}), \
+             patch.object(self.app.drive,"upload",return_value={"id":"hidden","webViewLink":"secret"}) as send, \
+             patch.object(self.app,"backup_worker",SimpleNamespace(submit=lambda f:f())):
+            self.do_backup(key,uid)
+            self.do_backup(key,uid)
+            send.assert_called_once_with(key,self.root/".members"/uid/key/"recording.original","",owner=uid,username="alice")
+            self.assertEqual(self.a.get(path).json()["drive"],{"status":"uploaded"})
+            self.assertEqual(self.a.get("/api/storage").json()["backed_up"],7)
+            self.assertEqual(self.a.post(path+"/drive-upload").status_code,200)
+            self.assertEqual(self.queue.call_args.args,(key,uid))
 
     def test_upload_same_id_stays_separate(self):
         self.approved(self.a,"alice")
         self.approved(self.b,"bob")
         key=secrets.token_hex(16)
         for client,size in [(self.a,4000),(self.b,5000)]:
+            client.put("/api/backup-choice",json={"enabled":True,"acknowledge_admin_access":True}).raise_for_status()
             buf=io.BytesIO()
             with wave.open(buf,"wb") as f:
                 f.setparams((1,2,8000,0,"NONE","NONE"))
@@ -138,4 +153,83 @@ class Accounts(unittest.TestCase):
                        content=buf.getvalue(),headers={"X-ShengXu-Filename":"example.wav"}).raise_for_status()
             self.assertEqual(client.get("/api/meetings/"+key+"/audio").content,buf.getvalue())
         self.assertNotEqual(self.a.get("/api/meetings/"+key+"/audio").content,self.b.get("/api/meetings/"+key+"/audio").content)
+        ids={m["id"] for m in self.admin.get("/api/accounts").json()}
+        self.assertEqual({call.args for call in self.queue.call_args_list},{(key,uid) for uid in ids})
+        self.assertEqual(self.queue.call_count,2)
+
+    def test_storage_limit_and_retries(self):
+        uid=self.approved(self.a,"alice").split("/")[-1]
+        path="/api/storage/accounts/"+uid
+        self.assertEqual(self.a.get("/api/storage").json()["limit"],5*1024**3)
+        self.assertEqual(self.a.put(path,json={"gb":20}).status_code,403)
+        self.assertEqual(self.a.get("/api/storage/accounts").status_code,403)
+        for invalid in (0,True,1.1,-3,"2"):
+            self.assertEqual(self.admin.put(path,json={"gb":invalid}).status_code,422)
+        self.admin.put(path,json={"gb":1}).raise_for_status()
+        with patch.object(self.app.storage,"GB",7):
+            mid=self.a.post("/api/meetings").json()["id"]
+            base="/api/meetings/"+mid
+            self.a.put(base+"/parts/0",content=b"1234567").raise_for_status()
+            self.a.put(base+"/parts/0",content=b"1234567").raise_for_status()
+            self.assertEqual(self.a.put(base+"/parts/1",content=b"8").status_code,507)
+            self.assertEqual(self.a.post("/api/meetings").status_code,507)
+            self.assertEqual(self.a.put("/api/uploads/"+secrets.token_hex(16)+"?size=1&offset=0",
+                headers={"X-ShengXu-Filename":"a.wav"},content=b"1").status_code,507)
+            self.admin.put(path,json={"gb":2}).raise_for_status()
+            self.a.put(base+"/parts/1",content=b"8").raise_for_status()
+            self.a.post(base+"/finish",json={"expected":2}).raise_for_status()
+            usage=self.admin.get("/api/storage/accounts").json()
+            self.assertEqual(usage[uid]["used"],8)
+            self.assertEqual(usage["shengxu"]["used"],0)
+            self.admin.put(path,json={"gb":1}).raise_for_status()
+            self.assertEqual(self.a.get(base+"/audio").content,b"12345678")
+            self.assertEqual(self.a.get("/api/storage").json()["remaining"],0)
+
+    def test_upload_reservations_and_practice(self):
+        with patch.object(self.app.storage,"GB",2),patch.object(self.app.uploads,"CHUNK",4), \
+             patch.object(self.app.uploads,"verify"):
+            def put(key,size,offset=0):
+                return self.admin.put("/api/uploads/"+key,params=dict(offset=offset,size=size,practice=True),
+                    headers={"X-ShengXu-Filename":"a.wav"},content=b"1234")
+            first,second=secrets.token_hex(16),secrets.token_hex(16)
+            put(first,8).raise_for_status()
+            put(first,8).raise_for_status()
+            self.assertEqual(self.admin.get("/api/storage").json()["reserved"],8)
+            self.assertEqual(put(second,4).status_code,507)
+            put(first,8,4).raise_for_status()
+            self.assertEqual(self.admin.get("/api/storage").json()["reserved"],0)
+            self.assertEqual(self.admin.get("/api/storage").json()["used"],8)
+            self.queue.assert_not_called()
+
+    def test_backup_requires_current_consent_and_new_recordings(self):
+        uid=self.approved(self.a,"alice").split("/")[-1]
+        endpoint="/api/backup-choice"
+        consent={"enabled":True,"acknowledge_admin_access":True}
+        self.assertFalse(self.a.get(endpoint).json()["enabled"])
+        self.assertEqual(self.a.put(endpoint,json={"enabled":True}).status_code,400)
+        self.assertEqual(self.admin.put(endpoint,json={"enabled":False}).status_code,403)
+        def record():
+            key=self.a.post("/api/meetings").json()["id"]
+            prefix="/api/meetings/"+key
+            self.a.put(prefix+"/parts/0",content=b"abc").raise_for_status()
+            self.a.post(prefix+"/finish",json={"expected":1}).raise_for_status()
+            return prefix
+        prior=record()
         self.queue.assert_not_called()
+        self.assertEqual(self.a.post(prior+"/drive-upload").status_code,403)
+        self.a.put(endpoint,json=consent).raise_for_status()
+        self.assertEqual(self.a.post(prior+"/drive-upload").status_code,403)
+        after=record()
+        self.queue.assert_called_once_with(after.split("/")[-1],uid)
+        with patch.object(self.app.drive,"status",return_value={"connected":True}), \
+             patch.object(self.app.drive,"upload") as send, patch.object(self.app,"backup_worker") as worker:
+            self.do_backup(after.split("/")[-1],uid)
+            self.a.put(endpoint,json={"enabled":False}).raise_for_status()
+            worker.submit.call_args.args[0]()
+            send.assert_not_called()
+        self.assertEqual(self.a.post(after+"/drive-upload").status_code,403)
+        record()
+        self.assertEqual(self.queue.call_count,1)
+        self.a.put(endpoint,json=consent).raise_for_status()
+        self.assertEqual(self.a.post(after+"/drive-upload").status_code,403)
+        self.assertFalse(any(m["backup_allowed"] for m in self.a.get("/api/meetings").json()))

@@ -63,7 +63,7 @@ class UploadTests(unittest.TestCase):
         self.assertFalse((self.data / ".uploads").exists())
         self.assertEqual(self.send(wav(), headers=marker).status_code, 200)
         self.assertEqual(self.meetings()[0]["source"], "upload")
-        self.queue.assert_called_once_with(self.key)
+        self.queue.assert_called_once_with(self.key, "shengxu")
 
     def test_replay_and_retry_preserve_bytes_and_only_queue_once(self):
         raw = wav(uploads.CHUNK)
@@ -82,7 +82,7 @@ class UploadTests(unittest.TestCase):
             r = self.send(tail, offset=uploads.CHUNK, size=total)
             self.assertEqual(r.json(), {"id": self.key, "received": total, "complete": True})
         self.assertEqual(self.send(b"x" * len(tail), offset=uploads.CHUNK, size=total).status_code, 409)
-        self.queue.assert_called_once_with(self.key)
+        self.queue.assert_called_once_with(self.key, "shengxu")
         m, = self.meetings()
         self.assertEqual((m["source"], m["filename"], m["size"]), ("upload", "測試 會議.WAV", total))
         url = "/api/meetings/" + self.key + "/audio"
@@ -130,17 +130,19 @@ class UploadTests(unittest.TestCase):
         imported, kept = self.meetings()
         self.assertEqual(kept, live)
         self.assertEqual(imported["id"], self.key)
-        self.queue.assert_called_once_with(self.key)
+        self.queue.assert_called_once_with(self.key, "shengxu")
 
     def test_drive_keeps_suffix_and_excludes_private_filename(self):
         drive = self.server.drive
         media = self.enter_patch(patch.object(drive, "MediaFileUpload"))
         self.enter_patch(patch.object(drive, "credentials"))
-        self.enter_patch(patch.object(drive, "_find", side_effect=[[{"id": "abc"}], []]))
+        self.enter_patch(patch.object(drive, "_find", side_effect=[[{"id": name, "shared": False, "ownedByMe": True}] for name in ("root","sub")] + [[]]))
         service = self.enter_patch(patch.object(drive, "build")).return_value
         create = service.files.return_value.create
         create.return_value.next_chunk.return_value = (None, {"id": "example"})
-        result = drive.upload(self.key, self.data / "私密檔名.mp3", "audio/mpeg")
+        result = drive.upload(self.key, self.data / "私密檔名.mp3", "audio/mpeg", owner="a"*32, username="alice")
+        self.assertEqual(create.call_args.kwargs["body"]["parents"],["sub"])
+        self.assertEqual(create.call_args.kwargs["body"]["appProperties"]["shengxuOwner"],"a"*32)
         self.assertEqual(result["id"], "example")
         self.assertEqual(create.call_args.kwargs["body"]["name"], "聲緒-" + self.key + ".mp3")
         self.assertEqual(media.call_args.kwargs["mimetype"], "audio/mpeg")

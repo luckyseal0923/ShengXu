@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-batch2"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-storage1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -23,6 +23,13 @@
           <button id="keep" type="submit" class="secondary">永久登入此裝置</button>
         </form>
       </details>
+      <section id="personalBackup" hidden>
+        <h2>雲端自動備份</h2>
+        <p class="hint">新錄音和一般上傳的完整音檔將存入管理者的 Google Drive，以你的帳號分資料夾。<strong>管理者可讀取及下載備份音檔。</strong>請先取得與會者同意。</p>
+        <p class="hint">不回補舊檔，不含模擬與練習。關閉後會停止新備份，已開始的傳輸可能完成，既有備份會保留。</p>
+        <button type="button" id="chooseBackup" disabled>讀取中…</button>
+        <p class="hint" id="choiceStatus" role="status"></p>
+      </section>
       <div class="backup" id="backup" hidden>
         <details id="driveOptions">
           <summary>Google Drive 備份</summary>
@@ -30,7 +37,7 @@
           <p class="drive-notice">聲緒會核對你的 Google 電子郵件地址，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
           <button id="driveConnect" class="secondary" disabled>連接 Google Drive</button>
           <button id="driveRefresh" class="small" disabled>更新連線狀態</button>
-          <p class="hint">連接後會自動備份即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
+          <p class="hint">連接後會分別備份管理者與已同意使用者的即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
         </details>
       </div>
       <button type="button" class="small" id="logout">登出</button>
@@ -63,6 +70,7 @@
       <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="15" maxlength="256" placeholder="至少 15 個字元"></label>
       <label>再次輸入密碼<input type="password" name="repeat" autocomplete="new-password" required maxlength="256"></label>
     </div>
+    <p class="hint"><strong>每個帳號預設 5 GB。</strong>自動備份預設關閉。你可在「帳號設定」同意將新錄音及一般上傳備份到管理者的 Google Drive。管理者可以查看備份。各帳號只能在聲緒查看自己的錄音。</p>
     <p class="hint">送出前請閱讀<a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>。請自行保管密碼，管理者無法查看。</p>
     <div class="row"><button id="backLogin" class="small" type="button">返回登入</button><button id="sendApplication" type="submit">送出申請</button></div>
   </form>
@@ -74,6 +82,7 @@
   <div class="top"><p class="hint">請先核實申請人的身分及聯絡方式。核准後可使用平台的雲端額度，僅能查看自己的會議。審核結果需另行通知。</p>
     <button class="small" id="reloadAccounts" type="button">重新整理名單</button></div>
   <p id="reviewInfo" role="status"></p>
+  <p class="hint">每人預設 5 GB，可個別調整。練習音檔計入容量，模擬重播與備份不重複計算。未完成上傳最多預留 24 小時。調低上限不會刪除錄音。</p>
   <div id="accountRows"></div>
 </details>
 <section class="card capture" aria-label="新增錄音">
@@ -91,6 +100,7 @@
       模擬即時會議
     </button>
   </div>
+  <div id="myStorage" class="storage-overview" role="status"></div>
   <details class="voice-plan" id="prePlan">
     <summary>會議前資料設定<span class="plan-note">非必填，提供這些資料有助於提升會議紀錄的完整性。</span></summary>
     <div id="preFields"></div>
@@ -102,6 +112,7 @@
   <div id="livePanel">
     <div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div>
     <div id="timer">00:00</div>
+    <p class="hint">錄音前請取得與會者同意。若已開啟備份，管理者可查看雲端音檔。</p>
     <p id="state" role="status">準備好後，開始記錄你的討論。</p>
     <label class="remember"><input type="checkbox" id="autoSpeech" disabled aria-describedby="speechHint">即時轉錄這場會議</label>
     <p id="speechHint" class="hint">登入後可查看 Deepgram 設定。</p>
@@ -137,7 +148,7 @@
     </div>
     <p id="fileStatus" role="status"></p>
     <button type="button" id="uploadFile" disabled>開始上傳</button>
-    <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。僅管理帳號已連接 Google Drive 時會自動備份。請勿上傳病人資料或未經授權的錄音。</p>
+    <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。若已開啟備份，管理者可查看雲端音檔。請勿上傳病人資料或未經授權的錄音。</p>
   </div>
   <div id="simPanel" hidden>
     <div class="top"><h2>模擬即時會議</h2><span class="badge">不用麥克風</span></div>
@@ -315,4 +326,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-brief1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261216-brief1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-storage1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-batch2"></script><script src="/static/speakers.js?v=20261216-batch2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-batch2"></script><script src="/static/accounts.js?v=20261217-storage1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

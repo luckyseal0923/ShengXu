@@ -47,6 +47,8 @@ class Sessions:
             # Keep member tickets out of the original administrator-only table.
             db.execute("CREATE TABLE IF NOT EXISTS member_sessions (digest BLOB PRIMARY KEY, "
                        "expires INTEGER NOT NULL, member TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS drive_consent (owner TEXT PRIMARY KEY, enabled_from REAL NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS storage_limits (owner TEXT PRIMARY KEY, gb INTEGER NOT NULL)")
             self.prune(db, int(time.time()))
 
     @staticmethod
@@ -97,8 +99,41 @@ class Sessions:
             if row and ((device and row[2] == PERMANENT) or row[2] > time.time()):
                 return row
             if row:
-                self.prune(db, int(time.time()))
+                db.execute("CREATE TABLE IF NOT EXISTS drive_consent (owner TEXT PRIMARY KEY, enabled_from REAL NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS storage_limits (owner TEXT PRIMARY KEY, gb INTEGER NOT NULL)")
+            self.prune(db, int(time.time()))
         return None
+
+    def account_name(self, owner):
+        if owner == ADMIN:
+            return ADMIN
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT name FROM members WHERE id=?", (owner,)).fetchone()
+            return row[0] if row else None
+
+    def backup_since(self, owner):
+        if owner == ADMIN:
+            return 0
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT enabled_from FROM drive_consent c JOIN members m ON c.owner=m.id "
+                             "WHERE c.owner=? AND m.status='active'", (owner,)).fetchone()
+            return row[0] if row else None
+
+    def set_backup(self, owner, enabled):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            if enabled:
+                db.execute("INSERT OR IGNORE INTO drive_consent(owner,enabled_from) VALUES (?,?)", (owner,time.time()))
+            else:
+                db.execute("DELETE FROM drive_consent WHERE owner=?", (owner,))
+
+    def quota(self, owner):
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute("SELECT gb FROM storage_limits WHERE owner=?", (owner,)).fetchone()
+            return row[0] if row else 5
+
+    def set_quota(self, owner, gb):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT OR REPLACE INTO storage_limits(owner,gb) VALUES (?,?)", (owner, gb))
 
     def pending_count(self):
         with closing(sqlite3.connect(self.path)) as db:
@@ -135,6 +170,7 @@ class Sessions:
                 raise ValueError("申請狀態已變更，請重新整理。")
             if after != "active":
                 db.execute("DELETE FROM member_sessions WHERE member=?", (uid,))
+                db.execute("DELETE FROM drive_consent WHERE owner=?", (uid,))
 
     def authenticate(self, username, password):
         name = clean_name(username)

@@ -17,7 +17,7 @@ class Speakers(unittest.TestCase):
         self.use(patch.dict(os.environ, SHENGXU_TOKEN=token, SHENGXU_DATA=temp.name,
                             GEMINI_API_KEY="mock-gemini", DEEPGRAM_API_KEY="mock-speech"))
         from server import app
-        self.use(patch.multiple(app, DATA=Path(temp.name), TOKEN=token))
+        self.use(patch.multiple(app, DATA=Path(temp.name), TOKEN=token, sessions=app.Sessions(Path(temp.name),token)))
         self.post = self.use(patch.object(gemini.requests,"post"))
         self.client = TestClient(app.app,headers={"Authorization":"Bearer "+token})
         self.addCleanup(self.client.close)

@@ -4,6 +4,9 @@
 let accountRequest=0;
 function resetAccounts() {
   accountRequest++;
+  storageVersion++;
+  resetBackupChoice();
+  $("myStorage").replaceChildren();
   $("accountName").textContent="";
   $("accountPanel").open=false;
   $("accountPanel").hidden=true;
@@ -50,7 +53,111 @@ $("register").onsubmit=async event=>{
 
 const accountStates={pending:"待審核",active:"已開通",disabled:"已停用",rejected:"未通過"};
 const accountActions={approve:"核准開通",reject:"不核准",disable:"停用",enable:"重新啟用"};
-function memberRow(member) {
+let choiceVersion=0, backupEnabled=null;
+function resetBackupChoice() {
+  choiceVersion++;
+  backupEnabled=null;
+  $("personalBackup").hidden=true;
+  $("choiceStatus").textContent="";
+  $("chooseBackup").disabled=true;
+  $("chooseBackup").textContent="讀取中…";
+}
+async function backupChoice(change=false) {
+  if (!signedIn || accountOwner==="shengxu") return;
+  const button=$("chooseBackup");
+  if (change && (button.disabled || backupEnabled===null)) return;
+  const version=++choiceVersion;
+  button.disabled=true;
+  $("choiceStatus").textContent=change ? "儲存中…" : "";
+  try {
+    const settings=change ? {method:"PUT",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({enabled:!backupEnabled,acknowledge_admin_access:!backupEnabled})} : {};
+    const result=await (await api("/api/backup-choice",settings)).json();
+    if (version!==choiceVersion) return;
+    backupEnabled=result.enabled;
+    button.textContent=backupEnabled ? "關閉自動備份" : "我同意並開啟自動備份";
+    $("choiceStatus").textContent=backupEnabled ? "已開啟，僅備份同意後開始的新錄音與一般上傳。" : "已關閉。錄音仍會儲存在聲緒。";
+    button.disabled=false;
+    if (change) void refresh().catch(()=>{});
+  } catch(err) {
+    if (version!==choiceVersion) return;
+    backupEnabled=null;
+    button.textContent="重新讀取備份設定";
+    button.disabled=false;
+    $("choiceStatus").textContent="無法確認備份狀態，請重新讀取。";
+  }
+}
+$("chooseBackup").onclick=()=>void backupChoice(backupEnabled!==null);
+$("signedIn").addEventListener("toggle",()=>{
+  if ($("signedIn").open) void backupChoice();
+});
+
+let storageVersion=0;
+function storageSize(n) {
+  if (!n) return "0 MB";
+  return n>=1024**3 ? (n/1024**3).toFixed(2)+" GB" : fileSize(n);
+}
+function storageMeter(s, detail=false) {
+  const meter=element("div","","storage-meter");
+  const ratio=(s.used+s.reserved)/s.limit;
+  const bar=element("progress");
+  bar.max=s.limit;
+  bar.value=Math.min(s.limit,s.used+s.reserved);
+  bar.setAttribute("aria-label","已用及預留容量");
+  const info=element("span","錄音空間 "+storageSize(s.used)+" / "+s.gb+" GB");
+  const left=element("span",(s.reserved ? "預留 "+storageSize(s.reserved)+" · " : "")+
+    (s.remaining ? "剩餘 "+storageSize(s.remaining) : "容量已滿"));
+  meter.append(info,bar,left);
+  if (detail) meter.append(element("span",s.count+" 筆錄音 · 已備份 "+storageSize(s.backed_up)));
+  if (ratio>=0.9) {
+    meter.classList.add("near-limit");
+    if (!detail) meter.append(element("strong",s.remaining ?
+      "空間即將用完，長時間錄音前請先申請調高額度。" :
+      "請聯絡管理者調高額度，待補傳的錄音請保留在本裝置。"));
+  }
+  return meter;
+}
+async function refreshStorage() {
+  if (!signedIn) return;
+  const version=++storageVersion;
+  try {
+    const s=await (await api("/api/storage")).json();
+    if (version===storageVersion) $("myStorage").replaceChildren(storageMeter(s));
+  } catch {
+    if (version===storageVersion) $("myStorage").textContent="無法讀取錄音容量，請重新整理。";
+  }
+}
+function quotaEditor(id,name,s) {
+  const box=element("div","","quota-editor");
+  const label=element("label","上限（GB）");
+  const n=element("input");
+  n.type="number";
+  n.min="1";
+  n.max="100000";
+  n.step="1";
+  n.required=true;
+  n.value=String(s.gb);
+  n.setAttribute("aria-label",name+" 容量上限（GB）");
+  label.append(n);
+  const note=element("span","","hint");
+  note.setAttribute("role","status");
+  const save=smallButton("儲存上限",async()=>{
+    if (!n.reportValidity()) return;
+    n.disabled=save.disabled=true;
+    try {
+      const result=await (await api("/api/storage/accounts/"+id,{
+        method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({gb:n.valueAsNumber})
+      })).json();
+      box.firstElementChild.replaceWith(storageMeter(result,true));
+      note.textContent=result.remaining ? "已儲存" : "已儲存。容量已滿，原錄音仍會保留。";
+      if (id===accountOwner) void refreshStorage();
+    } catch(err) { note.textContent=err.message; }
+    finally { n.disabled=save.disabled=false; }
+  });
+  box.append(storageMeter(s,true),label,save,note);
+  return box;
+}
+function memberRow(member,stats) {
   const row=element("article","","member-row");
   const head=element("div","","member-head");
   head.append(element("strong",member.name),element("span",accountStates[member.status],"badge"),
@@ -90,6 +197,7 @@ function memberRow(member) {
     actions.append(b);
   }
   row.append(head,contact,actions);
+  if (stats && member.status!=="rejected") row.append(quotaEditor(member.id,member.name,stats));
   return row;
 }
 async function loadAccounts() {
@@ -99,11 +207,18 @@ async function loadAccounts() {
   $("reviewInfo").textContent="讀取中…";
   try {
     const data=await (await api(open?"/api/accounts":"/api/accounts/pending")).json();
+    const usage=open ? await (await api("/api/storage/accounts")).json() : null;
     if (req!==accountRequest || !signedIn || accountOwner!=="shengxu") return;
     const count=open ? data.filter(m=>m.status==="pending").length : data.count;
     $("pendingCount").textContent=count+" 筆待審核";
     $("reviewInfo").textContent=open && !data.length ? "目前沒有帳號申請。":"";
-    $("accountRows").replaceChildren(...(open ? data.map(memberRow) : []));
+    const rows=[];
+    if (open) {
+      const admin=element("article","","member-row");
+      admin.append(element("strong","shengxu · 管理者"),quotaEditor("shengxu","shengxu",usage.shengxu));
+      rows.push(...data.map(m=>memberRow(m,usage[m.id])),admin);
+    }
+    $("accountRows").replaceChildren(...rows);
   } catch(err) {
     if (req===accountRequest) $("reviewInfo").textContent="讀取失敗，請重新整理名單。";
   }

@@ -9,7 +9,9 @@ from server import voice_model, voice_match, speaker_names
 from starlette.concurrency import run_in_threadpool
 from server.sessions import ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from server import storage
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("SHENGXU_DATA", str(ROOT / "data"))).resolve()
@@ -21,6 +23,7 @@ app = FastAPI(title="聲緒")
 app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
 lock = threading.Lock()
 uploading = set()
+backup_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drive")
 
 sessions = Sessions(DATA, TOKEN)
 
@@ -202,6 +205,37 @@ def accounts(request: Incoming):
     return sessions.members()
 
 
+def usage(owner):
+    with storage.guard(owner):
+        return storage.snapshot(recording_root(owner), sessions.quota(owner))
+
+
+@app.get("/api/storage")
+def my_storage(request: Incoming):
+    return usage(auth(request))
+
+
+@app.get("/api/storage/accounts")
+def account_storage(request: Incoming):
+    require_admin(request)
+    ids = [ADMIN] + [m["id"] for m in sessions.members()]
+    return {uid: usage(uid) for uid in ids}
+
+
+class Limit(BaseModel):
+    gb: int = Field(strict=True, ge=1, le=100000)
+
+
+@app.put("/api/storage/accounts/{uid}")
+def update_storage(uid: str, body: Limit, request: Incoming):
+    require_admin(request)
+    if not sessions.account_name(uid):
+        raise HTTPException(404, "找不到帳號")
+    with storage.guard(uid):
+        sessions.set_quota(uid, body.gb)
+        return usage(uid)
+
+
 @app.post("/api/accounts/{uid}/{action}")
 def review_account(uid:str, action:str, request: Incoming):
     require_admin(request)
@@ -285,6 +319,8 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
         raise HTTPException(503, "尚未設定 Gemini 金鑰，請取消自動摘要。")
     if transcribe and not transcription.configured():
         raise HTTPException(503, "Deepgram 尚未設定，請取消自動轉錄後再錄音。")
+    with storage.guard(owner):
+        storage.require(recording_root(owner), sessions.quota(owner), 1)
     d = recording_root(owner) / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
@@ -298,14 +334,22 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
 @app.put("/api/uploads/{key}")
 async def import_recording(key: str, offset: int, size: int, request: Incoming, practice: bool = False):
     owner = auth(request)
+    started_at = time.time()
     name = uploads.filename(request.headers.get("x-shengxu-filename", ""))
     data = await uploads.chunk(request, key, offset, size)
+    def save_import():
+        with storage.guard(owner):
+            root = recording_root(owner)
+            if not (root / key).exists():
+                storage.require(root, sessions.quota(owner), size, upload=key)
+            return uploads.save(root, key, name, offset, size, data, practice, started_at)
+
     try:
-        received, created = await run_in_threadpool(uploads.save, recording_root(owner), key, name, offset, size, data, practice)
+        received, created = await run_in_threadpool(save_import)
     except OSError:
         raise HTTPException(503, "伺服器無法儲存檔案，請確認剩餘空間再重試")
-    if owner == ADMIN and created and not practice:
-        await run_in_threadpool(queue_drive_upload, key)
+    if created and not practice:
+        await run_in_threadpool(auto_backup, key, owner)
     return {"id": key, "received": received, "complete": received == size}
 
 
@@ -334,12 +378,15 @@ def simulation_progress(meeting: str, body: simulation.Progress, request: Incomi
 def listing(request: Incoming):
     owner = auth(request)
     items = []
+    since = sessions.backup_since(owner)
     for d in recording_root(owner).iterdir():
         if re.fullmatch("[0-9a-f]{32}", d.name) and (d / "meeting.json").is_file():
             m = read(d)
             speech = transcription.brief(d)
             if speech["status"] != "idle" or speech["marks_version"]:
                 m["speech"] = speech
+            if m["state"] == "complete":
+                m["backup_allowed"] = eligible(m, since)
             items.append(m)
     return sorted(items, key=lambda m: (m.get("created_at", 0), m["id"]), reverse=True)
 
@@ -351,15 +398,26 @@ def status(meeting: str, request: Incoming):
 async def part(meeting: str, index: int, request: Incoming, last: bool = False):
     owner = auth(request)
     if index < 0 or index > 10000: raise HTTPException(400, "無效片段")
-    d = folder(meeting, owner); raw = await request.body()
-    if not raw or len(raw) > 100 * 1024 * 1024: raise HTTPException(400, "音檔過大或空白")
+    d = folder(meeting, owner)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 100 * 1024 * 1024:
+            raise HTTPException(400, "音檔過大")
+        raw.extend(chunk)
+    if not raw:
+        raise HTTPException(400, "音檔空白")
+    return await run_in_threadpool(save_part, d, owner, raw, index, last)
+
+
+def save_part(d, owner, raw, index, last):
     digest = hashlib.sha256(raw).hexdigest()
-    with lock:
+    with storage.guard(owner), lock:
         m = read(d); key = str(index)
         if key in m["parts"]:
             if m["parts"][key]["sha256"] != digest: raise HTTPException(409, "相同片段編號的內容不一致")
             return {"ok": True, "sha256": digest}
         if m["state"] != "recording": raise HTTPException(409, "錄音已結束")
+        storage.require(d.parent, sessions.quota(owner), len(raw))
         temp = d / "parts" / (key + ".tmp"); temp.write_bytes(raw)
         os.replace(temp, d / "parts" / (key + ".bin"))
         m["parts"][key] = {"sha256": digest, "size": len(raw)}; write(d, m)
@@ -391,8 +449,7 @@ def finish(meeting: str, body: Finish, request: Incoming):
         m.update(expected=body.expected, mime=body.mime, state="complete", error="")
         write(d, m)
         transcription.enqueue(d, m)
-    if owner == ADMIN:
-        queue_drive_upload(meeting)
+    auto_backup(meeting, owner)
     return m
 
 @app.get("/api/meetings/{meeting}/audio")
@@ -646,32 +703,82 @@ def retired_local_summary(meeting: str, request: Incoming):
     raise HTTPException(410, "本機整理已停用。請先複製保留編輯內容，再重新整理頁面，選用 Gemini 摘要。")
 
 
-def queue_drive_upload(meeting):
-    d = folder(meeting, ADMIN)
+class BackupChoice(BaseModel):
+    enabled: bool = Field(strict=True)
+    acknowledge_admin_access: bool = Field(default=False, strict=True)
+
+
+@app.get("/api/backup-choice")
+def backup_choice(request: Incoming):
+    owner = auth(request)
+    return {"enabled": sessions.backup_since(owner) is not None}
+
+
+@app.put("/api/backup-choice")
+def change_backup(body: BackupChoice, request: Incoming):
+    owner = auth(request)
+    if owner == ADMIN:
+        raise HTTPException(403, "管理帳號請使用 Google Drive 授權設定。")
+    if body.enabled and not body.acknowledge_admin_access:
+        raise HTTPException(400, "請先確認管理者可查看所有備份音檔。")
+    sessions.set_backup(owner, body.enabled)
+    return {"enabled": sessions.backup_since(owner) is not None}
+
+
+def eligible(m, since):
+    if since is None or m.get("practice") or m.get("source") == "simulation":
+        return False
+    return since == 0 or m.get("upload_started", m.get("created_at", 0)) >= since
+
+
+def auto_backup(meeting, owner):
+    if eligible(read(folder(meeting, owner)), sessions.backup_since(owner)):
+        queue_drive_upload(meeting, owner)
+
+
+def queue_drive_upload(meeting, owner):
+    d = folder(meeting, owner)
+    task = (owner, meeting)
     with lock:
         m = read(d)
-        if m.get("source") == "simulation" or m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or meeting in uploading:
+        if not eligible(m, sessions.backup_since(owner)) or m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or task in uploading:
             return
-        if not drive.status()["connected"]:
+        try:
+            connected = drive.status()["connected"]
+        except (ValueError, OSError):
+            connected = False
+        if not connected:
             m["drive"] = {"status": "not_connected"}
             write(d, m)
             return
-        uploading.add(meeting)
         m["drive"] = {"status": "uploading"}
         write(d, m)
+        uploading.add(task)
+
     def run():
         try:
-            info = drive.upload(meeting, d / "recording.original", read(d).get("mime", ""))
-            result = {"status": "uploaded", "file_id": info["id"], "url": info.get("webViewLink")}
+            username = sessions.account_name(owner)
+            current = read(d)
+            # Re-check after waiting for previous uploads. A withdrawal cancels queued work.
+            if not username or not eligible(current, sessions.backup_since(owner)):
+                result = {"status": "skipped"}
+            else:
+                info = drive.upload(meeting, d / "recording.original", current.get("mime", ""),
+                                    owner=owner, username=username)
+                result = {"status": "uploaded"}
+                if owner == ADMIN:
+                    result.update(file_id=info["id"], url=info.get("webViewLink"))
+        except PermissionError:
+            result = {"status": "failed", "message": "備份資料夾權限異常，請聯絡管理者。"}
         except Exception:
             # Avoid logging credentials or remote request details.
             result = {"status": "failed", "message": "上傳失敗，請確認 Google 授權與網路後重試"}
         with lock:
+            uploading.discard(task)
             m = read(d)
             m["drive"] = result
             write(d, m)
-            uploading.discard(meeting)
-    threading.Thread(target=run, daemon=True).start()
+    backup_worker.submit(run)
 
 
 @app.get("/api/drive/status")
@@ -723,13 +830,13 @@ def drive_callback(request: Incoming, state: str = "", code: str = "", error: st
 
 @app.post("/api/meetings/{meeting}/drive-upload")
 def drive_retry(meeting: str, request: Incoming):
-    require_admin(request)
+    owner = auth(request)
+    d = folder(meeting, owner)
+    if not eligible(read(d), sessions.backup_since(owner)):
+        raise HTTPException(403, "此錄音不在自動備份同意範圍，無法補傳。")
     if not drive.status()["connected"]:
-        raise HTTPException(409, "請先連接 Google Drive")
-    d = folder(meeting, ADMIN)
-    if read(d).get("source") == "simulation":
-        raise HTTPException(409, "模擬會議不會重複備份。")
+        raise HTTPException(409, "請聯絡管理者確認 Google Drive 連線。")
     if read(d)["state"] != "complete":
         raise HTTPException(409, "請先完成音檔合併")
-    queue_drive_upload(meeting)
+    queue_drive_upload(meeting, owner)
     return read(d)

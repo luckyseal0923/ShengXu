@@ -187,6 +187,6 @@ class SessionTests(unittest.TestCase):
                 self.assertEqual(self.client.put(f"{path}/parts/{i}", content=b"sample", headers=WEB).status_code, 200)
             finish = self.client.post(path + "/finish", json={"expected": 2}, headers=WEB)
             self.assertEqual(finish.json()["state"], "complete")
-            queue.assert_called_once_with(post["id"])
+            queue.assert_called_once_with(post["id"],"shengxu")
             self.assertEqual(self.client.get(path + "/audio", headers=WEB).content, b"samplesample")
             self.assertEqual(self.client.get(path + "/audio").status_code, 401)

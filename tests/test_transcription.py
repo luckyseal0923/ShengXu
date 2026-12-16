@@ -33,7 +33,7 @@ class SpeechTests(unittest.TestCase):
         self.key = secrets.token_hex(20)
         self.use(patch.dict(os.environ, SHENGXU_DATA=tmp.name, SHENGXU_TOKEN=token, DEEPGRAM_API_KEY=self.key))
         from server import app
-        self.use(patch.multiple(app, DATA=self.data, TOKEN=token))
+        self.use(patch.multiple(app, DATA=self.data, TOKEN=token, sessions=app.Sessions(self.data,token)))
         self.use(patch.object(app, "queue_drive_upload"))
         self.post = self.use(patch.object(speech.requests, "post"))
         self.result = self.post.return_value.__enter__.return_value

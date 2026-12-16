@@ -81,7 +81,7 @@ def verify(audio, extension):
         raise HTTPException(503, "暫時無法檢查錄音，請稍後重試")
 
 
-def save(root, key, name, offset, size, data, practice=False):
+def save(root, key, name, offset, size, data, practice=False, started_at=None):
     stage = root / ".uploads" / key
     final = root / key
     extension = Path(name).suffix.lower()
@@ -97,6 +97,7 @@ def save(root, key, name, offset, size, data, practice=False):
                 raise HTTPException(410, "暫存已清除，請從頭上傳")
             d.mkdir(parents=True)
             (d / "upload.json").write_text(json.dumps(identity), encoding="utf-8")
+            (d / "started").write_text(str(started_at or time.time()), encoding="utf-8")
         info = d / ("meeting.json" if published else "upload.json")
         if not info.exists():
             raise HTTPException(409, "請重新選擇錄音檔")
@@ -132,9 +133,12 @@ def save(root, key, name, offset, size, data, practice=False):
         meeting = {"id": key, "source": "upload", "filename": name, "size": size,
                    "created_at": time.time(), "state": "complete", "parts": {},
                    "expected": 0, "mime": MIME[extension], "error": ""}
+        # An upload begun before consent must not become eligible on resume.
+        meeting["upload_started"] = float((d/"started").read_text(encoding="utf-8")) if (d/"started").exists() else 0
         if practice:
             meeting["practice"] = True
         (d / "meeting.json").write_text(json.dumps(meeting, ensure_ascii=False), encoding="utf-8")
         os.rename(d, final)
         (final / "upload.json").unlink(missing_ok=True)
+        (final / "started").unlink(missing_ok=True)
         return received, True

@@ -94,13 +94,28 @@ class DriveAuthTests(unittest.TestCase):
 
     def test_backup_finds_existing_file_using_drive_v3(self):
         http = HttpMockSequence([
-            ({"status": "200"}, b'{"files":[{"id":"folder"}]}'),
+            ({"status": "200"}, b'{"files":[{"id":"folder","ownedByMe":true,"shared":false}]}'),
+            ({"status": "200"}, b'{"files":[{"id":"user","ownedByMe":true,"shared":false}]}'),
             ({"status": "200"}, b'{"files":[{"id":"existing"}]}'),
         ])
         service = build("drive", "v3", http=http, cache_discovery=False)
         with patch.object(drive, "credentials", return_value=Credentials("dummy")), \
                 patch.object(drive, "build", return_value=service):
-            self.assertEqual(drive.upload("a" * 32, self.path, "audio/webm")["id"], "existing")
+            self.assertEqual(drive.upload("a" * 32, self.path, "audio/webm", owner="shengxu", username="shengxu")["id"], "existing")
+
+    def test_private_subfolder(self):
+        from unittest.mock import MagicMock
+        service = MagicMock()
+        create = service.files.return_value.create
+        create.return_value.execute.return_value = {"id":"new","ownedByMe":True,"shared":False}
+        with patch.object(drive, "_find", return_value=[]) as find:
+            self.assertEqual(drive.private_folder(service, "shengxuOwner", "a"*32, "alice", "root"), "new")
+            self.assertIn("'root' in parents",find.call_args.args[1])
+            self.assertEqual(create.call_args.kwargs["body"]["parents"], ["root"])
+            self.assertEqual(create.call_args.kwargs["body"]["name"], "alice")
+        for unsafe in [{"shared":True, "ownedByMe":True}, {"shared":False, "ownedByMe":False}, {}]:
+            with patch.object(drive, "_find", return_value=[unsafe]), self.assertRaises(PermissionError):
+                drive.private_folder(service, "shengxuOwner", "b"*32, "bob", "root")
 
     def test_state_cannot_be_reused_or_expired(self):
         drive.STATES["expired"] = {"created": time.time() - 601, "code_verifier": "test"}

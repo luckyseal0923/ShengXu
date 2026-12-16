@@ -1,6 +1,7 @@
 """Google Drive storage adapter. OAuth credentials stay on the server, never in Git."""
 import json
 import logging
+import re
 import os
 import secrets
 import threading
@@ -142,25 +143,50 @@ def status():
 
 
 def _find(service, query):
-    return service.files().list(q=query, spaces="drive", fields="files(id,name,webViewLink)", pageSize=10).execute().get("files", [])
+    return service.files().list(q=query, spaces="drive", fields="files(id,name,webViewLink,ownedByMe,shared)", pageSize=10).execute().get("files", [])
 
 
-def upload(meeting_id, path, mime):
-    """Retryable upload; appProperties make retries safe if a response is lost."""
+def private_folder(service, key, value, name, parent=None):
+    kind = "application/vnd.google-apps.folder"
+    query = ("trashed = false and mimeType = '%s' and "
+             "appProperties has { key='%s' and value='%s' }" % (kind, key, value))
+    if parent:
+        query += " and '%s' in parents" % parent
+    folders = _find(service, query)
+    if len(folders) > 1:
+        raise RuntimeError("備份資料夾不唯一")
+    if folders:
+        item = folders[0]
+    else:
+        body = {"name": name, "mimeType": kind, "appProperties": {key: value}}
+        if parent:
+            body["parents"] = [parent]
+        item = service.files().create(body=body, fields="id,ownedByMe,shared").execute()
+    # No public links, shared folders, shared drives or unknown permissions.
+    if item.get("ownedByMe") is not True or item.get("shared") is not False:
+        raise PermissionError("請確認備份資料夾為私人且由指定帳號擁有")
+    return item["id"]
+
+
+def upload(meeting_id, path, mime, *, owner, username):
+    """Scope retry identifiers to the account, including client-chosen import IDs."""
+    if not re.fullmatch("[a-f0-9]{32}", meeting_id) or not re.fullmatch("shengxu|[a-f0-9]{32}", owner):
+        raise ValueError("無效的備份識別碼")
     with LOCK:
         service = build("drive", "v3", credentials=credentials(), cache_discovery=False)
-        folder = _find(service, "trashed = false and mimeType = 'application/vnd.google-apps.folder' and appProperties has { key='shengxu' and value='recordings' }")
-        if not folder:
-            folder = [service.files().create(body={"name": "聲緒ShengXu", "mimeType": "application/vnd.google-apps.folder", "appProperties": {"shengxu": "recordings"}}, fields="id,name,webViewLink").execute()]
-        folder_id = folder[0]["id"]
-        found = _find(service, "trashed = false and appProperties has { key='shengxuMeeting' and value='%s' }" % meeting_id)
+        root = private_folder(service, "shengxu", "recordings", "聲緒ShengXu")
+        folder_id = private_folder(service, "shengxuOwner", owner, username, root)
+        found = _find(service, "trashed = false and '%s' in parents and "
+                      "appProperties has { key='shengxuOwner' and value='%s' } and "
+                      "appProperties has { key='shengxuMeeting' and value='%s' }"
+                      % (folder_id, owner, meeting_id))
         if found:
             return found[0]
         suffix = next((ext for ext, kind in MIME.items() if kind == mime), None)
         if not suffix:
             suffix = ".m4a" if "mp4" in mime else ".webm" if "webm" in mime else ".audio"
         media = MediaFileUpload(str(path), mimetype=mime or "application/octet-stream", resumable=True, chunksize=5 * 1024 * 1024)
-        req = service.files().create(body={"name": "聲緒-" + meeting_id + suffix, "parents": [folder_id], "appProperties": {"shengxuMeeting": meeting_id}}, media_body=media, fields="id,name,webViewLink")
+        req = service.files().create(body={"name": "聲緒-" + meeting_id + suffix, "parents": [folder_id], "appProperties": {"shengxuMeeting": meeting_id, "shengxuOwner": owner}}, media_body=media, fields="id,name,webViewLink")
         response = None
         while response is None:
             _, response = req.next_chunk(num_retries=3)

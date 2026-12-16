@@ -30,7 +30,7 @@ class MinutesTests(unittest.TestCase):
         self.use(patch.dict(os.environ, SHENGXU_TOKEN=token, SHENGXU_DATA=temp.name,
                             GEMINI_API_KEY="mock-gemini", DEEPGRAM_API_KEY="mock-speech"))
         from server import app
-        self.use(patch.multiple(app, DATA=self.root, TOKEN=token))
+        self.use(patch.multiple(app, DATA=self.root, TOKEN=token, sessions=app.Sessions(self.root,token)))
         self.use(patch.object(app, "queue_drive_upload"))
         self.transcribe = self.use(patch.object(transcription, "transcribe", side_effect=lambda *args: (18000, [turn()])))
         self.post = self.use(patch.object(gemini.requests, "post"))

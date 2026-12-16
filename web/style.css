@@ -41,6 +41,20 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #accountPanel .top {gap:10px}
 #reloadAccounts {flex:none}
 #reviewInfo {font-size:14px;color:#954520}
+#personalBackup {margin:14px 0}
+#personalBackup h2 {font-size:15px;margin:0}
+#personalBackup strong {color:#94372b}
+#personalBackup button {width:100%;padding:10px}
+.storage-overview {margin:12px 0}
+.storage-meter,.quota-editor {display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;color:#365c55;font-size:13px;line-height:1.6}
+.storage-meter span:first-child {font-weight:650}
+.storage-meter progress {accent-color:#27705c;width:clamp(86px,16vw,210px);height:11px}
+.storage-meter.near-limit {color:#a33828}
+.storage-meter.near-limit progress {accent-color:#a33828}
+.quota-editor {margin-top:12px;padding:10px 12px;background:#f3f8f5;border-radius:12px}
+.quota-editor .storage-meter {flex:1 1 360px}
+.quota-editor label {display:flex;align-items:center;gap:8px;margin:0}
+.quota-editor input {width:92px;margin:0;padding:7px}
 .member-row {border-top:1px solid #dae7e2;padding:14px 0;overflow-wrap:anywhere}
 .member-row .member-head,.member-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .member-actions button {padding:9px 15px;font-size:14px}
