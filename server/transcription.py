@@ -137,9 +137,10 @@ def status(d):
 
 def brief(d):
     data = status(d)
+    feedback = marks.read(d)
     return {"status": data["status"], "updated": data.get("updated"),
             "message": data.get("message", ""), "has_text": bool(data["turns"]),
-            "marks_version": marks.read(d)["version"],
+            "marks_version": feedback["version"], "topic": feedback.get("plan", {}).get("topic", ""),
             "minutes": minutes.status(d, data, brief=True)}
 
 

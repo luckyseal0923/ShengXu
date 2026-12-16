@@ -2,9 +2,12 @@
 const $ = id => document.getElementById(id);
 let recorder = null, active = null, sequence = 0, writes = Promise.resolve(), draining = false, drainTask = null, started = 0, timer = null;
 
-const dbPromise = new Promise((resolve,reject) => { const r=indexedDB.open("shengxu",1); r.onupgradeneeded=()=>{r.result.createObjectStore("parts",{keyPath:"key"});r.result.createObjectStore("sessions",{keyPath:"id"})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error) });
-async function dbop(store, mode, operation) { const db=await dbPromise; return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode);let result;try{const r=operation(tx.objectStore(store));r.onsuccess=()=>result=r.result;r.onerror=()=>reject(r.error)}catch(e){reject(e)}tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}) }
-const put=(s,v)=>dbop(s,"readwrite",o=>o.put(v)); const all=s=>dbop(s,"readonly",o=>o.getAll()); const del=(s,k)=>dbop(s,"readwrite",o=>o.delete(k));
+let dbPromise, accountOwner="", accountUsername="";
+function openRecordingQueue(owner) {
+  return new Promise((resolve,reject) => { const r=indexedDB.open(owner==="shengxu" ? "shengxu" : "shengxu-"+owner,1); r.onupgradeneeded=()=>{r.result.createObjectStore("parts",{keyPath:"key"});r.result.createObjectStore("sessions",{keyPath:"id"})};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error) });
+}
+async function dbop(store, mode, operation, queue=dbPromise) { const db=await queue; return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode);let result;try{const r=operation(tx.objectStore(store));r.onsuccess=()=>result=r.result;r.onerror=()=>reject(r.error)}catch(e){reject(e)}tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}) }
+const put=(s,v,queue)=>dbop(s,"readwrite",o=>o.put(v),queue); const all=s=>dbop(s,"readonly",o=>o.getAll()); const del=(s,k)=>dbop(s,"readwrite",o=>o.delete(k));
 let signedIn = false, remembered = false, persistent = false, expiryTimer, epoch = 0;
 let lastCheck = 0, signingIn = false;
 let tabKey = "";
@@ -41,7 +44,7 @@ function updateModes() {
   $("pickFile").disabled = blocked;
   $("removeFile").disabled = !!sending;
   $("uploadFile").disabled = blocked || !selected;
-  if (!signedIn && !selected) fileMessage("請先在上方連線，再選擇錄音檔。");
+  if (!signedIn && !selected) fileMessage("請先登入，再選擇錄音檔。");
   else if (signedIn && !selected && !sending && !$("fileStatus").className) fileMessage("");
 }
 
@@ -166,7 +169,7 @@ $("uploadFile").onclick = async () => {
       if (plan) await putPlan(key,plan,0);
       resetPrePlan();
       fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
-    } catch { fileMessage("音檔已上傳，人數設定未儲存。請在逐字稿中編輯。","error"); }
+    } catch { fileMessage("音檔已上傳，會議資料未儲存。請在逐字稿中編輯。","error"); }
     try { await refresh(); }
     catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
   } catch (error) {
@@ -218,7 +221,6 @@ function resetLogin(text = "") {
   listVersion++;
   clearTimeout(listTimer);
   soundReady=false;
-  soundOptOut=false;
   clearSimulation();
   resetPrePlan();
   stopStreaming();
@@ -230,6 +232,9 @@ function resetLogin(text = "") {
   $("sharedStatus").hidden = true;
   $("sharedStatus").textContent = "";
   signedIn = remembered = persistent = false;
+  accountOwner=accountUsername="";
+  resetAccounts();
+  $("username").value="";
   clearTimeout(expiryTimer);
   saveTab("");
   $("signIn").hidden = false;
@@ -241,23 +246,24 @@ function resetLogin(text = "") {
   $("token").value = "";
   $("remember").checked = false;
   $("sessionMessage").textContent = text;
-  $("sessionInfo").textContent = "";
+  $("signedIn").open = false;
   $("driveConnect").textContent = "連接 Google Drive";
-  $("driveStatus").textContent = "連線後自動讀取備份狀態。";
+  $("driveStatus").textContent = "";
   $("driveOptions").open = false;
-  $("meetings").textContent = "連線後顯示紀錄";
+  $("meetings").textContent = "登入後顯示紀錄";
   controls();
 }
 
 async function api(path, options = {}) {
   const headers = new Headers(options.headers);
   headers.set("X-ShengXu-Session", tabKey || "device");
+  if (accountOwner) headers.set("X-ShengXu-Owner",accountOwner);
   const current = epoch;
   const r = await fetch(path, {...options, headers, credentials:"same-origin", cache:"no-store"});
   if (epoch !== current) throw Error("登入狀態已變更");
   if (!r.ok) {
     const info = await r.json().catch(() => ({}));
-    if (r.status === 401 && path.split("?")[0] !== "/api/session") {
+    if (r.status === 401 && !["/api/session","/api/login"].includes(path.split("?")[0])) {
       resetLogin("連線已過期，請重新登入。");
     }
     const error = Error(typeof info.detail === "string" ? info.detail : "請稍後再試（" + r.status + "）");
@@ -277,6 +283,14 @@ function watchExpiry(expires) {
 }
 
 async function enter(session) {
+  if (signedIn && accountOwner!==session.owner) {
+    resetLogin("其他分頁已切換帳號，請重新登入。");
+    return;
+  }
+  if (!session.owner || !session.username) throw Error("登入資料不完整，請重新整理。");
+  if (accountOwner!==session.owner) dbPromise=openRecordingQueue(session.owner);
+  accountOwner=session.owner;
+  accountUsername=session.username;
   signedIn = true;
   remembered = session.remembered;
   persistent = session.persistent === true;
@@ -287,21 +301,22 @@ async function enter(session) {
   $("signedIn").hidden = false;
   $("upgrade").open = false;
   $("upgrade").hidden = persistent || !deviceOption;
-  $("backup").hidden = false;
+  const admin=accountOwner==="shengxu";
+  $("backup").hidden = !admin;
+  $("register").hidden=true;
+  $("register").reset();
+  $("accountName").textContent=accountUsername;
+  $("accountPanel").hidden=!admin;
+  if (admin) void loadAccounts();
   $("sessionMessage").textContent = "";
-  $("sessionInfo").textContent = persistent ? "此瀏覽器已啟用永久登入"
-    : remembered ? "登入有效至 " + new Date(session.expires * 1000).toLocaleDateString("zh-TW")
-    : "僅限此分頁，最長 24 小時";
   $("logout").textContent = remembered ? "登出並忘記此裝置" : "登出";
   controls();
   watchExpiry(session.expires);
   if (!signedIn) return;
   const settings = speechSettings();
-  await Promise.all([driveStatus(), (async () => {
-    try { await drain(); } catch { message("暫存片段讀取失敗，請確認瀏覽器允許網站儲存資料。"); }
-    await settings;
-    if (signedIn) await refresh().catch(e => message("無法讀取錄音清單：" + e.message));
-  })()]);
+  try { await drain(); } catch { message("暫存片段讀取失敗，請確認瀏覽器允許網站儲存資料。"); }
+  await settings;
+  if (signedIn) await refresh().catch(e => message("無法讀取錄音清單：" + e.message));
 }
 
 async function restore() {
@@ -330,25 +345,27 @@ async function signIn(event) {
   signingIn = true;
   $("connect").disabled = true;
   controls();
-  $("sessionMessage").textContent = "正在連線…";
+  $("sessionMessage").textContent = "正在登入…";
   try {
-    const result = await (await api("/api/session?persistent=" + keep, {
-      method:"POST", headers:{Authorization:"Bearer " + input.value}
+    const username=upgrade ? accountUsername : $("username").value.trim();
+    const result = await (await api("/api/login?persistent=" + keep, {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({username,password:input.value})
     })).json();
     input.value = "";
     saveTab(result.tab);
     if (keep) {
       const status = await (await api("/api/session")).json();
-      if (!status.connected || !status.persistent) {
+      if (!status.connected || !status.persistent || status.owner!==result.owner) {
         resetLogin("瀏覽器未接受登入 Cookie。請允許 Cookie，或取消勾選後再登入。");
         return;
       }
-      notices?.postMessage("remembered");
+      notices?.postMessage({login:result.owner});
     }
     await enter(result);
   } catch (e) {
     input.value = "";
-    $("sessionMessage").textContent = (upgrade ? "未變更登入方式，" : "連線失敗，") + e.message;
+    $("sessionMessage").textContent = (upgrade ? "未變更登入方式，" : "登入失敗，") + e.message;
   }
   finally {
     signingIn = false;
@@ -367,7 +384,7 @@ $("logout").onclick = async () => {
   try {
     await api("/api/session", {method:"DELETE"});
     if (remembered) notices?.postMessage("forgot");
-    resetLogin("已登出。Google Drive 備份設定仍保留。");
+    resetLogin("已登出。");
   } catch {
     $("sessionMessage").textContent = "登出尚未完成，請確認網路後重試。";
     controls();
@@ -375,7 +392,8 @@ $("logout").onclick = async () => {
 };
 if (notices) notices.onmessage = event => {
   if (remembered && event.data === "forgot") resetLogin("此裝置已登出。");
-  if (event.data === "remembered" && !tabKey && !timer) void restore();
+  if (event.data?.login && signedIn && remembered && event.data.login!==accountOwner)
+    resetLogin("其他分頁已切換帳號，請重新登入。");
 };
 window.addEventListener("pageshow", event => {
   if (event.persisted && !timer) void restore();
@@ -398,11 +416,13 @@ async function drain() {
     await drainTask;
     return drain();
   }
+  const generation=epoch;
   draining = true;
   let changed = false, done;
   drainTask = new Promise(resolve => { done = resolve; });
   try {
     for (const part of (await all("parts")).sort((a,b) => a.index - b.index)) {
+      if (generation!==epoch) return;
       try {
         await api(`/api/meetings/${part.id}/parts/${part.index}?last=${!!part.last}`, {
           method:"PUT", body:part.blob
@@ -415,7 +435,9 @@ async function drain() {
       }
     }
     for (const session of await all("sessions")) {
+      if (generation!==epoch) return;
       if (!session.finished || (await all("parts")).some(p => p.id === session.id)) continue;
+      if (generation!==epoch) return;
       try {
         await api(`/api/meetings/${session.id}/finish`, {
           method:"POST", headers:{"Content-Type":"application/json"},
@@ -436,7 +458,10 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   const plan = preflightPlan();
   if (plan === false) return;
   const match=soundRequested();
-  if (match && !confirm(soundNotice+"\n即時錄音會暫存最近 3 分鐘音訊，並使用 Deepgram 雲端轉錄額度。\n請確認已取得與會者同意並符合機構規範。開始錄音？")) return;
+  const notices=[];
+  if (match) notices.push(soundNotice,"即時錄音會暫存最近 3 分鐘音訊，並使用 Deepgram 雲端轉錄額度。");
+  if ($("autoMinutes").checked && hasMeetingContext(plan)) notices.push("主題、議程、上次紀錄將與逐字稿一併送 Google Gemini 整理，會使用額度。");
+  if (notices.length && !confirm(notices.join("\n")+"\n請確認已取得與會者同意且無個資或機密。開始錄音？")) return;
   starting = true;
   const generation = epoch;
   controls();
@@ -449,10 +474,10 @@ $("start").onclick=async()=>{if(!signedIn || busy() || $("livePanel").hidden)ret
   const m = await (await api(`/api/meetings?transcribe=${automatic}&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
   active=m.id;
-  soundOptOut=false;
 
   $("autoSpeech").checked = $("autoMinutes").checked = false;
-  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType});recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data})).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType});await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
+  const recordingQueue=dbPromise;
+  sequence=0;recorder=new MediaRecorder(stream);await put("sessions",{id:active,finished:false,mime:recorder.mimeType},recordingQueue);recorder.ondataavailable=e=>{if(!e.data.size)return;const index=sequence++, id=active, last=recorder.state==="inactive";writes=writes.then(()=>put("parts",{key:id+":"+index,id,index,last,blob:e.data},recordingQueue)).then(()=>{void drain()}).catch(err=>{message("儲存失敗，請勿關閉頁面："+err.message);throw err})};recorder.onerror=e=>message("錄音發生錯誤，請檢查麥克風："+(e.error?.message||"未知原因"));recorder.onstop=async()=>{stopStreaming();stream.getTracks().forEach(t=>t.stop());clearInterval(timer);try{await writes;if(sequence===0)throw Error("沒有收到音訊片段");await put("sessions",{id:active,finished:true,expected:sequence,mime:recorder.mimeType},recordingQueue);await drain();await refresh()}catch(e){message("錄音尚未完成，請保留本頁並檢查："+e.message)}timer=null;controls();$("stop").disabled=true;$("badge").textContent="已停止"};recorder.start(300000);started=Date.now();clock();timer=setInterval(clock,1000);controls();$("badge").textContent="錄音中";$("start").disabled=true;$("stop").disabled=false;message("錄音中，請保持頁面開啟。每約 5 分鐘保存片段。");
   if (automatic) {
     void watchSpeech(m, false);
     void startStreaming(m, stream, audio);
@@ -471,11 +496,11 @@ function meetingRow(m) {
   badge.className = imported ? "badge import" : "badge";
   badge.textContent = practice ? (m.mode === "replay" ? "模擬 · 省額度" : "模擬 · 串流") : m.practice ? "練習音檔" : imported ? "上傳錄音檔" : "即時錄音";
   const title = document.createElement("strong");
-  title.textContent = imported ? m.filename : "會議錄音";
+  title.textContent = m.speech?.topic || (imported ? m.filename : "會議錄音");
   const info = document.createElement("div");
   const date = m.created_at ? new Date(m.created_at * 1000).toLocaleString("zh-TW") + " · " : "";
   const amount = imported ? fileSize(m.size) : Object.keys(m.parts).length + " 段";
-  info.textContent = date + amount + " · " + (m.state === "complete" ? "已完成" : practice ? (m.state === "stopped" ? "提前結束" : "模擬中或未結束") : "錄音中或待補傳");
+  info.textContent = (imported && m.speech?.topic ? m.filename+" · " : "") + date + amount + " · " + (m.state === "complete" ? "已完成" : practice ? (m.state === "stopped" ? "提前結束" : "模擬中或未結束") : "錄音中或待補傳");
   const id = document.createElement("div");
   id.textContent = m.id;
   row.append(badge, title, info, id);
@@ -505,6 +530,7 @@ function meetingRow(m) {
     finally { download.disabled = false; }
   };
   row.append(download);
+  if (accountOwner!=="shengxu") return row;
   const dr = document.createElement("div");
   const status = {uploaded:"已上傳", uploading:"上傳中", failed:"上傳失敗", not_connected:"尚未連接"};
   dr.textContent = "雲端備份：" + (status[m.drive?.status] || (m.practice ? "練習音檔不自動備份" : "待處理"));
@@ -556,17 +582,22 @@ $("refresh").onclick=()=>refresh().catch(e=>message(e.message));
 
 
 async function driveStatus() {
+  if (!signedIn || accountOwner!=="shengxu") return;
+  const version=epoch;
+  $("driveStatus").textContent = "正在讀取備份狀態…";
   try {
     const r = await (await api("/api/drive/status")).json();
-    if (!signedIn) return;
+    if (version!==epoch || !signedIn) return;
     $("driveStatus").textContent = r.connected ? "已連接 " + r.account + "，即時錄音和一般上傳會自動備份。模擬會議除外。"
       : (r.configured ? "尚未連接 Google Drive。" : "Google Drive 尚未完成系統設定。");
     $("driveConnect").textContent = r.connected ? "重新授權 Google Drive" : "連接 Google Drive";
-    $("driveOptions").open = !r.connected;
   } catch {
-    if (signedIn) $("driveStatus").textContent = "備份狀態讀取失敗，請稍後更新連線狀態。";
+    if (version===epoch && signedIn) $("driveStatus").textContent = "備份狀態讀取失敗，請稍後更新連線狀態。";
   }
 }
+$("driveOptions").ontoggle = () => {
+  if ($("driveOptions").open) void driveStatus();
+};
 $("driveRefresh").onclick = driveStatus;
 $("driveConnect").onclick = async () => {
   try {
@@ -604,7 +635,7 @@ async function speechSettings() {
     minutesReady = !!settings.gemini;
     soundReady=!!settings.voice_match;
     $("minutesHint").textContent = minutesReady
-      ? "勾選後會一併啟用轉錄。每約 5 分鐘將逐字稿、標記、校正和備註送 Google 更新重點，標記有變動時會重讀目前全稿，會後再核對整場。會使用額度，請先取得同意。"
+      ? "勾選後會一併啟用轉錄。每約 5 分鐘將逐字稿、會前參考資料、標記、校正和備註送 Google 更新重點，標記有變動時會重讀目前全稿，會後再核對整場。會使用額度，請先取得同意。"
       : "尚未設定 Gemini，可先保留逐字稿。";
     $("speechHint").textContent = speechReady
       ? "勾選後，即時將音訊送 Deepgram 辨識，連線中斷時改為分段轉錄，會後再送整場統一標記發言者。兩次都會用到額度。請先取得同意，勿傳病人資料。"
@@ -639,7 +670,7 @@ function speechRow(m, row) {
   if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
     view.className = "small";
-    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看講者設定與標記" :
+    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看會議資料與標記" :
       notesStatus && notesStatus !== "idle" ? "查看摘要與逐字稿" :
       (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生摘要" : "查看逐字稿");
     view.onclick = () => watchSpeech(m, true);
@@ -651,7 +682,7 @@ function speechRow(m, row) {
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並摘要" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
-      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
+      const purpose = summarize ? "完整音訊送 Deepgram 轉錄，再把逐字稿、會前參考資料及已對應的標記、校正、備註送 Google Gemini 摘要" : "完整音訊送 Deepgram 轉錄";
       if (!confirm("確認與會者同意將" + purpose + "？會使用額度，請勿傳送病人資料或機密內容。")) return;
       start.disabled = true;
       try {
@@ -704,6 +735,7 @@ async function watchSpeech(m, scroll) {
     }
     adoptMarks(data.marks);
     currentSpeech = data;
+    if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
     if (scroll) ($("notesPanel").hidden ? $("speechPanel") : $("notesPanel")).scrollIntoView({block:"start"});
     $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
@@ -766,9 +798,9 @@ function renderMinutes(result, meeting) {
   if (!minutesReady && !notes && !failed && !working) return;
   $("notesPanel").hidden = false;
   $("notesTitle").textContent = ready ? "會後摘要" : "會中暫定重點";
-  $("notesMeeting").textContent = $("speechTitle").textContent;
+  $("notesMeeting").textContent = (planOf().topic || $("speechTitle").textContent) + (planOf().attendees ? " · 出席 "+planOf().attendees+" 人" : "");
   $("makeNotes").hidden = !ready || !minutesReady || working || (!!notes && !stale);
-  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : stale ? "依標記更新摘要" : "用 Gemini 產生摘要";
+  $("makeNotes").textContent = failed ? "重試 Gemini 摘要" : stale ? "更新會議摘要" : "用 Gemini 產生摘要";
   const action = $("speechNotes");
   action.hidden = $("makeNotes").hidden && !notes && !working;
   action.textContent = !$("makeNotes").hidden ? $("makeNotes").textContent
@@ -776,7 +808,7 @@ function renderMinutes(result, meeting) {
   $("notesState").textContent = working
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
-    : stale ? (ready ? "已更新紀錄者標記，下方仍為舊版。請按「依標記更新摘要」。" : "新標記會納入下一次整理。")
+    : stale ? (ready ? "會議資料或標記已變更，下方仍為舊版。請按「更新會議摘要」。" : "新資料會納入下一次整理。")
     : notes ? (ready ? "點時間可核對原始發言。請確認內容後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
     : ready ? "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。"
     : currentSpeech.final ? "未辨識到語音，沒有送出摘要。"
@@ -858,7 +890,7 @@ $("speechNotes").onclick = () => {
 
 $("makeNotes").onclick = async () => {
   if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
-      !confirm("確認與會者同意後，將整場逐字稿、時間對應的標記、校正及備註送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
+      !confirm("確認與會者同意後，將整場逐字稿、會前參考資料、時間對應的標記、校正及備註送 Google Gemini 摘要。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;
   $("notesState").textContent = "正在送出 Gemini 摘要請求…";

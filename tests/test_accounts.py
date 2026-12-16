@@ -1,0 +1,141 @@
+from collections import deque
+import io
+import os
+from pathlib import Path
+import secrets
+import tempfile
+import unittest
+from unittest.mock import patch
+import wave
+
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from server.sessions import Sessions
+
+
+class Accounts(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(tmp)
+        token = secrets.token_urlsafe(24)
+        with patch.dict(os.environ,SHENGXU_DATA=tmp,SHENGXU_TOKEN=token):
+            from server import app
+        self.enterContext(patch.multiple(app, DATA=self.root, TOKEN=token,
+                                         sessions=Sessions(self.root,token), _attempts=deque()))
+        self.queue = self.enterContext(patch.object(app,"queue_drive_upload"))
+        self.app = app
+        self.admin, self.a, self.b = [self.browser() for _ in range(3)]
+        self.pw = secrets.token_urlsafe(23)
+        self.profile = dict(fullName="測試同仁",phone="02-12345678 分機 123",email="tester@example.org",
+                            jobTitle="教師",department="教學部",organization="測試機構")
+        self.admin.post("/api/login?persistent=true",json=dict(username="shengxu",password=token)).raise_for_status()
+
+    def browser(self):
+        return self.enterContext(TestClient(self.app.app,base_url="https://testserver",
+                                 headers={"X-ShengXu-Session":"device"}))
+
+    def register(self, client, name):
+        response = client.post("/api/register",json=dict(username=name,password=self.pw,**self.profile))
+        self.assertEqual(response.status_code,201)
+        self.assertEqual(response.json(),{"status":"pending"})
+        users = self.admin.get("/api/accounts").json()
+        self.assertNotIn(self.pw,str(users))
+        member = next(m for m in users if m["name"]==name)
+        self.assertEqual(member["profile"],self.profile)
+        return "/api/accounts/"+member["id"]
+
+    def login(self,client,name):
+        return client.post("/api/login?persistent=true",json=dict(username=name,password=self.pw))
+
+    def approved(self,client,name):
+        url = self.register(client,name)
+        self.admin.post(url+"/approve").raise_for_status()
+        self.login(client,name).raise_for_status()
+        return url
+
+    def test_contacts_required_and_private(self):
+        data = dict(username="teacher",password=self.pw,**self.profile)
+        for key in self.profile:
+            result=self.a.post("/api/register",json={**data,key:" "})
+            self.assertEqual(result.status_code,400)
+            self.assertNotIn(self.pw,result.text)
+        for key, value in (("phone","abc"),("email","test@"),("username","../bad"),("password","x")):
+            self.assertEqual(self.a.post("/api/register",json={**data,key:value}).status_code,400)
+        self.assertEqual(self.a.post("/api/register",headers={"Sec-Fetch-Site":"cross-site"},json=data).status_code,403)
+        self.assertEqual(self.a.post("/api/register",json={**data,"username":"ShengXu"}).status_code,409)
+        self.assertEqual(self.admin.get("/api/accounts").json(),[])
+
+    def test_pending_rejected_and_revoked_on_all_devices(self):
+        url = self.register(self.a,"alice")
+        self.assertEqual(self.admin.get("/api/accounts/pending").json(),{"count":1})
+        self.assertEqual(self.login(self.a,"alice").status_code,403)
+        self.assertEqual(self.a.get("/api/meetings").status_code,401)
+        self.assertEqual(self.a.post(url+"/approve").status_code,401)
+        self.admin.post(url+"/approve").raise_for_status()
+        self.assertEqual(self.admin.post(url+"/approve").status_code,409)
+        self.assertEqual(self.a.post("/api/login",json=dict(username="alice",password="wrong")).status_code,401)
+        self.login(self.a,"alice").raise_for_status()
+        self.login(self.b,"ALICE").raise_for_status()
+        self.assertNotIn(self.pw.encode(),self.app.sessions.path.read_bytes())
+        self.assertEqual(self.a.get("/api/accounts").status_code,403)
+        self.assertEqual(self.a.post(url+"/disable").status_code,403)
+        self.assertEqual(self.a.get("/api/session").json()["username"],"alice")
+        self.assertEqual(self.a.get("/api/meetings",headers={"X-ShengXu-Owner":"shengxu"}).status_code,401)
+        self.admin.post(url+"/disable").raise_for_status()
+        for client in (self.a,self.b):
+            self.assertEqual(client.get("/api/meetings").status_code,401)
+            self.assertEqual(self.login(client,"alice").status_code,403)
+        self.admin.post(url+"/enable").raise_for_status()
+        self.assertEqual(self.a.get("/api/meetings").status_code,401)
+        self.login(self.a,"alice").raise_for_status()
+        rejected=self.register(self.b,"rejected")
+        self.admin.post(rejected+"/reject").raise_for_status()
+        self.assertEqual(self.login(self.b,"rejected").status_code,403)
+
+    def test_isolated_recordings_websockets_and_backups(self):
+        original=self.admin.post("/api/meetings").json()["id"]
+        self.approved(self.a,"alice")
+        self.approved(self.b,"bob")
+        self.assertEqual(self.a.get("/api/meetings").json(),[])
+        key=self.a.post("/api/meetings",json={"topic":"私人會議"}).json()["id"]
+        path="/api/meetings/"+key
+        self.a.put(path+"/parts/0",content=b"private").raise_for_status()
+        self.a.post(path+"/finish",json={"expected":1}).raise_for_status()
+        self.assertEqual(self.a.get(path+"/audio").content,b"private")
+        self.assertEqual(self.b.get("/api/meetings").json(),[])
+        self.assertEqual(self.a.get("/api/meetings/"+original).status_code,404)
+        self.assertEqual([m["id"] for m in self.admin.get("/api/meetings").json()],[original])
+        for suffix in ("","/audio","/transcription","/turn-audio/1?start=0&end=8000"):
+            for client in (self.b,self.admin):
+                self.assertEqual(client.get(path+suffix).status_code,404)
+        for method,suffix,body in [("PUT","/speaker-name",{"key":"v1","name":"匿名"}),
+                                   ("POST","/minutes",{}),("POST","/simulate",{"mode":"replay"}),
+                                   ("PUT","/speaker-plan?version=0",{"topic":"其他"})]:
+            self.assertEqual(self.b.request(method,path+suffix,json=body).status_code,404)
+        self.assertEqual(self.b.put(path+"/parts/0",content=b"edit").status_code,404)
+        self.assertEqual(self.a.get("/api/drive/status").status_code,403)
+        self.assertEqual(self.a.post("/api/drive/connect").status_code,403)
+        self.assertEqual(self.a.post(path+"/drive-upload").status_code,403)
+        with patch.object(self.app.voice_model,"PATH",Path(__file__)), patch.object(self.app.transcription,"configured",return_value=True):
+            for suffix in ("/live","/voice-match"):
+                with self.assertRaises(WebSocketDisconnect):
+                    with self.b.websocket_connect(path+suffix,headers={"Origin":"https://testserver"}) as ws:
+                        ws.send_text("device")
+                        ws.receive_json()
+        self.queue.assert_not_called()
+
+    def test_upload_same_id_stays_separate(self):
+        self.approved(self.a,"alice")
+        self.approved(self.b,"bob")
+        key=secrets.token_hex(16)
+        for client,size in [(self.a,4000),(self.b,5000)]:
+            buf=io.BytesIO()
+            with wave.open(buf,"wb") as f:
+                f.setparams((1,2,8000,0,"NONE","NONE"))
+                f.writeframes(bytes(size))
+            client.put("/api/uploads/"+key,params=dict(offset=0,size=len(buf.getvalue())),
+                       content=buf.getvalue(),headers={"X-ShengXu-Filename":"example.wav"}).raise_for_status()
+            self.assertEqual(client.get("/api/meetings/"+key+"/audio").content,buf.getvalue())
+        self.assertNotEqual(self.a.get("/api/meetings/"+key+"/audio").content,self.b.get("/api/meetings/"+key+"/audio").content)
+        self.queue.assert_not_called()

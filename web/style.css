@@ -16,18 +16,54 @@ footer {color:#546f68}
 }
 
 [hidden], #sessionMessage:empty {display:none !important}
-.access h2, .backup h2 {margin:0}
+.access h2 {margin:0}
 .access .hint, .backup .hint {color:#4b6861; margin:6px 0 0}
 .remember {display:flex; align-items:center; gap:10px; font-size:15px; margin:14px 0 0; min-height:32px; cursor:pointer}
 .remember input {margin:0; padding:0; width:20px; height:20px; accent-color:#276b58}
 #token, #confirmToken {font-size:16px}
 #connect {width:100%; margin-top:15px}
 #sessionMessage {color:#834131}
-.session {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px}
-.session h2 {display:flex; align-items:center; gap:8px; margin:0 0 4px}
-.session h2::before {content:""; width:9px; height:9px; background:#277858; border-radius:50%}
-#sessionInfo, #driveStatus {font-size:14px; color:#41625c; overflow-wrap:anywhere}
-#logout {padding:10px 14px; font-size:14px}
+#driveStatus {font-size:14px;color:#41625c;overflow-wrap:anywhere}
+.access {max-width:500px;margin-inline:auto}
+.access:has(#register:not([hidden])) {max-width:790px}
+.access:has(#signIn[hidden]):has(#register[hidden]):has(#sessionMessage:empty),
+main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
+.access input,#confirmToken {font-size:16px}
+.registration {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 16px}
+.registration label {margin:10px 0 4px}
+.registration input {font-weight:400}
+.login-fields {border-top:1px solid #dae7e2;margin-top:14px;padding-top:6px}
+#register .row {margin-top:16px}
+#register a {color:#216751}
+#accountName {display:block;overflow-wrap:anywhere;margin-bottom:12px}
+#accountPanel {padding:14px 20px}
+#accountPanel summary {font-weight:650;color:#245c53;cursor:pointer;padding-block:4px}
+#accountPanel .top {gap:10px}
+#reloadAccounts {flex:none}
+#reviewInfo {font-size:14px;color:#954520}
+.member-row {border-top:1px solid #dae7e2;padding:14px 0;overflow-wrap:anywhere}
+.member-row .member-head,.member-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.member-actions button {padding:9px 15px;font-size:14px}
+.member-row dl {display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:6px 16px;font-size:14px}
+.member-row dd {margin:0}
+.member-row dt {color:#526f68}
+@media(max-width:640px) {
+  .registration {grid-template-columns:minmax(0,1fr)}
+  .member-row dl {grid-template-columns:auto minmax(0,1fr)}
+  #accountPanel .top {flex-wrap:wrap}
+}
+#signedIn {margin-left:auto;position:relative;flex:none;z-index:15}
+#signedIn > summary {color:#245c53;cursor:pointer;font-size:14px;font-weight:600;padding:8px 4px}
+.device-tools {position:absolute;right:0;top:100%;width:min(320px,calc(100vw - 40px));padding:14px;
+  border-radius:14px;border:1px solid #dce9e2;background:white;box-shadow:0 8px 28px #153d3029;
+  max-height:75dvh;overflow:auto}
+.device-tools #upgrade, .device-tools .backup {margin-bottom:14px}
+#logout {padding:10px 14px;font-size:14px;width:100%}
+@media(max-width:540px) {
+  .site-intro {position:relative}
+  .site-intro h1 {padding-right:96px}
+  #signedIn {position:absolute;right:0;top:0}
+}
 #driveOptions summary, #upgrade summary {color:#205b50; padding:12px 0 2px; font-size:14px; cursor:pointer; font-weight:600}
 #driveOptions[open] summary {padding-bottom:12px}
 #driveRefresh {margin-top:8px}
@@ -168,6 +204,18 @@ footer {color:#546f68}
 .voice-selects label,.voice-selects input {flex:1;min-width:110px;margin:4px 0}
 .voice-selects select,.voice-selects input,.voice-plan textarea {font-size:16px;max-width:100%}
 .voice-selects select {width:100%;border-radius:9px;border:1px solid #c8ddd5;background:white;color:#234841;padding:9px;margin-top:5px}
+.plan-note {display:inline-block;margin-left:12px;padding:5px 10px;border-radius:8px;
+  color:#a33129;background:#fff1ed;font-size:14px;line-height:1.5;font-weight:650;vertical-align:middle}
+@media(max-width:650px) {.plan-note {display:block;margin:7px 0 0}}
+#preFields,#currentFields {padding:0 0 8px}
+.meeting-basics,.meeting-refs {display:grid;gap:12px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.meeting-basics {grid-template-columns:minmax(120px,22%) minmax(0,1fr)}
+.meeting-basics label,.meeting-refs label {min-width:0;margin:6px 0 10px}
+.meeting-basics input,.meeting-refs textarea {font-size:16px;font-weight:400}
+.meeting-refs textarea {resize:vertical;line-height:1.5}
+@media(max-width:560px) {
+  .meeting-basics,.meeting-refs {grid-template-columns:minmax(0,1fr);gap:0}
+}
 .voice-plan .hint {margin:4px 0;color:#49665e}
 .voice-count {font-size:14px;font-weight:650;line-height:1.75;color:#245c53}
 #voiceBox {border-block:1px solid #dfebe5;padding:10px 0;margin-bottom:10px}
@@ -242,7 +290,8 @@ footer {color:#546f68}
 @media(pointer:coarse) {.inline-btn {min-height:44px;min-width:40px}}
 
 #soundSetup,#soundPanel {background:#f0f6f3;border-radius:12px;padding:12px;margin:10px 0 14px}
-#soundSetup label {margin:0;flex-wrap:wrap}
+#soundSetup strong {font-size:14px}
+#soundBadge {margin-left:4px;padding:4px 8px;background:#dfede7}
 #soundSetup .hint,#soundPanel .hint {margin:5px 0 0;color:#42635a}
 #soundPanel strong {font-size:14px}
 .sound-result {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px;color:#216751;font-size:13px}

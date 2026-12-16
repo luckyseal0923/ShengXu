@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-names2"></head><body><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261216-brief1"></head><body><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -11,30 +11,71 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
   </div>
+  <details id="signedIn" hidden>
+    <summary>帳號設定</summary>
+    <div class="device-tools">
+      <strong id="accountName"></strong>
+      <details id="upgrade" hidden>
+        <summary>改為永久登入</summary>
+        <form id="keepSignedIn" autocomplete="off" method="post">
+          <p class="hint">請再輸入密碼確認。僅限私人裝置。</p>
+          <label>確認密碼<input id="confirmToken" type="password" autocomplete="current-password" required></label>
+          <button id="keep" type="submit" class="secondary">永久登入此裝置</button>
+        </form>
+      </details>
+      <div class="backup" id="backup" hidden>
+        <details id="driveOptions">
+          <summary>Google Drive 備份</summary>
+          <p id="driveStatus" class="hint" role="status"></p>
+          <p class="drive-notice">聲緒會核對你的 Google 電子郵件地址，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
+          <button id="driveConnect" class="secondary" disabled>連接 Google Drive</button>
+          <button id="driveRefresh" class="small" disabled>更新連線狀態</button>
+          <p class="hint">連接後會自動備份即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
+        </details>
+      </div>
+      <button type="button" class="small" id="logout">登出</button>
+    </div>
+  </details>
 </header>
 <section class="card access">
-  <form id="signIn" autocomplete="off" method="post" hidden>
-    <h2>連線設定</h2>
-    <label>存取密碼<input id="token" type="password" autocomplete="off" required placeholder="輸入聲緒存取密碼"></label>
+  <form id="signIn" method="post" hidden>
+    <h2>登入聲緒</h2>
+    <label>帳號<input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="40" placeholder="輸入帳號"></label>
+    <label>密碼<input id="token" type="password" autocomplete="current-password" required placeholder="輸入密碼"></label>
     <label class="remember"><input type="checkbox" id="remember" aria-describedby="rememberHint">永久登入此裝置</label>
-    <p class="hint" id="rememberHint">只在私人裝置勾選。使用這個瀏覽器的人都能開啟全部錄音。清除網站資料後需重新登入。</p>
-    <button id="connect" type="submit" disabled>連線並讀取紀錄</button>
+    <p class="hint" id="rememberHint">僅限私人裝置。共用電腦請勿勾選，使用後請登出。</p>
+    <button id="connect" type="submit" disabled>登入</button>
+    <button id="showRegister" type="button" class="secondary">申請帳號</button>
   </form>
-  <div class="session" id="signedIn" hidden>
-    <div><h2>已連線至聲緒</h2><span id="sessionInfo"></span></div>
-    <button type="button" class="small" id="logout">登出</button>
-  </div>
-  <details id="upgrade" hidden>
-    <summary>改為永久登入</summary>
-    <form id="keepSignedIn" autocomplete="off" method="post">
-      <p class="hint">請再輸入一次密碼確認。僅限私人裝置，啟用後這個瀏覽器能開啟全部錄音。</p>
-      <label>確認存取密碼<input id="confirmToken" type="password" autocomplete="off" required placeholder="輸入聲緒存取密碼"></label>
-      <button id="keep" type="submit" class="secondary">永久登入此裝置</button>
-    </form>
-  </details>
+  <form id="register" method="post" hidden>
+    <h2>申請聲緒帳號</h2>
+    <p class="hint">以下皆為必填。聯絡資料供管理者核對身分與聯繫，審核通過後才能登入。請勿填寫病人資料。</p>
+    <div class="registration">
+      <label>姓名<input name="fullName" required maxlength="60" autocomplete="name"></label>
+      <label>電話<input type="tel" name="phone" required maxlength="32" autocomplete="tel" placeholder="可包含區碼與分機"></label>
+      <label>Email<input type="email" name="email" required maxlength="254" autocomplete="email"></label>
+      <label>職稱<input name="jobTitle" required maxlength="80" autocomplete="organization-title"></label>
+      <label>服務機構<input name="organization" required maxlength="120" autocomplete="organization" placeholder="例如 ○○醫院"></label>
+      <label>服務單位<input name="department" required maxlength="120" placeholder="例如 教學部"></label>
+    </div>
+    <div class="registration login-fields">
+      <label>帳號<input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="40" placeholder="3–40 個英數字，可含 . _ -"></label>
+      <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="15" maxlength="256" placeholder="至少 15 個字元"></label>
+      <label>再次輸入密碼<input type="password" name="repeat" autocomplete="new-password" required maxlength="256"></label>
+    </div>
+    <p class="hint">送出前請閱讀<a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>。請自行保管密碼，管理者無法查看。</p>
+    <div class="row"><button id="backLogin" class="small" type="button">返回登入</button><button id="sendApplication" type="submit">送出申請</button></div>
+  </form>
   <p role="status" class="hint" id="sessionMessage">正在讀取登入狀態…</p>
   <noscript>請啟用 JavaScript 後再使用聲緒。</noscript>
 </section>
+<details class="card" id="accountPanel" hidden>
+  <summary>帳號管理 <span class="badge" id="pendingCount"></span></summary>
+  <div class="top"><p class="hint">請先核實申請人的身分及聯絡方式。核准後可使用平台的雲端額度，僅能查看自己的會議。審核結果需另行通知。</p>
+    <button class="small" id="reloadAccounts" type="button">重新整理名單</button></div>
+  <p id="reviewInfo" role="status"></p>
+  <div id="accountRows"></div>
+</details>
 <section class="card capture" aria-label="新增錄音">
   <div class="modes" role="group" aria-label="選擇錄音來源">
     <button type="button" id="liveMode" aria-controls="livePanel" aria-pressed="true">
@@ -51,12 +92,12 @@
     </button>
   </div>
   <details class="voice-plan" id="prePlan">
-    <summary>出席與發言設定（選填）</summary>
+    <summary>會議前資料設定<span class="plan-note">非必填，提供這些資料有助於提升會議紀錄的完整性。</span></summary>
     <div id="preFields"></div>
   </details>
   <div id="soundSetup">
-    <label class="remember"><input type="checkbox" id="soundOpt" disabled aria-describedby="soundInfo">本場聲音比對 <span class="badge">試用</span></label>
-    <p class="hint" id="soundInfo">登入後可查看聲音比對設定。</p>
+    <strong>本場聲音比對</strong> <span class="badge" id="soundBadge">自動啟用</span>
+    <p class="hint" id="soundInfo">即時轉錄和模擬會議預設啟用，會中可停用。</p>
   </div>
   <div id="livePanel">
     <div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div>
@@ -96,7 +137,7 @@
     </div>
     <p id="fileStatus" role="status"></p>
     <button type="button" id="uploadFile" disabled>開始上傳</button>
-    <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。已連接 Google Drive 時會自動備份。請勿上傳病人資料或未經授權的錄音。</p>
+    <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。僅管理帳號已連接 Google Drive 時會自動備份。請勿上傳病人資料或未經授權的錄音。</p>
   </div>
   <div id="simPanel" hidden>
     <div class="top"><h2>模擬即時會議</h2><span class="badge">不用麥克風</span></div>
@@ -149,18 +190,7 @@
   </div>
   <p class="hint" id="sharedStatus" role="status" hidden></p>
 </section>
-<section class="card backup" id="backup" hidden>
-  <h2>Google Drive 備份</h2>
-  <p id="driveStatus" class="hint" role="status">連線後自動讀取備份狀態。</p>
-  <details id="driveOptions">
-    <summary>管理 Google Drive 連線</summary>
-    <p class="drive-notice">聲緒會核對你的 Google 電子郵件地址，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
-    <button id="driveConnect" class="secondary" disabled>連接 Google Drive</button>
-    <button id="driveRefresh" class="small" disabled>更新連線狀態</button>
-    <p class="hint">連接後會自動備份即時錄音與一般上傳，伺服器仍保留原檔。模擬紀錄與練習音檔不自動備份。登出聲緒後，備份設定仍會保留。</p>
-  </details>
-</section>
-<section class="card"><div class="top"><h2>錄音清單</h2><button disabled id="refresh" class="small">重新整理</button></div><div id="meetings" class="hint">連線後顯示紀錄</div></section>
+<section class="card"><div class="top"><h2>錄音清單</h2><button disabled id="refresh" class="small">重新整理</button></div><div id="meetings" class="hint">登入後顯示紀錄</div></section>
 <section class="card" id="notesPanel" hidden aria-labelledby="notesTitle">
   <div class="top"><h2 id="notesTitle">會議摘要</h2><span class="badge">Gemini</span></div>
   <p id="notesMeeting" class="hint"></p>
@@ -191,7 +221,7 @@
     </details>
     <p id="voiceWarning" class="mark-warn" hidden></p>
     <details class="voice-plan" id="currentPlan">
-      <summary>編輯人數與角色</summary>
+      <summary>編輯會議資料</summary>
       <div id="currentFields"></div>
       <button type="button" class="small" id="updatePlan">儲存設定</button>
       <span id="planMessage" class="hint" role="status"></span>
@@ -279,4 +309,4 @@
   </aside>
 </section>
 <footer>聲緒 ShengXu · 語音會議紀錄</footer>
-</main><script src="/static/app.js?v=20261216-names2"></script><script src="/static/turn-audio.js?v=20261216-names2"></script><script src="/static/live.js?v=20261216-names2"></script><script src="/static/speakers.js?v=20261216-names2"></script><script src="/static/inline.js?v=20261216-names2"></script><script src="/static/voice-match.js?v=20261216-names2"></script><script src="/static/speaker-panel.js?v=20261216-names2"></script><script src="/static/simulation.js?v=20261216-names2"></script></body></html>
+</main><script src="/static/app.js?v=20261216-brief1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261216-brief1"></script><script src="/static/speakers.js?v=20261216-brief1"></script><script src="/static/inline.js?v=20261216-brief1"></script><script src="/static/voice-match.js?v=20261216-brief1"></script><script src="/static/speaker-panel.js?v=20261216-brief1"></script><script src="/static/accounts.js?v=20261216-brief1"></script><script src="/static/simulation.js?v=20261216-brief1"></script></body></html>

@@ -9,13 +9,19 @@ Tag = Literal["重點", "忽略", "略過", "待決議", "已決議", "待辦", 
 
 
 class Plan(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     attendees: int | None = Field(default=None, ge=1, le=100000)
+    topic: str = Field(default="", max_length=120)
+    agenda: str = Field(default="", max_length=8000)
+    previous_minutes: str = Field(default="", max_length=8000)
+    # Keep legacy inputs and the internal roles used for speaker corrections.
     expected: int | None = Field(default=None, ge=1, le=100000)
     roles: list[str] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def validate_plan(self):
-        self.roles = [s.strip() for s in self.roles]
+        if not self.topic.isprintable() or any("\x00" in v for v in (self.agenda,self.previous_minutes)):
+            raise ValueError("請檢查會議主題與參考資料。")
         if (any(not r or len(r) > 40 or not r.isprintable() for r in self.roles)
                 or len(set(self.roles)) != len(self.roles)
                 or (self.expected and self.attendees and self.expected > self.attendees)):
@@ -89,12 +95,25 @@ def _save(d, data, *, keep_summary=False):
     return _write(d, data)
 
 
+def meeting_context(plan):
+    # Only these fields may be passed to Gemini, never attendance or speaker names.
+    return {label: plan[key] for key, label in (
+        ("topic", "會議主題"), ("agenda", "本次議程"), ("previous_minutes", "上次會議紀錄")
+    ) if plan.get(key)}
+
+
 def set_plan(d, plan, version=0):
     with _guard:
         data = read(d)
         if data["version"] != version:
             raise ValueError("紀錄已更新，請重新讀取。")
-        old = data.get("plan", {}).get("roles", [])
+        before = data.get("plan", {})
+        # Editing meeting details must not remove manually created speakers.
+        changes = plan.model_dump(exclude_unset=True)
+        if "expected" not in changes:
+            changes["expected"] = None
+        plan = Plan(**{**before, **changes})
+        old = before.get("roles", [])
         for check in data.get("voice_checks", {}).values():
             key = check["who"]
             if key.startswith("r"):
@@ -109,7 +128,7 @@ def set_plan(d, plan, version=0):
                         if i >= len(plan.roles) or plan.roles[i] != old[i]:
                             raise ValueError("已指定的角色不可直接調換或刪除，請保留原順序或先移除對應校正。")
         data["plan"] = plan.model_dump()
-        return _save(d, data, keep_summary=True)
+        return _save(d, data, keep_summary=meeting_context(before) == meeting_context(data["plan"]))
 
 
 def change(d, key, mark=None, *, revision=None, new_role=None):

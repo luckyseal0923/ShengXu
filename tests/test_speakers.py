@@ -98,6 +98,54 @@ class Speakers(unittest.TestCase):
         self.client.post(self.base+"/marks",json={**entry,"tag":"忽略","id":"b"*32}).raise_for_status()
         self.assertEqual([m["tag"] for m in self.data()["marks"]["items"]],["忽略"])
 
+    def test_meeting_background_is_optional_and_keeps_manual_speakers(self):
+        role = self.edit([2],"new").json()["marks"]["plan"]["roles"][-1]
+        details = dict(topic=" 教學會議 ",attendees=6,agenda="預算\n次期規劃",previous_minutes="未結案事項")
+        response = self.client.put(self.base+"/speaker-plan?version=2",json=details)
+        response.raise_for_status()
+        plan = self.data()["marks"]["plan"]
+        self.assertEqual(plan["topic"],"教學會議")
+        self.assertEqual(plan["roles"][-1],role)
+        self.assertEqual(self.data()["voices"]["1"][0]["who"],"r3")
+        self.edit([4],"new").raise_for_status()
+        self.assertEqual(self.data()["marks"]["plan"]["agenda"],details["agenda"])
+        listing = self.client.get("/api/meetings").json()
+        self.assertEqual(listing[0]["speech"]["topic"],"教學會議")
+        self.assertNotIn("未結案事項",str(listing))
+        self.assertNotIn("次期規劃",str(listing))
+        self.assertEqual(self.client.post("/api/meetings",json={"agenda":"甲"*8001}).status_code,422)
+        self.assertEqual(self.client.post("/api/meetings",json={"topic":"甲"*121}).status_code,422)
+        self.assertEqual(self.client.post("/api/meetings",json={}).status_code,200)
+        self.post.assert_not_called()
+
+    def test_reference_material_is_separate_from_evidence_and_refreshes_summary(self):
+        details = dict(attendees=735,topic="教學工作會議",agenda="場地",previous_minutes="上次決議由秘書於下週五處理")
+        self.client.put(self.base+"/speaker-plan?version=1",json=details).raise_for_status()
+        response = self.post.return_value.__enter__.return_value
+        response.status_code = 200
+        notes = dict(overview="測試",discussion=[],decisions=[],questions=[],
+                     actions=[dict(text="待追蹤",owner="秘書",due="下週五",refs=[4])])
+        response.json.return_value={"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":json.dumps(notes)}]}}]}
+        for final in (False,True):
+            self.speech.update(final=final)
+            transcription.save(self.d,self.speech)
+            minutes.enqueue(self.d,self.speech)
+            minutes._pool.submit(lambda:None).result(5)
+            raw=self.post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+            source=json.loads(raw)
+            context=source.pop("會前參考")
+            self.assertEqual(context,{"會議主題":details["topic"],"本次議程":"場地","上次會議紀錄":details["previous_minutes"]})
+            self.assertNotIn("上次決議",str(source))
+            for private in ["人名保密","旁聽者","735"]:
+                self.assertNotIn(private,raw)
+            action=self.data()["minutes"]["notes"]["actions"][0]
+            self.assertEqual((action["owner"],action["due"]),("待確認","待確認"))
+        self.client.put(self.base+"/speaker-plan?version=2",json={"attendees":7}).raise_for_status()
+        self.assertFalse(self.data()["minutes"]["stale"])
+        self.client.put(self.base+"/speaker-plan?version=3",json={"agenda":""}).raise_for_status()
+        self.assertTrue(self.data()["minutes"]["stale"])
+        self.assertEqual(self.post.call_count,2)
+
     def test_six_attending_three_speaking(self):
         data=self.data()
         self.assertIsNone(data["marks"]["plan"]["expected"])
@@ -207,7 +255,7 @@ class Speakers(unittest.TestCase):
         (self.d/"recording.original").write_bytes(b"fixture")
         transcription.save(self.d,{**self.speech,"final":True,"status":"complete"})
         original=self.d
-        result=self.client.post(self.base+"/simulate",json={"mode":"replay","plan":self.plan})
+        result=self.client.post(self.base+"/simulate",json={"mode":"replay","plan":{**self.plan,"topic":"模擬會議","agenda":"教學試辦"}})
         result.raise_for_status()
         meeting=result.json()["meeting"]
         self.base="/api/meetings/"+meeting["id"]
@@ -220,6 +268,8 @@ class Speakers(unittest.TestCase):
         self.assertTrue(data["final"])
         self.assertEqual(data["voices"]["1"][0]["who"],"r0")
         self.assertEqual(data["marks"]["plan"]["attendees"],6)
+        self.assertEqual(data["marks"]["plan"]["agenda"],"教學試辦")
+        self.assertFalse(marks.read(original)["plan"]["topic"])
         self.assertEqual(marks.read(original)["items"],[])
         self.post.assert_not_called()
 

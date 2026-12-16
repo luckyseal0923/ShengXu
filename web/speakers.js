@@ -1,50 +1,42 @@
 "use strict";
 
-// Attendance and the optional estimate never create or force speaker identities.
+// Meeting preparation is independent of speaker identity and the number of voices.
 function planFields(prefix) {
-  const box = $(prefix+"Fields");
-  const pair = element("div","","voice-selects");
-  for (const [key,title,hint] of [["Attendance","出席人數","選填"],["Expected","預計發言人數","自動判斷"]]) {
-    const label = element("label",title);
-    const input = document.createElement("input");
-    Object.assign(input,{id:prefix+key,type:"number",min:"1",max:"100000",placeholder:hint,inputMode:"numeric"});
-    label.append(input);
-    pair.append(label);
+  const box=$(prefix+"Fields");
+  const pair=element("div","","meeting-basics");
+  const refs=element("div","","meeting-refs");
+  function field(parent,key,label,props) {
+    const wrap=element("label",label);
+    const input=document.createElement(props.rows ? "textarea" : "input");
+    Object.assign(input,{id:prefix+key,autocomplete:"off",...props});
+    wrap.append(input);
+    parent.append(wrap);
   }
-  const roles = element("label","候選角色或代號（每行一位，不必列出所有出席者）");
-  const input = document.createElement("textarea");
-  Object.assign(input,{id:prefix+"Roles",rows:3,placeholder:"主持人\n教學組\n紀錄者"});
-  roles.append(input);
-  box.append(pair,element("p","例如 6 人出席、3 人發言。預計發言人數留空就不提醒差異。","hint"),
-    roles,element("p","名單供人工指定，不會自動配對聲音。請使用代號，勿填病人資料。","hint"));
+  field(pair,"Attendance","出席人數",{type:"number",min:"1",max:"100000",inputMode:"numeric",placeholder:"例如 6"});
+  field(pair,"Topic","會議（錄音）主題",{type:"text",maxLength:120,placeholder:"例如 教學小組工作會議"});
+  field(refs,"Agenda","本次議程",{rows:4,maxLength:8000,placeholder:"貼上本次要討論的議題，可每行一項"});
+  field(refs,"Previous","上次會議紀錄",{rows:4,maxLength:8000,placeholder:"貼上上次決議、未完成的待辦或追蹤事項"});
+  box.append(pair,refs,element("p","議程方便核對討論重點，上次紀錄有助追蹤待辦。兩欄可擇一或都填，各限 8,000 字。選用 Gemini 摘要時會一併傳送主題與參考文字，請先移除個資與機密。出席人數不影響講者辨識。","hint"));
 }
 planFields("pre");
 planFields("current");
 function readPlan(prefix) {
-  const num = key => {
-    const input = $(prefix+key);
-    if (!input.validity.valid) throw Error("請輸入正整數或留空。");
-    return input.value ? Number(input.value) : null;
-  };
-  const attendees = num("Attendance"), expected = num("Expected");
-  if (attendees && expected && expected > attendees) throw Error("預計發言人數不能大於出席人數。");
-  const roles = $(prefix+"Roles").value.split(/[\n、,，]/).map(s=>s.trim()).filter(Boolean);
-  // Keep the stored value of pre-upgrade roles when editing attendance.
-  if (prefix==="current") roles.forEach((role,i)=>{
-    const old=planOf().roles[i];
-    if (old && displayRole(old)===role) roles[i]=old;
-  });
-  if (roles.length>200 || new Set(roles).size!==roles.length || roles.some(r=>Array.from(r).length>40))
-    throw Error("角色請勿重複，每個稱呼最多 40 字，最多 200 位。");
-  return {attendees,expected,roles};
+  const count=$(prefix+"Attendance");
+  if (!count.validity.valid) throw Error("出席人數請填 1 至 100,000 的整數或留空。");
+  return {attendees:count.value ? Number(count.value) : null, topic:$(prefix+"Topic").value.trim(),
+    agenda:$(prefix+"Agenda").value.trim(), previous_minutes:$(prefix+"Previous").value.trim()};
+}
+function hasMeetingContext(plan) {
+  return !!(plan?.topic || plan?.agenda || plan?.previous_minutes);
 }
 function displayRole(role) {
   return role.replace(/^手動 ([A-Z]|\d+)$/,"發言者 $1");
 }
 function showPlan(prefix,plan={}) {
   $(prefix+"Attendance").value = plan.attendees || "";
-  $(prefix+"Expected").value = plan.expected || "";
-  $(prefix+"Roles").value = (plan.roles || []).map(displayRole).join("\n");
+  $(prefix+"Topic").value = plan.topic || "";
+  $(prefix+"Agenda").value = plan.agenda || "";
+  $(prefix+"Previous").value = plan.previous_minutes || "";
 }
 function resetPrePlan() {
   showPlan("pre");
@@ -53,7 +45,7 @@ function resetPrePlan() {
 function preflightPlan() {
   try {
     const plan = readPlan("pre");
-    return plan.attendees || plan.expected || plan.roles.length ? plan : null;
+    return plan.attendees || hasMeetingContext(plan) ? plan : null;
   } catch (err) {
     $("prePlan").open = true;
     alert(err.message);
@@ -198,7 +190,7 @@ function updateVoiceButtons() {
   $("saveVoice").disabled = $("addRole").disabled = voiceBusy;
 }
 function renderVoicePanel() {
-  const plan = planOf(), stamp = JSON.stringify(plan);
+  const plan = planOf(), stamp = JSON.stringify([plan.attendees,plan.topic,plan.agenda,plan.previous_minutes]);
   if (stamp !== planStamp) {
     showPlan("current",plan);
     planStamp = stamp;
@@ -207,14 +199,11 @@ function renderVoicePanel() {
   const {used,waiting} = directory;
   const counts = [];
   if (plan.attendees) counts.push("出席 "+plan.attendees+" 人");
-  if (plan.expected) counts.push("預計發言 "+plan.expected+" 人");
   const fragmented = currentSpeech.turns.some(t=>t.part);
   counts.push(fragmented ? "分段講者待整場核對" : "目前 "+used.size+" 個講者標籤");
   if (waiting.size) counts.push("聲音比對中…");
   $("voiceCount").textContent = counts.join("　·　");
   const warnings = [];
-  if (!waiting.size && !fragmented && plan.expected && currentSpeech.turns.length && used.size!==plan.expected)
-    warnings.push("目前有 "+used.size+" 個發言標籤，與預計人數不同。可稍後核對，不會自動拆分或合併。");
   if (currentSpeech.review?.length) warnings.push(currentSpeech.review.length+" 筆講者校正需核對，請展開紀錄者標記。");
   $("voiceWarning").hidden = !warnings.length;
   $("voiceWarning").textContent = warnings.join(" ");
@@ -253,7 +242,10 @@ async function setCurrentPlan(plan) {
 $("updatePlan").onclick = async()=>{
   $("planMessage").textContent = "";
   try {
-    if (await setCurrentPlan(readPlan("current"))) $("planMessage").textContent = "已儲存。";
+    if (await setCurrentPlan(readPlan("current"))) {
+      $("planMessage").textContent = "會議資料已儲存。";
+      void refresh().catch(()=>{});
+    }
   } catch (err) { $("planMessage").textContent=err.message; }
 };
 function closeVoiceEditor() {

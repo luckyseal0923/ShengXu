@@ -2,30 +2,21 @@
 
 // Only turn references travel over this socket. Audio stays in the existing
 // live relay or the original simulation file. No embeddings enter the browser.
-let soundReady=false, soundSession=null, soundOptOut=false;
+let soundReady=false, soundSession=null;
 function updateSoundOption() {
-  const option=$("soundOpt"), info=$("soundInfo"), live=!$("livePanel").hidden;
-  const available=signedIn && soundReady && (!live || speechReady);
-  $("soundSetup").hidden=!$("filePanel").hidden || busy();
-  option.disabled=!available || busy() || signingIn;
-  option.checked=available && !soundOptOut;
-  if (!signedIn) info.textContent="登入後可查看聲音比對設定。";
-  else if (!soundReady) info.textContent="聲音模型尚未就緒。一般講者校正仍可使用。";
-  else if (live && !speechReady) info.textContent="即時錄音需要先設定 Deepgram 才能比對。已有逐字稿的模擬仍可使用。";
-  else if (!option.checked) info.textContent="這場不會擷取聲音樣本，仍可手動校正講者。";
-  else info.textContent=(live && !$("autoSpeech").checked ? "只錄音不比對，勾選下方「即時轉錄這場會議」後才會啟用。" : "")+
-    "新聲音先和本場已確認的樣本比對。每人滿 3 段有效樣本後，自動校正高相似發言，其他相似建議集中到「待核對講者」。會中可改為只提示。請先取得與會者同意，會後清除聲音特徵。";
+  const live=!$("livePanel").hidden;
+  $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy();
+  $("soundBadge").textContent=!soundReady || (live && !speechReady) ? "暫不可用" :
+    live && !$("autoSpeech").checked ? "隨即時轉錄啟用" : "自動啟用";
+  $("soundInfo").textContent=!soundReady ? "聲音模型尚未就緒，仍可手動校正講者。" :
+    live && !speechReady ? "即時轉錄尚未設定。已有逐字稿的模擬仍可比對。" :
+    (live && !$("autoSpeech").checked ? "只錄音時不比對。" : "")+
+    "手動校正後自動取樣，每位講者滿 3 段有效樣本後會自動校正高相似發言。請先取得同意，會中可停用並清除樣本。";
 }
-$("soundOpt").onchange=()=>{
-  soundOptOut=!$("soundOpt").checked;
-  updateSoundOption();
-};
-// Capture the choice before controls are disabled or an upload starts.
-// Never opt a recording into paid transcription just to enable matching.
+// Matching follows the selected mode. It must never enable a paid service.
 function soundRequested() {
-  const option=$("soundOpt");
-  return option.checked && !option.disabled && !$("soundSetup").hidden &&
-    (!$("simPanel").hidden || (!$("livePanel").hidden && $("autoSpeech").checked));
+  return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
+    (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && $("autoSpeech").checked));
 }
 const soundNotice="本場聲音比對已開啟。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
 function soundStatus(text) {

@@ -1,12 +1,13 @@
 import asyncio
 import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
+from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
 from server import voice_model, voice_match, speaker_names
 from starlette.concurrency import run_in_threadpool
-from server.sessions import COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
+from server.sessions import ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -52,9 +53,30 @@ def browser_key(request):
 
 def auth(request):
     if "authorization" in request.headers:
-        return check_password(request)  # Existing clients can still use Bearer.
-    if not request.headers.get("x-shengxu-session") or sessions.lookup(*browser_key(request)) is None:
-        raise HTTPException(401, "連線已過期，請重新輸入存取密碼")
+        check_password(request)  # Existing Bearer integrations are administrative.
+        return ADMIN
+    if not request.headers.get("x-shengxu-session"):
+        raise HTTPException(401, "請先登入。")
+    identity = sessions.identity(*browser_key(request))
+    if not identity or request.headers.get("x-shengxu-owner",identity[0]) != identity[0]:
+        raise HTTPException(401, "登入狀態已變更，請重新登入。")
+    return identity[0]
+
+
+def require_admin(request):
+    if auth(request) != ADMIN:
+        raise HTTPException(403, "僅限管理者操作。")
+
+
+def recording_root(owner):
+    # Existing flat recordings stay in place. New accounts use opaque, server-created IDs.
+    if owner == ADMIN:
+        return DATA
+    if not re.fullmatch("[0-9a-f]{32}", owner):
+        raise HTTPException(403, "無效的帳號。")
+    base = DATA / ".members" / owner
+    base.mkdir(parents=True, exist_ok=True)
+    return base
 
 
 def forget_session(request):
@@ -79,8 +101,120 @@ def session_info(device, expires):
             "persistent": persistent, "expires": None if persistent else expires}
 
 
+# Bound the hash work and registration volume on this single-process service.
+_attempts = deque()
+_attempt_lock = threading.Lock()
+
+
+def throttle(request, action):
+    now = time.monotonic()
+    peer = request.client.host if request.client else ""
+    with _attempt_lock:
+        while _attempts and _attempts[0][0] < now-60:
+            _attempts.popleft()
+        recent = [ip for _,kind,ip in _attempts if kind == action]
+        if len(recent) >= 180 or recent.count(peer) >= (12 if action == "register" else 40):
+            raise HTTPException(429, "嘗試次數過多，請稍後再試。")
+        _attempts.append((now,action,peer))
+
+
+async def account_input(request, action):
+    browser_key(request)
+    throttle(request,action)
+    # Do not echo submitted credentials or contact data in validation errors.
+    try:
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 8192:
+                raise ValueError
+            body.extend(chunk)
+        data = json.loads(body.decode("utf-8"))
+        if not isinstance(data,dict) or not all(isinstance(v,str) for v in data.values()):
+            raise ValueError
+        if not data.get("username") or not data.get("password"):
+            raise ValueError
+        for v in data.values():
+            v.encode()
+        return data
+    except (ValueError, TypeError, RecursionError):
+        raise HTTPException(400,"請確認帳號、密碼及欄位格式。") from None
+
+
+@app.post("/api/register",status_code=201)
+async def register(request: Incoming):
+    data = await account_input(request,"register")
+    profile = {}
+    for field,label,limit in (("fullName","姓名",60), ("phone","電話",32), ("email","Email",254),
+                              ("jobTitle","職稱",80), ("department","服務單位",120), ("organization","服務機構",120)):
+        value = data.get(field,"").strip()
+        if not value or not value.isprintable() or len(value)>limit:
+            raise HTTPException(400,f"請填寫{label}，最多 {limit} 字。")
+        profile[field] = value
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+",profile["email"]):
+        raise HTTPException(400,"請確認 Email 格式。")
+    phone = profile["phone"]
+    if not re.fullmatch(r"[+0-9 #()分機xX.-]+",phone) or not 7 <= sum(c.isdigit() for c in phone) <= 20:
+        raise HTTPException(400,"請填寫可聯絡的電話，可包含區碼與分機。")
+    try:
+        created = await run_in_threadpool(sessions.register,data["username"],data["password"],profile)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from None
+    if not created:
+        raise HTTPException(409,"此帳號無法使用，請更換帳號或聯絡管理者。")
+    return {"status":"pending"}
+
+
+@app.post("/api/login")
+async def account_login(request: Incoming, response: Response, persistent: bool = False):
+    data = await account_input(request,"login")
+    try:
+        account = await run_in_threadpool(sessions.authenticate,data["username"],data["password"])
+    except ValueError:
+        account = None
+    except PermissionError as exc:
+        raise HTTPException(403,str(exc)) from None
+    if not account:
+        raise HTTPException(401,"帳號或密碼不正確。")
+    owner,username = account
+    try:
+        value, expires = sessions.issue(persistent, persistent=persistent, owner=owner)
+    except ValueError:
+        raise HTTPException(403,"此帳號已停用。") from None
+    if not forget_session(request):
+        sessions.lookup(request.cookies.get(COOKIE), True, revoke=True)
+    if persistent:
+        set_device_cookie(response,value,COOKIE_SECONDS)
+    else:
+        clear_cookie(response)
+    return {**session_info(persistent,expires),"tab":None if persistent else value,
+            "owner":owner,"username":username}
+
+
+@app.get("/api/accounts/pending")
+def pending_accounts(request: Incoming):
+    require_admin(request)
+    return {"count":sessions.pending_count()}
+
+
+@app.get("/api/accounts")
+def accounts(request: Incoming):
+    require_admin(request)
+    return sessions.members()
+
+
+@app.post("/api/accounts/{uid}/{action}")
+def review_account(uid:str, action:str, request: Incoming):
+    require_admin(request)
+    try:
+        sessions.review(uid, action)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+    return {"ok":True}
+
+
 @app.post("/api/session")
 def sign_in(request: Incoming, response: Response, remember: bool = False, persistent: bool = False):
+    throttle(request,"login")
     check_password(request)
     # Only the new explicit opt-in can request a permanent login. Old pages
     # advertising 30 days still send just remember=true.
@@ -98,11 +232,14 @@ def sign_in(request: Incoming, response: Response, remember: bool = False, persi
 @app.get("/api/session")
 def session_status(request: Incoming, response: Response):
     value, device = browser_key(request)
-    expires = sessions.lookup(value, device)
+    identity = sessions.identity(value, device)
+    if not identity:
+        return session_info(device, None)
+    owner, username, expires = identity
     if device and expires == PERMANENT:
         # Browsers cap cookie lifetimes. Renew only an existing, valid device.
         set_device_cookie(response, value, COOKIE_SECONDS)
-    return session_info(device, expires)
+    return {**session_info(device, expires), "owner":owner, "username":username}
 
 
 @app.delete("/api/session")
@@ -112,9 +249,9 @@ def sign_out(request: Incoming, response: Response):
     return {"connected": False}
 
 
-def folder(meeting):
+def folder(meeting, owner):
     if not re.fullmatch(r"[0-9a-f]{32}", meeting): raise HTTPException(400, "無效編號")
-    d = DATA / meeting
+    d = recording_root(owner) / meeting
     if not d.is_dir(): raise HTTPException(404, "找不到錄音")
     return d
 
@@ -141,14 +278,14 @@ def terms():
 @app.post("/api/meetings")
 def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False,
            plan: marks.Plan | None = None, match: bool = False):
-    auth(request)
+    owner = auth(request)
     if summarize and not transcribe:
         raise HTTPException(400, "請先選擇自動轉錄。")
     if summarize and not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰，請取消自動摘要。")
     if transcribe and not transcription.configured():
         raise HTTPException(503, "Deepgram 尚未設定，請取消自動轉錄後再錄音。")
-    d = DATA / uuid.uuid4().hex
+    d = recording_root(owner) / uuid.uuid4().hex
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
@@ -160,23 +297,23 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
 
 @app.put("/api/uploads/{key}")
 async def import_recording(key: str, offset: int, size: int, request: Incoming, practice: bool = False):
-    auth(request)
+    owner = auth(request)
     name = uploads.filename(request.headers.get("x-shengxu-filename", ""))
     data = await uploads.chunk(request, key, offset, size)
     try:
-        received, created = await run_in_threadpool(uploads.save, DATA, key, name, offset, size, data, practice)
+        received, created = await run_in_threadpool(uploads.save, recording_root(owner), key, name, offset, size, data, practice)
     except OSError:
         raise HTTPException(503, "伺服器無法儲存檔案，請確認剩餘空間再重試")
-    if created and not practice:
+    if owner == ADMIN and created and not practice:
         await run_in_threadpool(queue_drive_upload, key)
     return {"id": key, "received": received, "complete": received == size}
 
 
 @app.post("/api/meetings/{meeting}/simulate", status_code=201)
 def simulate(meeting: str, body: simulation.Options, request: Incoming):
-    auth(request)
-    source = folder(meeting)
-    d = DATA / uuid.uuid4().hex
+    owner = auth(request)
+    source = folder(meeting, owner)
+    d = recording_root(owner) / uuid.uuid4().hex
     with lock:
         meta, seed = simulation.prepare(source, read(source), d, body)
         if body.plan:
@@ -187,18 +324,18 @@ def simulate(meeting: str, body: simulation.Options, request: Incoming):
 
 @app.post("/api/meetings/{meeting}/simulate/progress")
 def simulation_progress(meeting: str, body: simulation.Progress, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     with lock:
         return simulation.advance(d, read(d), body, write)
 
 
 @app.get("/api/meetings")
 def listing(request: Incoming):
-    auth(request)
+    owner = auth(request)
     items = []
-    for d in DATA.iterdir():
-        if (d / "meeting.json").is_file():
+    for d in recording_root(owner).iterdir():
+        if re.fullmatch("[0-9a-f]{32}", d.name) and (d / "meeting.json").is_file():
             m = read(d)
             speech = transcription.brief(d)
             if speech["status"] != "idle" or speech["marks_version"]:
@@ -208,13 +345,13 @@ def listing(request: Incoming):
 
 @app.get("/api/meetings/{meeting}")
 def status(meeting: str, request: Incoming):
-    auth(request); return read(folder(meeting))
+    owner = auth(request); return read(folder(meeting, owner))
 
 @app.put("/api/meetings/{meeting}/parts/{index}")
 async def part(meeting: str, index: int, request: Incoming, last: bool = False):
-    auth(request)
+    owner = auth(request)
     if index < 0 or index > 10000: raise HTTPException(400, "無效片段")
-    d = folder(meeting); raw = await request.body()
+    d = folder(meeting, owner); raw = await request.body()
     if not raw or len(raw) > 100 * 1024 * 1024: raise HTTPException(400, "音檔過大或空白")
     digest = hashlib.sha256(raw).hexdigest()
     with lock:
@@ -236,7 +373,7 @@ class Finish(BaseModel):
 
 @app.post("/api/meetings/{meeting}/finish")
 def finish(meeting: str, body: Finish, request: Incoming):
-    auth(request); d = folder(meeting)
+    owner = auth(request); d = folder(meeting, owner)
     if body.expected < 1 or body.expected > 10001: raise HTTPException(400, "片段數量無效")
     with lock:
         m = read(d)
@@ -254,12 +391,13 @@ def finish(meeting: str, body: Finish, request: Incoming):
         m.update(expected=body.expected, mime=body.mime, state="complete", error="")
         write(d, m)
         transcription.enqueue(d, m)
-    queue_drive_upload(meeting)
+    if owner == ADMIN:
+        queue_drive_upload(meeting)
     return m
 
 @app.get("/api/meetings/{meeting}/audio")
 def audio(meeting: str, request: Incoming):
-    auth(request); d = folder(meeting); m = read(d)
+    owner = auth(request); d = folder(meeting, owner); m = read(d)
     if m["state"] != "complete": raise HTTPException(409, "尚未完成")
     return FileResponse(d / "recording.original", media_type=m["mime"] or "application/octet-stream",
                         filename=m.get("filename", "recording"))
@@ -270,8 +408,8 @@ _clip_slots = threading.BoundedSemaphore(2)
 
 @app.get("/api/meetings/{meeting}/turn-audio/{ref}")
 def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     turns = transcription.status(d)["turns"]
     if not 1 <= ref <= len(turns):
         raise HTTPException(409, "這段發言尚未同步，請稍後再試。")
@@ -302,15 +440,15 @@ def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
 
 @app.get("/api/transcription")
 def transcription_settings(request: Incoming):
-    auth(request)
+    owner = auth(request)
     return {"configured": transcription.configured(), "gemini": gemini.configured(),
             "voice_match":voice_model.PATH.is_file()}
 
 
 @app.get("/api/meetings/{meeting}/transcription")
 def transcript(meeting: str, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     data = transcription.status(d)
     data["marks"] = marks.read(d)
     data.update(speakers.project(data, data["marks"]))
@@ -321,17 +459,17 @@ def transcript(meeting: str, request: Incoming):
 
 @app.put("/api/meetings/{meeting}/speaker-plan")
 def speaker_plan(meeting: str, plan: marks.Plan, version: int, request: Incoming):
-    auth(request)
+    owner = auth(request)
     try:
-        return marks.set_plan(folder(meeting), plan, version)
+        return marks.set_plan(folder(meeting, owner), plan, version)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/meetings/{meeting}/speaker-edits")
 def speaker_edit(meeting: str, edit: speakers.Edit, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     try:
         speech = transcription.status(d)
         data = speakers.apply(d, speech, edit)
@@ -342,8 +480,8 @@ def speaker_edit(meeting: str, edit: speakers.Edit, request: Incoming):
 
 @app.post("/api/meetings/{meeting}/speaker-suggestions")
 def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     try:
         return speakers.suggest(transcription.status(d), marks.read(d), body)
     except ValueError as exc:
@@ -354,10 +492,10 @@ def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming)
 
 @app.post("/api/meetings/{meeting}/transcription", status_code=202)
 def start_transcription(meeting: str, request: Incoming, summarize: bool = False):
-    auth(request)
+    owner = auth(request)
     if summarize and not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
-    d = folder(meeting)
+    d = folder(meeting, owner)
     if not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram 金鑰")
     with lock:
@@ -372,8 +510,8 @@ def start_transcription(meeting: str, request: Incoming, summarize: bool = False
 
 @app.post("/api/meetings/{meeting}/minutes", status_code=202)
 def request_minutes(meeting: str, request: Incoming):
-    auth(request)
-    d = folder(meeting)
+    owner = auth(request)
+    d = folder(meeting, owner)
     if not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
     data = transcription.status(d)
@@ -385,17 +523,17 @@ def request_minutes(meeting: str, request: Incoming):
 
 @app.post("/api/meetings/{meeting}/marks")
 def add_mark(meeting: str, mark: marks.Mark, request: Incoming):
-    auth(request)
+    owner = auth(request)
     try:
-        return marks.change(folder(meeting), mark.id, mark)
+        return marks.change(folder(meeting, owner), mark.id, mark)
     except ValueError as exc:
         raise HTTPException(400, "請確認標記內容或數量") from exc
 
 
 @app.delete("/api/meetings/{meeting}/marks/{key}")
 def remove_mark(meeting: str, key: str, request: Incoming):
-    auth(request)
-    return marks.change(folder(meeting), key)
+    owner = auth(request)
+    return marks.change(folder(meeting, owner), key)
 
 
 def valid_origin(ws):
@@ -415,10 +553,11 @@ async def match_voices(meeting: str, ws: WebSocket):
         marker = await asyncio.wait_for(ws.receive_text(), timeout=5)
         device = marker == "device"
         token = ws.cookies.get(COOKIE) if device else marker
-        if sessions.lookup(token,device) is None or not voice_model.PATH.is_file():
+        identity = sessions.identity(token, device)
+        if not identity or not voice_model.PATH.is_file():
             await ws.close(code=1008)
             return
-        d = folder(meeting)
+        d = folder(meeting, identity[0])
 
         def authorized():
             m = read(d)
@@ -450,10 +589,11 @@ async def stream_audio(meeting: str, ws: WebSocket):
         marker = await asyncio.wait_for(ws.receive_text(), timeout=5)
         device = marker == "device"
         token = ws.cookies.get(COOKIE) if device else marker
-        if sessions.lookup(token, device) is None or not transcription.configured():
+        identity = sessions.identity(token, device)
+        if not identity or not transcription.configured():
             await ws.close(code=1008)
             return
-        d = folder(meeting)
+        d = folder(meeting, identity[0])
 
         def allowed():
             m = read(d)
@@ -483,18 +623,18 @@ async def stream_audio(meeting: str, ws: WebSocket):
 
 @app.put("/api/meetings/{meeting}/speaker-name")
 def name_speaker(meeting: str, body: speaker_names.Rename, request: Incoming):
-    auth(request)
+    owner = auth(request)
     try:
-        return speaker_names.save(folder(meeting),body)
+        return speaker_names.save(folder(meeting, owner),body)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
 
 
 @app.put("/api/meetings/{meeting}/speakers")
 def save_speaker_names(meeting: str, names: dict[str, str], request: Incoming):
-    auth(request)
+    owner = auth(request)
     try:
-        return transcription.rename(folder(meeting), names)
+        return transcription.rename(folder(meeting, owner), names)
     except transcription.Problem as exc:
         raise HTTPException(409, str(exc))
 
@@ -502,12 +642,12 @@ def save_speaker_names(meeting: str, names: dict[str, str], request: Incoming):
 @app.post("/api/meetings/{meeting}/summary", include_in_schema=False)
 def retired_local_summary(meeting: str, request: Incoming):
     # Old tabs promised local processing. Never forward that text to Google.
-    auth(request)
+    owner = auth(request)
     raise HTTPException(410, "本機整理已停用。請先複製保留編輯內容，再重新整理頁面，選用 Gemini 摘要。")
 
 
 def queue_drive_upload(meeting):
-    d = folder(meeting)
+    d = folder(meeting, ADMIN)
     with lock:
         m = read(d)
         if m.get("source") == "simulation" or m["state"] != "complete" or m.get("drive", {}).get("status") == "uploaded" or meeting in uploading:
@@ -536,13 +676,13 @@ def queue_drive_upload(meeting):
 
 @app.get("/api/drive/status")
 def drive_status(request: Incoming):
-    auth(request)
+    require_admin(request)
     return drive.status()
 
 
 @app.post("/api/drive/connect")
 def drive_connect(request: Incoming):
-    auth(request)
+    require_admin(request)
     try:
         return {"url": drive.auth_url()}
     except RuntimeError as exc:
@@ -583,10 +723,10 @@ def drive_callback(request: Incoming, state: str = "", code: str = "", error: st
 
 @app.post("/api/meetings/{meeting}/drive-upload")
 def drive_retry(meeting: str, request: Incoming):
-    auth(request)
+    require_admin(request)
     if not drive.status()["connected"]:
         raise HTTPException(409, "請先連接 Google Drive")
-    d = folder(meeting)
+    d = folder(meeting, ADMIN)
     if read(d).get("source") == "simulation":
         raise HTTPException(409, "模擬會議不會重複備份。")
     if read(d)["state"] != "complete":

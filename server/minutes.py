@@ -82,6 +82,7 @@ def _worker(d):
                 context = dict(prior) if prior.get("version", 0) == version else {}
                 ordinary = [m for m in job["feedback"]["items"] if "edits" not in m]
                 context["marks"] = marks.align(ordinary, job["turns"])
+                context["meeting_context"] = marks.meeting_context(job["feedback"].get("plan", {}))
                 turns = speakers.for_minutes(job, job["feedback"])
                 notes = gemini.summarize(turns, job["final"], context)
                 result["version"] = version

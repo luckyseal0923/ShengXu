@@ -15,7 +15,7 @@ function reusable(m) {
   return m?.speech?.status === "complete" && m.speech.has_text;
 }
 function sourceLabel(m) {
-  return (m.filename || "會議錄音") + " · " + new Date(m.created_at*1000).toLocaleString("zh-TW");
+  return (m.speech?.topic || m.filename || "會議錄音") + " · " + new Date(m.created_at*1000).toLocaleString("zh-TW");
 }
 function loadSimList(list) {
   const box = $("simSource"), selected = box.value;
@@ -373,7 +373,7 @@ $("simBegin").onclick = async () => {
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。" : "",
-    summarize ? "逐字稿、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
+    summarize ? "逐字稿、會前參考資料、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
   ].filter(Boolean);
   if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;
   const run = simulationRun = {write:Promise.resolve(), abort:new AbortController(), saved:0, sent:0, ping:0};
@@ -394,7 +394,6 @@ $("simBegin").onclick = async () => {
     simCheck(run);
     resetPrePlan();
     run.meeting = result.meeting;
-    soundOptOut=false;
     run.seed = result.seed;
     simPicked = null;
     capture = {meeting:run.meeting, running:true, tail:"", ready:false};

@@ -9,7 +9,7 @@ const script = fs.readFileSync(path.join(__dirname,"../web/voice-match.js"),"utf
 function setup() {
   const fields = {
     livePanel:{hidden:false}, simPanel:{hidden:true}, filePanel:{hidden:true},
-    soundOpt:{checked:false}, autoSpeech:{checked:false}, soundInfo:{},
+    soundBadge:{}, autoSpeech:{checked:false}, soundInfo:{},
     soundSetup:{}, soundStop:{}, soundAuto:{checked:true}
   };
   const state = vm.createContext({
@@ -22,7 +22,7 @@ function setup() {
 
 test("matching defaults on without opting a recording into paid transcription",()=>{
   const {state,fields}=setup();
-  assert.equal(fields.soundOpt.checked,true);
+  assert.match(fields.soundBadge.textContent,/隨即時轉錄啟用/);
   assert.equal(fields.autoSpeech.checked,false);
   assert.equal(state.soundRequested(),false);
   fields.autoSpeech.checked=true;
@@ -33,27 +33,29 @@ test("matching defaults on without opting a recording into paid transcription",(
   assert.equal(state.soundRequested(),false);
 });
 
-test("a meeting opt-out survives mode changes and repeated control updates",()=>{
+test("matching follows eligible modes without a second checkbox",()=>{
   const {state,fields}=setup();
-  fields.soundOpt.checked=false;
-  fields.soundOpt.onchange();
   fields.livePanel.hidden=true;
   fields.simPanel.hidden=false;
   state.updateSoundOption();
-  state.updateSoundOption();
-  assert.equal(fields.soundOpt.checked,false);
-  assert.equal(state.soundRequested(),false);
-  fields.soundOpt.checked=true;
-  fields.soundOpt.onchange();
   assert.equal(state.soundRequested(),true);
   assert.equal(fields.autoSpeech.checked,false);
+  assert.equal(fields.soundBadge.textContent,"自動啟用");
+  state.signedIn=false;
+  state.updateSoundOption();
+  assert.equal(state.soundRequested(),false);
+  assert.equal(fields.soundSetup.hidden,true);
+  const home=fs.readFileSync(path.join(__dirname,"../web/index.html"),"utf8");
+  assert.doesNotMatch(home,/id="soundOpt"/);
+  assert.match(home,/id="soundStop"/);
+  assert.match(home,/<summary>會議前資料設定.*非必填.*完整性/);
 });
 
 test("replay works without Deepgram, uploads and unavailable models stay off",()=>{
   const {state,fields}=setup();
   state.speechReady=false;
   state.updateSoundOption();
-  assert.equal(fields.soundOpt.disabled,true);
+  assert.equal(state.soundRequested(),false);
   fields.livePanel.hidden=true;
   fields.filePanel.hidden=false;
   state.updateSoundOption();
@@ -63,6 +65,6 @@ test("replay works without Deepgram, uploads and unavailable models stay off",()
   state.updateSoundOption();
   assert.equal(state.soundRequested(),true);
   vm.runInContext("soundReady=false; updateSoundOption()",state);
-  assert.equal(fields.soundOpt.checked,false);
+  assert.match(fields.soundBadge.textContent,/暫不可用/);
   assert.equal(state.soundRequested(),false);
 });
