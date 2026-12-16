@@ -164,6 +164,8 @@ function adoptMarks(data) {
   if (data && data.version >= markData.version) markData = data;
 }
 function resetMarks() {
+  resetInline();
+  $("batchTools").open = false;
   markData = {version:0, items:[]};
   $("markRows").replaceChildren();
   $("markList").open = false;
@@ -182,6 +184,7 @@ function clearPick() {
 }
 function updatePick() {
   updateVoiceButtons();
+  if (picks.size) $("batchTools").open = true;
   $("picked").textContent = picks.size ? "已選 " + picks.size + " 段" : "點選下方一段或多段";
   $("clearPick").hidden = !picks.size;
   for (const b of $("tagOptions").children) {
@@ -204,11 +207,21 @@ function renderTurns(append = false) {
   const box = $("turns"), turns = currentSpeech.turns;
   const old = box.scrollTop;
   const atEnd = box.scrollHeight - old - box.clientHeight < 65;
-  const start = append ? box.childElementCount : 0;
-  if (!append) box.replaceChildren();
+  const opts = inlineOptions();
+  const start = append && opts.stamp === box.dataset.people ? box.childElementCount : 0;
+  box.dataset.people = opts.stamp;
+  while (box.childElementCount > turns.length) box.lastElementChild.remove();
+  const active = document.activeElement;
+  const draftFocus = inlineDraft && inlineDraft.input === active;
+  const caret = draftFocus ? [active.selectionStart, active.selectionEnd] : null;
   for (let index=start; index<turns.length; index++) {
     const turn = turns[index];
-    const row = element("p", "");
+    const matches = markData.items.filter(m=>!m.edits && m.spans.some(s=>overlaps(turn,s)));
+    const previous = box.children[index];
+    const stamp = JSON.stringify([turn, currentSpeech.voices?.[index], opts.stamp, matches.map(m=>m.id)]);
+    if (previous?.rowStamp === stamp) continue;
+    const row = element("div", "", "turn-row");
+    row.rowStamp = stamp;
     row.id = "turn-" + (index + 1);
     row.tabIndex = -1;
     const pick = element("button", "", "pick");
@@ -229,24 +242,22 @@ function renderTurns(append = false) {
       reportMark("");
     };
     row.append(pick);
-    for (const m of markData.items) {
-      if (m.edits) continue;
-      if (m.spans.some(s=>overlaps(turn,s))) {
-        const tag = element("span", markName(m), "mark-chip");
-        tag.dataset.tag = m.tag;
-        row.append(tag);
-      }
-    }
-    box.append(row);
+    addInline(row,turn,index,opts,matches);
+    if (previous) previous.replaceWith(row);
+    else box.append(row);
   }
   $("quickLive").hidden = capture?.meeting.id !== speechId;
   $("speechActions").hidden = !turns.length;
   $("markTools").hidden = !turns.length && !markData.items.length;
   if (!append) updatePick();
-  if (!currentSpeech.final && capture?.meeting.id === speechId && !picks.size && atEnd) follow();
+  if (caret && inlineDraft?.input.isConnected && document.activeElement!==active) {
+    active.focus({preventScroll:true});
+    active.setSelectionRange(...caret);
+  }
+  if (!currentSpeech.final && capture?.meeting.id === speechId && !picks.size && atEnd && !holdInline()) follow();
   else {
     box.scrollTop = old;
-    $("followLive").hidden = currentSpeech.final || !turns.length || (atEnd && !picks.size);
+    $("followLive").hidden = currentSpeech.final || !turns.length || (!holdInline() && atEnd && !picks.size);
   }
   renderVoicePanel();
   renderMarkList();
@@ -312,6 +323,7 @@ async function saveChange(id, mark, remove = false) {
       $("streamStatus").textContent = (capture.running ? "即時轉錄" : "分段轉錄") +
         " · 已標記 " + displayClock(mark.spans[0].start) + "「" + mark.tag + "」";
     }
+    return true;
   } catch (err) {
     if (session !== epoch) return;
     if (!err.status || err.status >= 500) {
@@ -319,6 +331,7 @@ async function saveChange(id, mark, remove = false) {
       message("標記尚未儲存，請保留本頁。網路恢復後會重試。");
     }
     if (id === speechId) reportMark("標記未儲存。" + err.message);
+    return false;
   }
 }
 function retryMarks() {

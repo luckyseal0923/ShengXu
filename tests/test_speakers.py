@@ -166,3 +166,43 @@ class Speakers(unittest.TestCase):
         self.assertEqual(data["marks"]["plan"]["attendees"],6)
         self.assertEqual(marks.read(original)["items"],[])
         self.post.assert_not_called()
+
+    def test_add_and_reuse_manual_speaker_without_changing_other_turns(self):
+        self.turns[3]["speaker"]=0
+        transcription.save(self.d,self.speech)
+        first=self.edit([3],"new").json()
+        self.assertEqual(first["marks"]["version"],2)
+        self.assertEqual(first["marks"]["plan"]["roles"][-1],"手動 C")
+        self.assertEqual(first["voices"],{"2":[{"who":"r3","text":self.turns[2]["text"]}]})
+        repeated=self.edit([3],"new",id=f"{1:032x}",version=1)
+        self.assertEqual(repeated.json(),first)
+        self.edit([4],"r3").raise_for_status()
+        updated=self.data()
+        self.assertEqual(set(updated["voices"]),{"2","3"})
+        self.assertEqual(updated["turns"],self.turns)
+        self.assertEqual(updated["marks"]["plan"]["attendees"],6)
+        self.assertNotIn("手動 C",str(speakers.for_minutes(self.speech,marks.read(self.d))))
+        self.post.assert_not_called()
+
+    def test_quick_speaker_is_atomic_and_keeps_split(self):
+        self.assertEqual(self.edit([1,2],"new").status_code,409)
+        self.assertEqual(self.edit([3],"new",version=0).status_code,409)
+        self.assertEqual(self.edit([3],"new",action="split",other="v0",cut=99).status_code,409)
+        self.assertEqual(self.data()["marks"]["version"],1)
+        self.edit([3],"v0",action="split",other="new",cut=5).raise_for_status()
+        self.assertEqual([p["who"] for p in self.data()["voices"]["2"]],["v0","r3"])
+        self.edit([3],"new",action="split",other="r3",cut=5).raise_for_status()
+        self.assertEqual([p["who"] for p in self.data()["voices"]["2"]],["r4","r3"])
+        self.assertEqual(self.data()["marks"]["plan"]["roles"][-2:],["手動 D","手動 E"])
+        self.post.assert_not_called()
+
+    def test_quick_tags_and_speaker_edits_are_independent(self):
+        span=speakers.span(self.turns[0])
+        for i,tag in enumerate(["重點","待決議","下次追蹤"]):
+            self.client.post(self.base+"/marks",json=dict(tag=tag,id=f"{100+i:032x}",spans=[span])).raise_for_status()
+        self.edit([1],"v1").raise_for_status()
+        self.client.delete(self.base+"/marks/"+f"{101:032x}").raise_for_status()
+        data=self.data()
+        self.assertEqual([m["tag"] for m in data["marks"]["items"]],["重點","下次追蹤","指定講者"])
+        self.assertEqual(data["voices"]["0"][0]["who"],"v1")
+        self.assertEqual(len(data["voices"]),1)

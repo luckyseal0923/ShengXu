@@ -256,7 +256,7 @@ async function voiceRequest(suffix,details) {
   }
   return result;
 }
-async function saveVoiceEdit(body) {
+async function saveVoiceEdit(body, inline = false) {
   if (voiceBusy) return;
   voiceBusy=true;
   updateVoiceButtons();
@@ -266,12 +266,13 @@ async function saveVoiceEdit(body) {
     adoptMarks(result.marks);
     currentSpeech.voices=result.voices;
     currentSpeech.review=result.review;
-    clearPick();
+    if (!inline) clearPick();
     redrawVoices();
     reportMark("講者校正已儲存，原稿保留。可從紀錄者標記移除。");
     return true;
   } catch(err) {
     if (speechId===id) reportMark("請核對講者校正是否已儲存。"+err.message);
+    if (inline) throw err;
     return false;
   } finally { voiceBusy=false; updateVoiceButtons(); }
 }

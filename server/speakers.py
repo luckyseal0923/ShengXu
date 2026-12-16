@@ -105,6 +105,26 @@ def validate(req, speech, feedback):
         raise ValueError("逐字稿或標記已變更，請重新讀取再操作。")
 
 
+def quick_role(speech, data, req, allowed):
+    """Allocate a reusable local role and its first correction in one revision."""
+    if "new" not in (req.target, req.other):
+        return req, None
+    if (len(req.refs) != 1 or req.action == "merge" or req.target == req.other
+            or (req.action == "assign" and req.target != "new")):
+        raise ValueError("新增講者時請只選一段發言。")
+    roles = data.get("plan", {}).get("roles", [])
+    key = "r" + str(len(roles))
+    taken = {t["speaker"] for t in speech["turns"] if t.get("speaker") is not None}
+    for n in range(len(taken) + len(roles) + 1):
+        code = chr(65+n) if n < 26 else str(n+1)
+        label = "手動 " + code
+        if n not in taken and label not in roles:
+            break
+    allowed.add(key)
+    field = "target" if req.target == "new" else "other"
+    return req.model_copy(update={field:key}), label
+
+
 def apply(d, speech, req):
     data = marks.read(d)
     if any(m["id"] == req.id for m in data["items"]):
@@ -112,6 +132,7 @@ def apply(d, speech, req):
     validate(req, speech, data)
     rows = all_rows(speech, data)
     allowed = keys_for(speech, data, rows)
+    req, new_role = quick_role(speech, data, req, allowed)
     if req.target not in allowed or (req.action != "assign" and
             (req.other not in allowed or req.other == req.target)):
         raise ValueError("請選擇有效且不同的講者。")
@@ -145,7 +166,7 @@ def apply(d, speech, req):
                     anchors[key] = span(t)
     tag = {"assign":"指定講者","split":"拆分講者","merge":"合併講者"}[req.action]
     item = dict(id=req.id,tag=tag,spans=[span(turns[i]) for i in refs], edits=changes, anchors=anchors,note="")
-    return marks.change(d, req.id, item, revision=req.version)
+    return marks.change(d, req.id, item, revision=req.version, new_role=new_role)
 
 
 def for_minutes(speech, feedback):

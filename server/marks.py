@@ -82,7 +82,7 @@ def set_plan(d, plan, version=0):
         return _save(d, data, plan_only=True)
 
 
-def change(d, key, mark=None, *, revision=None):
+def change(d, key, mark=None, *, revision=None, new_role=None):
     with _guard:
         data = read(d)
         items = data["items"]
@@ -93,6 +93,12 @@ def change(d, key, mark=None, *, revision=None):
                 raise ValueError("標記已達上限")
             if revision is not None and revision != data["version"]:
                 raise ValueError("資料已更新，請重新讀取再校正。")
+            if new_role is not None:
+                plan = data.get("plan", {})
+                roles = plan.get("roles", [])
+                if len(roles) >= 200 or new_role in roles:
+                    raise ValueError("無法新增講者，請確認角色清單。")
+                data["plan"] = Plan(**{**plan, "roles":[*roles, new_role]}).model_dump()
             items.append(mark.model_dump() if revision is None else mark)
         else:
             data["items"] = [m for m in items if m["id"] != key]
