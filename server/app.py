@@ -6,11 +6,12 @@ from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers, local_models
-from server import voice_model, voice_match, speaker_names
+from server import voice_model, voice_match, speaker_names, worker_queue
 from starlette.concurrency import run_in_threadpool
 from server.sessions import PasswordChangeRequired, ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from typing import Literal
 from server import storage
 from concurrent.futures import ThreadPoolExecutor
 
@@ -27,6 +28,61 @@ uploading = set()
 backup_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="drive")
 
 sessions = Sessions(DATA, TOKEN)
+
+
+class WorkerIdentity(BaseModel):
+    worker: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class WorkerHeartbeat(WorkerIdentity):
+    asr_ready: bool
+    summary_ready: bool
+    asr_model: str = Field(max_length=160)
+    summary_model: str = Field(max_length=160)
+    job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    lease: str = Field(default="", max_length=100)
+
+
+@app.post("/api/local-worker/heartbeat")
+def local_worker_heartbeat(body: WorkerHeartbeat, request: Incoming):
+    worker_queue.authorize(request)
+    return worker_queue.heartbeat(body.model_dump())
+
+
+@app.post("/api/local-worker/claim")
+def local_worker_claim(body: WorkerIdentity, request: Incoming):
+    worker_queue.authorize(request)
+    return {"job": worker_queue.claim(body.worker)}
+
+
+@app.get("/api/local-worker/jobs/{job}/audio")
+def local_worker_audio(job: str, request: Incoming):
+    worker_queue.authorize(request)
+    return FileResponse(worker_queue.audio(job, request.headers.get("x-shengxu-worker", ""),
+                        request.headers.get("x-shengxu-lease", "")), media_type="application/octet-stream")
+
+
+@app.post("/api/local-worker/jobs/{job}/{action}")
+async def local_worker_result(job: str, action: Literal["complete", "fail"], request: Incoming):
+    worker_queue.authorize(request)
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 16 * 1024 * 1024:
+            raise HTTPException(413, "工作結果超過上限。")
+        raw.extend(chunk)
+    try:
+        body = json.loads(raw)
+        identity = WorkerIdentity.model_validate(body)
+        lease = body["lease"]
+        if not isinstance(lease, str) or len(lease) > 100:
+            raise ValueError()
+        if action == "complete":
+            await run_in_threadpool(worker_queue.complete, job, identity.worker, lease, body["result"])
+        else:
+            await run_in_threadpool(worker_queue.fail, job, identity.worker, lease)
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(422, "工作結果格式無效。") from None
+    return {"saved": True}
 
 
 @app.middleware("http")

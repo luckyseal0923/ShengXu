@@ -1132,7 +1132,7 @@ $("speechNotes").onclick = () => {
 $("makeNotes").onclick = async () => {
   if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !summaryAvailable()) return;
   const local = currentSpeech.model_provider === "local";
-  if (!confirm(local ? "由這台聲緒伺服器的地端 Ollama 整理逐字稿、會議資料與標記。開始產生會議紀錄？" :
+  if (!confirm(local ? "由地端 Ollama 整理逐字稿、會議資料與標記。開始產生會議紀錄？" :
       "確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;

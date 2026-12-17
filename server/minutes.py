@@ -7,6 +7,7 @@ import time
 from server import gemini, marks, speakers, local_models
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minutes")
+_local_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-minutes")
 _lock = threading.Lock()
 _jobs = {}
 
@@ -65,7 +66,7 @@ def enqueue(d, speech):
                 and saved["count"] == len(job["turns"]) and saved.get("version", 0) == feedback["version"]):
             return
         _jobs[d] = job
-        _pool.submit(_worker, d)
+        (_local_pool if job["provider"] == "local" else _pool).submit(_worker, d)
 
 
 def _worker(d):
@@ -88,8 +89,8 @@ def _worker(d):
                 context["meeting_context"] = marks.meeting_context(job["feedback"].get("plan", {}))
                 context["meeting_note"] = job["feedback"].get("meeting_note", "")
                 turns = speakers.for_minutes(job, job["feedback"])
-                summarize = local_models.summarize if local else gemini.summarize
-                notes = summarize(turns, job["final"], context)
+                notes = (local_models.summarize(turns, job["final"], context, directory=d) if local else
+                         gemini.summarize(turns, job["final"], context))
                 result["version"] = version
                 result.update(status="complete", count=len(job["turns"]), notes=notes)
             except Exception as exc:

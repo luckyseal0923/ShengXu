@@ -10,7 +10,7 @@ import threading
 
 import requests
 
-from server import gemini
+from server import gemini, worker_queue
 
 OLLAMA = "http://127.0.0.1:11434"
 _http = requests.Session()
@@ -43,6 +43,8 @@ def summary_model():
 
 
 def settings():
+    if worker_queue.enabled():
+        return worker_queue.readiness(asr_model(), summary_model())
     python = os.getenv("SHENGXU_LOCAL_PYTHON", "")
     model = os.getenv("SHENGXU_PYANNOTE_MODEL", "")
     files_ready = bool(python and model and Path(python).is_file() and os.access(python, os.X_OK)
@@ -88,6 +90,8 @@ def start(d):
 
 
 def cancel(d):
+    if worker_queue.enabled():
+        worker_queue.cancel(d)
     with _guard:
         if d in _active:
             _cancelled.add(d)
@@ -121,6 +125,8 @@ def _run(d, args, env, timeout):
 
 
 def transcribe(d):
+    if worker_queue.enabled():
+        return worker_queue.dispatch(d, "transcribe", {"asr_model": asr_model()})
     # Decode in the platform's bounded decoder. Run Pyannote in its separate
     # environment, so installing local models never replaces the web runtime.
     with tempfile.TemporaryDirectory(dir=d, prefix=".local-audio-") as temp:
@@ -155,7 +161,7 @@ def _prepare(d):
         with _guard:
             cancelled = d in _cancelled
             _save(d, "local-job.json", {"status": "cancelled" if cancelled else "failed", "message":
-                "地端模擬已取消。" if cancelled else str(exc) if isinstance(exc, Problem) else
+                "地端模擬已取消。" if cancelled else str(exc) if isinstance(exc, gemini.Problem) else
                 "地端準備失敗，請重新建立模擬。"})
     finally:
         with _guard:
@@ -163,7 +169,7 @@ def _prepare(d):
             _cancelled.discard(d)
 
 
-def summarize(turns, final, previous=None):
+def summarize(turns, final, previous=None, *, directory=None):
     source = json.dumps(gemini.summary_source(turns, final, previous or {}), ensure_ascii=False)
     schema = gemini.Notes.model_json_schema()
     messages = [{"role": "system", "content": gemini.INSTRUCTIONS}, {"role": "user", "content": source}]
@@ -171,6 +177,11 @@ def summarize(turns, final, previous=None):
     # Reject rather than silently let Ollama truncate meeting evidence.
     if len(json.dumps([messages, schema], ensure_ascii=False).encode("utf8")) > 22000:
         raise Problem("這份逐字稿超過目前地端摘要的長度上限，請改用較短的測試音檔；完整逐字稿已保留。")
+    if worker_queue.enabled():
+        if directory is None:
+            raise Problem("地端摘要缺少會議位置。")
+        return worker_queue.dispatch(directory, "summarize", {"turns": turns, "final": final,
+            "previous": previous or {}, "summary_model": summary_model()})
     try:
         response = _http.post(OLLAMA + "/api/chat", allow_redirects=False, timeout=(5, 600), json={
             "model": summary_model(), "messages": messages, "stream": False, "think": False,

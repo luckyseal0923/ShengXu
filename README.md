@@ -29,7 +29,7 @@
 - Pyannote 先提供單一講者的時間區間，再將每段最多 30 秒的音訊交給 Qwen3-ASR。文字轉為繁體，時間標記採講者片段邊界，沒有逐字強制對齊。重疊語音、短片段和說話者切換處需人工回聽核對。本模式不啟用另套 CAM++ 聲音比對或 Gemini 講者／用詞建議。
 - 摘要選用地端 Ollama，沿用原有的原文引用驗證、標記及會議資料。為避免截斷證據，目前輸入（含提示、結構與資料）保守限制為 22,000 UTF-8 位元組，超長會保留逐字稿並顯示錯誤；建議先用短音檔比較模型。
 
-地端模型必須在**執行聲緒後端的主機**上可用。瀏覽器在手機或另一台電腦都可以，但部署在 VPS 的聲緒無法直接讀取 Mac 的 Ollama 或外接 SSD；VPS 尚未配置本機模型時，地端開始按鈕會停用。此功能不會公開 Mac 的 Ollama 埠或自動建立跨主機連線。
+地端可在聲緒後端同機執行，或使用下節的 Mac 工作站。瀏覽器在手機或另一台電腦都可以。模型未就緒或工作站離線時，地端開始按鈕會停用；可按「重新讀取模型狀態」更新。Ollama 使用 Mac 的 `127.0.0.1:11434`。
 
 在 Mac 啟動聲緒前，設定已有的獨立 Pyannote 環境及模型路徑（可位於外接 SSD）：
 
@@ -44,6 +44,31 @@ export SHENGXU_LOCAL_SUMMARY_MODEL='qwen3:14b'
 啟動 Ollama（`127.0.0.1:11434`），確認 `ollama list` 包含上述兩個模型。Pyannote 環境需要 `pyannote.audio` 4.x、PyTorch、TorchCodec 與可用的 FFmpeg；下載 Community-1 前須登入 Hugging Face 並同意其使用條件。模型資料夾需包含 `config.yaml`、`segmentation/pytorch_model.bin`、`embedding/pytorch_model.bin`、`plda/plda.npz`、`plda/xvec_transform.npz`。執行時採離線載入並關閉遙測，不需把 Hugging Face 權杖放進聲緒。Pyannote 依賴不加入一般網頁環境或 Docker 映像，避免改動雲端版的執行環境。
 
 模型存在、SSD 已掛載且 Ollama 正常時，在模擬頁按「重新讀取模型狀態」會顯示已就緒。每次只處理一份地端準備工作；重啟後中斷的工作需重新建立模擬。
+
+### VPS 連接 Mac mini 工作站
+
+VPS 在 Coolify 的執行環境設定 `SHENGXU_LOCAL_TRANSPORT=worker` 和至少 32 字元的隨機 `SHENGXU_WORKER_TOKEN`，重新部署後生效。工作站憑證獨立於平台登入密碼，僅可領取使用者選擇地端的工作、讀取該工作的音檔及回傳結果，不能存取一般錄音清單或會員管理 API。不要將憑證提交 Git。
+
+Mac 主動以 HTTPS 連到聲緒，每約 10 秒更新狀態，依序處理 Qwen3-ASR／Pyannote 辨識與 Ollama 摘要。VPS 不需連入 Mac 或公開 Ollama 埠。開始前會先確認 Mac 已連線且模型已安裝。VPS 的音檔與帳號資料維持原位；選擇地端時，音檔及摘要所需的逐字稿、會議資料與標記才交給 Mac。結果回存原使用者的模擬會議，不自動備份至 Drive。
+
+在外接 SSD 建立獨立 Python 環境並安裝 `requirements-worker.txt`；Pyannote 沿用原有的獨立環境。將以下設定存為只限目前使用者讀寫的 JSON（`chmod 600`），替換範例路徑與憑證：
+
+```json
+{
+  "server_url": "https://shengxu.wfhai.org",
+  "token": "與 Coolify SHENGXU_WORKER_TOKEN 相同的隨機憑證",
+  "worker": "以 uuid.uuid4().hex 產生的 32 字元工作站識別碼",
+  "work_dir": "/Volumes/你的外接SSD/AI-Models/ShengXu-Worker/jobs",
+  "local_python": "/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/runtime/bin/python",
+  "pyannote_model": "/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/model",
+  "asr_model": "frozenlab/qwen3-asr:1.7b",
+  "summary_model": "qwen3:14b"
+}
+```
+
+使用工作站的 Python 執行 `python -m server.local_worker --config /完整路徑/config.json` 可前景驗證。要在登入 Mac 後自動連線，用同一個 Python 執行 `python scripts/install-mac-worker.py --config /完整路徑/config.json`。安裝程式會建立 `org.shengxu.local-worker` LaunchAgent、保存原有程式版本，設定檔旁的 `logs` 保存不含音檔文字與憑證的執行紀錄。Mac 需要保持開機、已登入、網路正常且 SSD 已掛載。
+
+工作音檔暫存在 SSD 的 `work_dir`，成功、失敗或正常取消後移除；程式異常終止留下的暫存會在下次啟動清理超過 24 小時的項目。VPS 的佇列輸入和結果於完成後移除，工作狀態最多保留約一天供後續清理。停止模擬會撤銷工作租約並通知 Mac 停止；斷線或重啟中斷的工作會明確失敗，恢復連線後可重試，沒有雲端備援轉送。
 
 ## 啟動 Mac 伺服器
 

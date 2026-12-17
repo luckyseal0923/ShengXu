@@ -65,7 +65,7 @@ class Runs(unittest.TestCase):
         return value
 
     def wait(self):
-        for pool in [local_models._pool,transcription._pool,minutes._pool]:
+        for pool in [local_models._pool,transcription._pool,minutes._pool,minutes._local_pool]:
             pool.submit(lambda:None).result(8)
 
     def start(self,mode="replay",summarize=False,provider="cloud"):

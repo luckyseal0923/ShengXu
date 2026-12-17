@@ -43,6 +43,7 @@ function updateSimControls() {
   const saved = simSource();
   const canReplay = !!reusable(saved);
   const local = localSimulation();
+  const worker = localModelSettings.transport === "worker";
   $("simCloud").disabled = $("simLocal").disabled = blocked;
   $("simReloadModels").disabled = blocked;
   $("simWays").hidden = local;
@@ -58,7 +59,8 @@ function updateSimControls() {
     " 會先辨識整份音檔，再依時間顯示逐字稿；不會自動改用雲端模型。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
-    "選用摘要時，由這台聲緒伺服器的 Ollama 整理已播放的內容與標記。音檔需先送至聲緒伺服器，模型須在該主機可用；不會送 Deepgram 或 Gemini。" :
+    (worker ? "由 Mac mini 的 Ollama 整理已播放的內容與標記。音檔先儲存在聲緒，再以 HTTPS 傳到 Mac mini 辨識；工作完成後移除 Mac 的工作音檔暫存。" :
+      "選用摘要時，由這台聲緒伺服器的 Ollama 整理已播放的內容與標記。音檔需先送至聲緒伺服器，模型須在該主機可用。") + "不會送 Deepgram 或 Gemini。" :
     "依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。";
   if (!simulationRun) {
     $("simBegin").textContent = simPicked ? "上傳並開始模擬" : "開始模擬";
@@ -404,7 +406,8 @@ $("simBegin").onclick = async () => {
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。有本場術語時會一併傳送篩選後的詞，術語提示另計費。" : "",
-    provider === "local" ? "聲緒伺服器會先以 Qwen3-ASR 與 Pyannote 處理完整音檔（包含尚未播放的內容），準備好後才開始播放。" : "",
+    provider === "local" ? (localModelSettings.transport === "worker" ? "完整音檔會從聲緒傳到 Mac mini，以" : "聲緒伺服器會先以") +
+      " Qwen3-ASR 與 Pyannote 處理（包含尚未播放的內容），準備好後才開始播放。" : "",
     summarize ? (provider === "local" ? "逐字稿及會議資料交由地端 Ollama 摘要。" :
       "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。") : ""
   ].filter(Boolean);

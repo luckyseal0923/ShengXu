@@ -48,3 +48,14 @@ test("changing providers clears summary consent and preserves cloud replay",()=>
   assert.equal($("simLocal").disabled,true);
   assert.equal($("simBegin").disabled,true);
 });
+
+test("remote local mode explains the Mac audio transfer and SSD temporary copy",()=>{
+  const {ctx,$}=setup();
+  $("simLocal").checked=true;
+  ctx.localModelSettings.transport="worker";
+  ctx.updateSimControls();
+  assert.match($("simGemHint").textContent,/Mac mini/);
+  assert.match($("simGemHint").textContent,/HTTPS/);
+  assert.match($("simGemHint").textContent,/移除/);
+  assert.equal($("simBegin").disabled,false);
+});
