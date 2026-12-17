@@ -186,7 +186,7 @@ function updateVoiceButtons() {
   const block = !!voiceMode || voiceBusy || !!editTag;
   $("assignBtn").disabled = block || picks.size < 2;
   $("mergeBtn").disabled = block || !directory?.used.size || directory.available.size < 2;
-  $("suggestBtn").disabled = block || !minutesReady || !currentSpeech?.turns.length;
+  $("suggestBtn").disabled = block || currentSpeech?.model_provider === "local" || !minutesReady || !currentSpeech?.turns.length;
   $("updatePlan").disabled = block;
   $("saveVoice").disabled = $("addRole").disabled = voiceBusy;
 }
@@ -413,6 +413,7 @@ function showAdvice() {
   }
 }
 $("suggestBtn").onclick=async()=>{
+  if (currentSpeech?.model_provider === "local") return;
   const refs=selectedRefs(), id=speechId;
   const range=refs.length?"選取的 "+refs.length+" 段":"最近最多 40 段";
   if (!confirm("將"+range+"及各段前後最多兩段文字、講者代碼與候選角色清單傳給 Google Gemini，會使用額度。請確認已取得同意且無敏感資料。只提供建議，不自動修改。")) return;

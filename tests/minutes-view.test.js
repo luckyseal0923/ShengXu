@@ -88,3 +88,25 @@ test("stale, failed and new minutes only submit with consent",async()=>{
   assert.deepEqual(requests,["/api/meetings/m/minutes"]);
   assert.equal($("speechNotes").textContent,"查看整理進度");
 });
+
+test("local minutes stay on local readiness and disclose Ollama in the consent",async()=>{
+  const {ctx,$,speech,draw,requests}=minutesView();
+  speech.model_provider="local";
+  speech.minutes={status:"idle"};
+  ctx.minutesReady=false;
+  ctx.localModelSettings={summary:true};
+  draw();
+  assert.equal($("makeNotes").hidden,false);
+  assert.equal($("notesProvider").textContent,"地端 Ollama");
+  let notice="";
+  ctx.confirm=text=>{notice=text;return true};
+  await $("makeNotes").click();
+  assert.match(notice,/地端 Ollama/);
+  assert.doesNotMatch(notice,/Google Gemini/);
+  assert.deepEqual(requests,["/api/meetings/m/minutes"]);
+  ctx.localModelSettings.summary=false;
+  ctx.minutesReady=true;
+  speech.minutes={status:"idle"};
+  draw();
+  assert.equal($("makeNotes").hidden,true);
+});

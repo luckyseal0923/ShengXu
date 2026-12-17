@@ -4,6 +4,12 @@
 const simAudio = $("simPlayer");
 let simulationRun = null, simPicked = null, simSources = [], simRate = 1;
 const simPath = id => "/api/meetings/" + id + "/simulate";
+const localSimulation = () => $("simLocal").checked;
+function modelChoiceChanged() {
+  $("simGemini").checked = false;
+  updateSimControls();
+  updateSoundOption();
+}
 function simMessage(text, error = false) {
   $("simStatus").textContent = text;
   $("simStatus").classList.toggle("error", error);
@@ -36,17 +42,32 @@ function updateSimControls() {
   const blocked = !signedIn || busy() || signingIn;
   const saved = simSource();
   const canReplay = !!reusable(saved);
+  const local = localSimulation();
+  const worker = localModelSettings.transport === "worker";
+  $("simCloud").disabled = $("simLocal").disabled = blocked;
+  $("simReloadModels").disabled = blocked;
+  $("simWays").hidden = local;
   $("simSource").disabled = $("simPick").disabled = blocked;
-  $("simGemini").disabled = blocked || !minutesReady;
+  $("simGemini").disabled = blocked || !(local ? localModelSettings.summary : minutesReady);
   $("simReplay").disabled = blocked || !canReplay;
   $("simStream").disabled = blocked || !speechReady;
-  const valid = $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
+  const valid = local ? localModelSettings.configured && !!(simPicked || saved) :
+    $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
   $("simBegin").disabled = blocked || !valid;
+  $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
+  $("simModelStatus").textContent = local ? (localModelSettings.message || "正在讀取地端模型狀態…") +
+    " 會先辨識整份音檔，再依時間顯示逐字稿；不會自動改用雲端模型。" :
+    "雲端版可使用真實串流，或直接重播已有逐字稿。";
+  $("simGemHint").textContent = local ?
+    (worker ? "由 Mac mini 的 Ollama 整理已播放的內容與標記。音檔先儲存在聲緒，再以 HTTPS 傳到 Mac mini 辨識；工作完成後移除 Mac 的工作音檔暫存。" :
+      "選用摘要時，由這台聲緒伺服器的 Ollama 整理已播放的內容與標記。音檔需先送至聲緒伺服器，模型須在該主機可用。") + "不會送 Deepgram 或 Gemini。" :
+    "依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。";
   if (!simulationRun) {
     $("simBegin").textContent = simPicked ? "上傳並開始模擬" : "開始模擬";
     $("simNow").textContent = simPicked?.file.name || (saved && sourceLabel(saved)) || "尚未選擇音檔";
     $("simName").textContent = !signedIn ? "請先連線再選擇音檔。" :
       !saved && !simPicked ? "可選現有錄音或新檔案。標有「有逐字稿」的錄音可直接重播。" :
+      local ? "開始後先以地端模型辨識完整音檔，再播放及練習標記；講者片段時間仍需回聽核對。" :
       canReplay ? "可直接重播，原始逐字稿和標記不會更動。" :
       saved?.speech?.status === "working" ? "整場轉錄中，完成後將自動選擇省額度重播。" :
       saved?.speech?.status === "failed" ? "整場轉錄失敗，可從錄音清單重試整場轉錄。" :
@@ -67,6 +88,7 @@ function chooseSaved(id) {
   if (reusable(simSource())) $("simReplay").checked = true;
   else $("simStream").checked = true;
   $("simGemini").checked = false;
+  $("simCancelPreparation").hidden = true;
   resetSimClock();
   simMessage("");
   updateSimControls();
@@ -76,6 +98,8 @@ $("simMode").onclick = () => { switchMode(false,true); updateSimControls(); };
 $("simSource").onchange = e=>chooseSaved(e.target.value);
 $("simPick").onclick = ()=>$("simFile").click();
 $("simStream").onchange = $("simReplay").onchange = updateSimControls;
+$("simCloud").onchange = $("simLocal").onchange = modelChoiceChanged;
+$("simReloadModels").onclick = () => { if (!busy() && signedIn) void speechSettings(); };
 $("simFile").onchange = () => {
   const file = $("simFile").files[0];
   if (!file || busy()) return;
@@ -200,7 +224,7 @@ function refreshSimulationSpeech(m) {
   }
   if (simulationRun.seed) {
     currentSpeech.names = simulationRun.seed.names;
-    $("speechState").textContent = "省額度重播 · 播放到發言結尾時顯示文字。";
+    $("speechState").textContent = (simulationRun.meeting.model_provider === "local" ? "地端模型模擬" : "省額度重播") + " · 播放到發言結尾時顯示文字。";
     reveal(simulationRun);
   } else $("speechState").textContent = "真實串流 · 使用原音檔時間標記，會後再核對。";
 }
@@ -270,6 +294,7 @@ function disposeRun() {
   $("simRun").hidden = $("simDecision").hidden = true;
   $("jumpToStop").textContent = "回錄音控制 ↑";
   $("simGemini").checked = false;
+  $("simCancelPreparation").hidden = true;
   controls();
 }
 function clearSimulation() {
@@ -293,7 +318,8 @@ function endOptions() {
   $("simDecision").hidden = false;
   $("simEndHint").textContent = "只保留已播進度會停止後續處理。完成整場核對會" +
     (run.seed ? "帶入完整逐字稿" : "將完整原檔及可用術語送 Deepgram 轉錄並計費") +
-    (run.meeting.auto_minutes ? "，並將全稿、會議筆記、會前資料、文件文字、術語和標記送 Gemini 整理" : "") + "，包含尚未播放的部分。";
+    (run.meeting.auto_minutes ? "，並將全稿、會議筆記、會前資料、文件文字、術語和標記交由" +
+      (run.meeting.model_provider === "local" ? "地端 Ollama" : " Gemini") + "整理" : "") + "，包含尚未播放的部分。";
 }
 async function finishRun(action) {
   stopTurnAudio(false);
@@ -321,6 +347,7 @@ async function finishRun(action) {
     updateSimControls();
     if (!simSource()) return simMessage("模擬結果已儲存。請重新整理錄音清單。");
     simMessage(m.state==="stopped" ? "已保留目前的模擬進度與標記，沒有送出整場核對。" :
+      m.model_provider === "local" ? "已完成地端模型模擬。逐字稿及這次標記已另存。" :
       wasReplay ? "已完成省額度重播。這次沒有呼叫 Deepgram。" :
       reusable(simSource()) ? "整場轉錄完成。已選擇省額度重播。" :
       "播放結束，正在以原始音檔核對整場。轉錄完成後可用省額度模式重播。");
@@ -342,7 +369,8 @@ async function playSim(run) {
     await simAudio.play();
     simCheck(run);
     $("simToggle").textContent = "暫停";
-    simMessage(run.seed ? "省額度重播中 · 依原始時間顯示發言。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
+    simMessage(run.seed ? (run.meeting.model_provider === "local" ? "地端模型模擬中" : "省額度重播中") +
+      " · 依原始時間顯示發言。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
   } catch {
     if (simulationRun === run) {
       $("simToggle").textContent = "播放";
@@ -370,14 +398,18 @@ $("simBegin").onclick = async () => {
   const plan = preflightPlan();
   if (plan === false) return;
   const file = simPicked, saved = simSource();
-  const mode = $("simReplay").checked ? "replay" : "stream";
-  const summarize = $("simGemini").checked && minutesReady;
-  const match = soundRequested();
+  const provider = localSimulation() ? "local" : "cloud";
+  const mode = provider === "local" ? "local" : $("simReplay").checked ? "replay" : "stream";
+  const summarize = $("simGemini").checked && (provider === "local" ? localModelSettings.summary : minutesReady);
+  const match = provider !== "local" && soundRequested();
   const terms = [
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。有本場術語時會一併傳送篩選後的詞，術語提示另計費。" : "",
-    summarize ? "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。" : ""
+    provider === "local" ? (localModelSettings.transport === "worker" ? "完整音檔會從聲緒傳到 Mac mini，以" : "聲緒伺服器會先以") +
+      " Qwen3-ASR 與 Pyannote 處理（包含尚未播放的內容），準備好後才開始播放。" : "",
+    summarize ? (provider === "local" ? "逐字稿及會議資料交由地端 Ollama 摘要。" :
+      "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。") : ""
   ].filter(Boolean);
   if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;
   const run = simulationRun = {write:Promise.resolve(), abort:new AbortController(), saved:0, sent:0, ping:0};
@@ -396,11 +428,32 @@ $("simBegin").onclick = async () => {
     run.source = file ? await importPractice(run,file) : saved.id;
     simCheck(run);
     simMessage("正在建立獨立的模擬紀錄…");
-    const result = await simPost(simPath(run.source),{mode,summarize,plan,voice_match:match},run.abort.signal);
+    const result = await simPost(simPath(run.source),{mode,provider,summarize,plan,voice_match:match},run.abort.signal);
     simCheck(run);
     resetPrePlan();
     run.meeting = result.meeting;
     run.seed = result.seed;
+    if (provider === "local") {
+      $("simCancelPreparation").hidden = false;
+      simMessage("地端模型正在辨識完整音檔及區分講者，完成後開始播放。請保持此分頁開啟。");
+      while (!run.seed) {
+        const state = await (await api(simPath(run.meeting.id)+"/preparation",{signal:run.abort.signal})).json();
+        simCheck(run);
+        if (["failed","cancelled"].includes(state.status)) throw Error(state.message);
+        if (state.status === "complete") {
+          if (!state.seed) throw Error("本場已在其他分頁結束，請重新建立模擬。");
+          run.seed = state.seed;
+          break;
+        }
+        await new Promise((resolve,reject)=>{
+          const timer=setTimeout(done,2000);
+          function done() { run.abort.signal.removeEventListener("abort",cancel); resolve(); }
+          function cancel() { clearTimeout(timer); reject(Error("模擬已取消。")); }
+          run.abort.signal.addEventListener("abort",cancel,{once:true});
+        });
+      }
+      $("simCancelPreparation").hidden = true;
+    }
     simPicked = null;
     capture = {meeting:run.meeting, running:true, tail:"", ready:false};
     startSoundMatch(run.meeting);
@@ -437,6 +490,16 @@ $("simBegin").onclick = async () => {
     simMessage(err.message,true);
     void refresh().catch(()=>{});
   }
+};
+$("simCancelPreparation").onclick = async () => {
+  const run = simulationRun;
+  if (!run?.meeting || run.initialized) return;
+  try {
+    await savePlayback(run,"stop");
+    disposeRun();
+    simMessage("已取消這次地端模擬，原始錄音仍保留。");
+    void refresh().catch(()=>{});
+  } catch (err) { simMessage("暫時無法取消：" + err.message,true); }
 };
 async function closeInterrupted(meeting) {
   if (busy() || !confirm("確定這場模擬已停止？會保留已儲存的進度與標記，不執行整場核對。")) return;

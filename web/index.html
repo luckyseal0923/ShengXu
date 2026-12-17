@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-smart1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261217-worker1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -208,6 +208,17 @@
   <div id="simPanel" hidden>
     <div class="top"><h2>模擬即時會議</h2><span class="badge">不用麥克風</span></div>
     <div id="simSetup">
+      <fieldset id="simModels">
+        <legend>選擇模型</legend>
+        <label><input type="radio" name="simProvider" value="cloud" id="simCloud" checked>
+          <span><strong>雲端版模型</strong><small>Deepgram 語音辨識與講者分段，Gemini 摘要。</small></span>
+        </label>
+        <label><input type="radio" name="simProvider" value="local" id="simLocal">
+          <span><strong>地端版模型</strong><small>Qwen3-ASR 語音辨識、Pyannote 講者分離，Ollama 摘要。</small></span>
+        </label>
+      </fieldset>
+      <p id="simModelStatus" class="hint" role="status"></p>
+      <button id="simReloadModels" class="small" type="button">重新讀取模型狀態</button>
       <label for="simSource">選擇已儲存的錄音</label>
       <select id="simSource"><option value="">請選擇錄音</option></select>
       <input type="file" id="simFile" accept=".m4a,.mp3,.wav,.aac,.flac,.ogg,.opus,.webm,audio/*" hidden>
@@ -222,7 +233,7 @@
           <span><strong>真實串流</strong><small>播放時送 Deepgram，結束時再轉錄整份原檔，兩次都會使用額度。</small></span>
         </label>
       </fieldset>
-      <label class="remember"><input id="simGemini" type="checkbox">用 Gemini 整理這次模擬</label>
+      <label class="remember"><input id="simGemini" type="checkbox"><span id="simSummaryLabel">用 Gemini 整理這次模擬</span></label>
       <p id="simGemHint" class="hint">依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。</p>
       <p class="hint">新音檔會儲存於聲緒，限 1 GB、8 小時以內。模擬另存紀錄，保留原會議，不自動備份至 Drive。請保持分頁開啟，僅使用已獲授權且不含病人或機密資料的音檔。</p>
     </div>
@@ -240,6 +251,7 @@
     </div>
     <p id="simStatus" class="hint" role="status"></p>
     <button type="button" id="simBegin" disabled>開始模擬</button>
+    <button type="button" id="simCancelPreparation" class="small" hidden>取消地端準備</button>
     <div id="simRun" hidden>
       <div class="row">
         <button type="button" id="simToggle">暫停</button>
@@ -257,7 +269,7 @@
   <p class="hint" id="sharedStatus" role="status" hidden></p>
 </section>
 <section class="card" id="notesPanel" tabindex="-1" hidden aria-labelledby="notesTitle">
-  <div class="top"><h2 id="notesTitle">會議紀錄</h2><span class="badge">Gemini</span></div>
+  <div class="top"><h2 id="notesTitle">會議紀錄</h2><span class="badge" id="notesProvider">Gemini</span></div>
   <div class="result-links"><button class="jump-link" data-jump="speechPanel">查看逐字稿 ↓</button><button class="jump-link" data-jump="libraryTitle">回錄音清單</button></div>
   <p id="notesMeeting" class="hint"></p>
   <p id="notesState" role="status" class="hint"></p>
@@ -276,7 +288,7 @@
 </section>
 <section class="card" id="speechPanel" tabindex="-1" hidden>
   <div id="transcriptColumn">
-  <div class="top"><h2>繁中逐字稿</h2><span class="badge">Deepgram · Nova-3</span></div>
+  <div class="top"><h2>繁中逐字稿</h2><span class="badge" id="speechProvider">Deepgram · Nova-3</span></div>
   <div class="result-links"><button class="jump-link" data-jump="notesPanel">查看會議紀錄</button><button class="jump-link" data-jump="libraryTitle">回錄音清單</button></div>
   <p class="hint" id="speechTitle"></p>
   <p class="hint" id="speechState" role="status"></p>
@@ -432,4 +444,4 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/app.js?v=20261217-terms1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261217-terms1"></script><script src="/static/speakers.js?v=20261217-refs1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-smart1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261217-terms1"></script><script src="/static/simulation.js?v=20261217-terms1"></script></body></html>
+</main><script src="/static/app.js?v=20261217-worker1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261217-worker1"></script><script src="/static/speakers.js?v=20261217-worker1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261217-worker1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261217-worker1"></script><script src="/static/simulation.js?v=20261217-worker1"></script></body></html>

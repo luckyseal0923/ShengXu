@@ -11,12 +11,13 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from server import gemini, minutes, transcription, marks
+from server import gemini, minutes, transcription, marks, local_models
 from server.audio_slice import RATE, MAX_SAMPLES
 
 
 class Options(BaseModel):
-    mode: Literal["stream", "replay"]
+    mode: Literal["stream", "replay", "local"]
+    provider: Literal["cloud", "local"] = "cloud"
     summarize: bool = False
     voice_match: bool = False
     plan: marks.Plan | None = None
@@ -30,13 +31,22 @@ class Progress(BaseModel):
 def prepare(source, original, d, options):
     if original["state"] != "complete" or not (source / "recording.original").is_file():
         raise HTTPException(409, "請選擇已完成的錄音。")
-    if options.summarize and not gemini.configured():
+    local = options.provider == "local"
+    if local != (options.mode == "local"):
+        raise HTTPException(422, "模型與模擬方式不符，請重新選擇。")
+    if local:
+        settings = local_models.settings()
+        if not settings["configured"]:
+            raise HTTPException(503, settings["message"])
+        if options.summarize and not settings["summary"]:
+            raise HTTPException(503, "地端摘要模型尚未就緒，請先取消自動摘要。")
+    elif options.summarize and not gemini.configured():
         raise HTTPException(503, "未設定 Gemini，請先取消自動摘要。")
     streaming = options.mode == "stream"
     if streaming and not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram。")
     seed = None
-    if not streaming:
+    if options.mode == "replay":
         speech = transcription.status(source)
         if not speech["final"] or not speech["turns"]:
             raise HTTPException(409, "省額度重播需要已有完整逐字稿的錄音。")
@@ -46,10 +56,10 @@ def prepare(source, original, d, options):
         names.update({k[1:]:v for k,v in labels.items() if k.startswith("d")})
         seed = {"turns": speech["turns"], "names": names}
     title = original.get("original_title") or original.get("filename") or "會議錄音"
-    meeting = {"id": d.name, "source": "simulation", "mode": options.mode, "origin": source.name,
+    meeting = {"id": d.name, "source": "simulation", "mode": options.mode, "model_provider": options.provider, "origin": source.name,
                "original_title": title, "filename": "模擬 · " + title, "state": "simulating",
                "created_at": time.time(), "mime": original["mime"], "size": (source/"recording.original").stat().st_size,
-               "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match,
+               "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match and not local,
                "auto_minutes": options.summarize, "position": 0, "checkpoint": 0}
     d.mkdir()
     try:
@@ -75,8 +85,16 @@ def advance(d, meeting, progress, write):
     meeting["position"] = pos
     finish = progress.action == "finish"
     closing = progress.action != "progress"
-    replay = meeting["mode"] == "replay"
+    local = meeting.get("model_provider") == "local"
+    replay = meeting["mode"] in ("replay", "local")
     if replay:
+        if not (d / "seed.json").is_file():
+            if progress.action != "stop":
+                raise HTTPException(409, "地端逐字稿尚未就緒，請等待準備完成。")
+            meeting.update(state="stopped", ended_at=time.time())
+            write(d, meeting)
+            local_models.cancel(d)
+            return meeting
         seed = json.loads((d / "seed.json").read_text("utf8"))
         turns = seed["turns"] if finish else [t for t in seed["turns"] if t.get("end", t["at"]) <= pos]
         state = transcription.snapshot_replay(d, turns, seed["names"], finish)
@@ -92,7 +110,10 @@ def advance(d, meeting, progress, write):
         meeting["checkpoint"] = checkpoint
     write(d, meeting)
     if replay and closing:
-        (d / "seed.json").unlink(missing_ok=True)
+        if local:
+            local_models.cancel(d)
+        else:
+            (d / "seed.json").unlink(missing_ok=True)
     if finish and not replay:
         transcription.enqueue(d, meeting)
     elif meeting["auto_minutes"] and (finish or (due and not closing)):

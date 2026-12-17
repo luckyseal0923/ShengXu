@@ -1,0 +1,260 @@
+"""Authenticated outbound Mac worker queue. Only explicitly local jobs enter it."""
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import threading
+import time
+import uuid
+
+from fastapi import HTTPException
+
+from server import gemini
+
+_lock = threading.RLock()
+BOOT = uuid.uuid4().hex
+PRESENCE = 45
+LEASE = 75
+ID = r"[0-9a-f]{32}"
+
+
+def enabled():
+    return os.getenv("SHENGXU_LOCAL_TRANSPORT", "direct") == "worker"
+
+
+def data_root():
+    return Path(os.getenv("SHENGXU_DATA", str(Path(__file__).resolve().parent.parent / "data"))).resolve()
+
+
+def root():
+    path = data_root() / ".worker-jobs"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
+def _read(path, default=None):
+    return json.loads(path.read_text("utf8")) if path.is_file() else default
+
+
+def _write(path, value):
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf8")
+    temp.chmod(0o600)
+    temp.replace(path)
+
+
+def authorize(request):
+    token = os.getenv("SHENGXU_WORKER_TOKEN", "")
+    if not enabled() or len(token) < 32:
+        raise HTTPException(503, "地端工作站尚未設定。")
+    expected = ("Bearer " + token).encode()
+    if not hmac.compare_digest(request.headers.get("authorization", "").encode(), expected):
+        raise HTTPException(401, "工作站驗證失敗。")
+
+
+def readiness(asr, summary):
+    with _lock:
+        info = _read(root() / "worker.json", {})
+    online = len(os.getenv("SHENGXU_WORKER_TOKEN", "")) >= 32 and time.time() - info.get("seen", 0) < PRESENCE
+    configured = bool(online and info.get("asr_ready") and info.get("asr_model") == asr)
+    notes = bool(online and info.get("summary_ready") and info.get("summary_model") == summary)
+    return {"configured": configured, "summary": notes, "transport": "worker", "online": online,
+            "asr_model": asr, "summary_model": summary,
+            "message": "Mac mini 地端模型已連線。" if configured else
+                       "Mac mini 已連線，請檢查 SSD、Ollama 與地端模型。" if online else
+                       "Mac mini 地端工作站未連線，請確認主機、網路與外接 SSD。"}
+
+
+def _job(key):
+    if not re.fullmatch(ID, key):
+        raise HTTPException(404, "找不到工作。")
+    path = root() / key
+    meta = _read(path / "job.json")
+    if not meta:
+        raise HTTPException(404, "找不到工作。")
+    return path, meta
+
+
+def _working(key, worker, lease):
+    path, meta = _job(key)
+    if (meta["boot"] != BOOT or meta["status"] != "working" or meta.get("worker") != worker
+            or not hmac.compare_digest(meta.get("lease", ""), lease) or meta.get("until", 0) < time.time()):
+        raise HTTPException(409, "工作已停止或租約已失效。")
+    return path, meta
+
+
+def heartbeat(info):
+    now = time.time()
+    with _lock:
+        old = _read(root() / "worker.json", {})
+        if old.get("worker") != info["worker"] and now - old.get("seen", 0) < PRESENCE:
+            raise HTTPException(409, "另一個地端工作站已連線。")
+        saved = {k: info[k] for k in ("worker", "asr_ready", "summary_ready", "asr_model", "summary_model")}
+        _write(root() / "worker.json", {**saved, "seen": now})
+        active = True
+        if info.get("job"):
+            try:
+                path, meta = _working(info["job"], info["worker"], info.get("lease", ""))
+                meta["until"] = now + LEASE
+                _write(path / "job.json", meta)
+            except HTTPException:
+                active = False
+        return {"active": active}
+
+
+def _terminal(path, meta, status, message=""):
+    meta.update(status=status, message=message, updated=time.time())
+    meta.pop("lease", None)
+    _write(path / "job.json", meta)
+    (path / "input.json").unlink(missing_ok=True)
+    if status != "complete":
+        (path / "result.json").unlink(missing_ok=True)
+
+
+def claim(worker):
+    now = time.time()
+    with _lock:
+        presence = _read(root() / "worker.json", {})
+        if presence.get("worker") != worker or now - presence.get("seen", 0) >= PRESENCE:
+            raise HTTPException(409, "請先更新工作站狀態。")
+        candidates = []
+        for path in root().iterdir():
+            if not re.fullmatch(ID, path.name) or not path.is_dir():
+                continue
+            meta = _read(path / "job.json", {})
+            if meta.get("status") in ("queued", "working") and meta.get("boot") != BOOT:
+                _terminal(path, meta, "failed", "正式站已重新啟動，請重試地端工作。")
+            if meta.get("status") == "queued":
+                candidates.append((meta["created"], path, meta))
+            elif meta.get("status") == "working" and meta.get("until", 0) >= now:
+                return None
+            elif meta.get("status") not in ("queued", "working") and now - meta.get("updated", now) > 86400:
+                shutil.rmtree(path)
+        if not candidates:
+            return None
+        _, path, meta = min(candidates, key=lambda row: row[0])
+        meta.update(status="working", worker=worker, lease=secrets.token_urlsafe(32), until=now + LEASE)
+        _write(path / "job.json", meta)
+        payload = _read(path / "input.json", {})
+        if meta["kind"] == "transcribe":
+            audio = _directory(meta) / "recording.original"
+            payload["size"] = audio.stat().st_size
+        return {"id": path.name, "kind": meta["kind"], "lease": meta["lease"], "payload": payload}
+
+
+def _directory(meta):
+    name = meta["directory"]
+    if not re.fullmatch(rf"(?:\.members/{ID}/)?{ID}", name):
+        raise HTTPException(409, "工作資料位置無效。")
+    path = (data_root() / name).resolve()
+    try:
+        path.relative_to(data_root())
+    except ValueError:
+        raise HTTPException(409, "工作資料位置無效。") from None
+    return path
+
+
+def audio(key, worker, lease):
+    with _lock:
+        _, meta = _working(key, worker, lease)
+        if meta["kind"] != "transcribe":
+            raise HTTPException(409, "這項工作沒有音檔。")
+        path = _directory(meta) / "recording.original"
+        if not path.is_file():
+            raise HTTPException(410, "音檔已無法取得。")
+        return path
+
+
+def complete(key, worker, lease, result):
+    with _lock:
+        path, meta = _working(key, worker, lease)
+        if meta["kind"] == "transcribe":
+            result = validate_turns(result)
+        else:
+            payload = _read(path / "input.json")
+            try:
+                result = gemini.checked(json.dumps(result, ensure_ascii=False), payload["turns"])
+            except (ValueError, TypeError, gemini.Problem):
+                raise HTTPException(422, "摘要格式或原文引用無效。") from None
+        _write(path / "result.json", result)
+        _terminal(path, meta, "complete")
+
+
+def validate_turns(rows):
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError
+    class Turn(BaseModel):
+        model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+        at: float = Field(ge=0, le=28800)
+        end: float = Field(ge=0, le=28800)
+        speaker: int | None = Field(ge=0, le=1000)
+        text: str = Field(min_length=1, max_length=16000)
+    try:
+        if not isinstance(rows, list) or len(rows) > 100000:
+            raise ValueError()
+        checked = [Turn.model_validate(row).model_dump() for row in rows]
+        if any(row["end"] <= row["at"] for row in checked) or any(
+                a["at"] > b["at"] for a, b in zip(checked, checked[1:])):
+            raise ValueError()
+        return checked
+    except (ValueError, TypeError, ValidationError):
+        raise HTTPException(422, "逐字稿格式或時間無效。") from None
+
+
+def fail(key, worker, lease):
+    with _lock:
+        path, meta = _working(key, worker, lease)
+        _terminal(path, meta, "failed", "Mac mini 地端模型處理失敗，請確認 SSD 與 Ollama 後重試；原始資料已保留。")
+
+
+def cancel(directory):
+    name = str(directory.resolve().relative_to(data_root()))
+    with _lock:
+        for path in root().iterdir():
+            if not re.fullmatch(ID, path.name):
+                continue
+            meta = _read(path / "job.json", {})
+            if meta.get("directory") == name and meta.get("status") in ("queued", "working"):
+                _terminal(path, meta, "cancelled", "地端工作已取消。")
+
+
+def dispatch(directory, kind, payload):
+    """Wait in the existing background pool; web requests continue normally."""
+    name = str(directory.resolve().relative_to(data_root()))
+    with _lock:
+        meta = _read(directory / "meeting.json", {})
+        if meta.get("model_provider") != "local":
+            raise gemini.Problem("只有選擇地端模型的會議可交給 Mac mini。")
+        if kind == "transcribe" and meta.get("state") != "simulating":
+            raise gemini.Problem("地端模擬已停止。")
+        key = uuid.uuid4().hex
+        path = root() / key
+        path.mkdir(mode=0o700)
+        _write(path / "input.json", payload)
+        meta = {"boot": BOOT, "kind": kind, "directory": name, "status": "queued", "created": time.time()}
+        _write(path / "job.json", meta)
+    try:
+        while True:
+            with _lock:
+                meta = _read(path / "job.json")
+                state = meta["status"]
+                if state == "complete":
+                    result = _read(path / "result.json")
+                    (path / "result.json").unlink(missing_ok=True)
+                    return result
+                if state in ("cancelled", "failed"):
+                    raise gemini.Problem(meta["message"])
+                now = time.time()
+                presence = _read(root() / "worker.json", {})
+                if ((state == "queued" and now - meta["created"] > 90 and now - presence.get("seen", 0) >= PRESENCE) or
+                        (state == "working" and now > meta["until"]) or now - meta["created"] > 7500):
+                    _terminal(path, meta, "failed", "Mac mini 連線中斷或工作逾時，請恢復連線後重試；原始資料已保留。")
+                    raise gemini.Problem(meta["message"])
+            time.sleep(.5)
+    finally:
+        with _lock:
+            meta = _read(path / "job.json")
+            if meta["status"] in ("queued", "working"):
+                _terminal(path, meta, "failed", "地端工作已中斷，請重試。")

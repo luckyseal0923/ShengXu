@@ -76,7 +76,7 @@ class MinutesTests(unittest.TestCase):
         home = self.client.get("/").text
         self.assertIn('id="speechNotes"', home)
         self.assertNotIn("帶入本機整理", home)
-        self.assertNotIn("Ollama", home)
+        self.assertNotIn('id="localTranscript"', home)
 
     def test_consent_and_auth(self):
         self.create("?transcribe=true")
