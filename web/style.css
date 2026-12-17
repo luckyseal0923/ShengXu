@@ -193,12 +193,12 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #simPanel .top h2 {margin-bottom:10px}
 #simSource {width:100%;min-width:0;margin-top:7px;padding:12px 10px;font-size:16px;border:1px solid #c8ddd5;background:white;border-radius:10px;color:#234841;text-overflow:ellipsis}
 #simName,#simGemHint {margin:6px 0 12px;color:#516e66}
-#simWays {padding:0;margin:14px 0 16px;border:0;min-width:0}
-#simWays legend {padding:0;font-weight:650;font-size:14px}
-#simWays label {display:flex;align-items:flex-start;gap:10px;margin-top:8px;border:1px solid #d8e5df;border-radius:12px;padding:12px;cursor:pointer;font-size:15px}
-#simWays input {flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:#226a58}
-#simWays label:has(:checked) {background:#eff8f3;border-color:#38836e}
-#simWays small {display:block;font-size:13px;line-height:1.6;font-weight:400;color:#45635a;margin-top:3px}
+:is(#simWays,#simModels) {padding:0;margin:14px 0 16px;border:0;min-width:0}
+:is(#simWays,#simModels) legend {padding:0;font-weight:650;font-size:14px}
+:is(#simWays,#simModels) label {display:flex;align-items:flex-start;gap:10px;margin-top:8px;border:1px solid #d8e5df;border-radius:12px;padding:12px;cursor:pointer;font-size:15px}
+:is(#simWays,#simModels) input {flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:#226a58}
+:is(#simWays,#simModels) label:has(:checked) {background:#eff8f3;border-color:#38836e}
+:is(#simWays,#simModels) small {display:block;font-size:13px;line-height:1.6;font-weight:400;color:#45635a;margin-top:3px}
 #simDeck {background:#f0f6f3;border-radius:14px;padding:16px;margin-top:16px;scroll-margin-top:16px}
 #simNow {font-size:14px;overflow-wrap:anywhere}
 .sim-clock {display:flex;justify-content:space-between;align-items:baseline;gap:5px;margin:12px 0 2px;flex-wrap:wrap;font-variant-numeric:tabular-nums}

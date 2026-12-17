@@ -152,7 +152,8 @@ globalThis.meetingMaterials = (() => {
     showTermStatus();
     const plan = planOf();
     if (review && (review.id!==speechId || review.final!==!!currentSpeech?.final || !saved())) clearReview();
-    $("termReview").hidden = !(minutesReady && currentSpeech?.turns.length && (plan.reference_text || plan.reference_terms));
+    $("termReview").hidden = currentSpeech?.model_provider === "local" ||
+      !(minutesReady && currentSpeech?.turns.length && (plan.reference_text || plan.reference_terms));
   }
   function eligible(job,index) {
     const turn = job.turns[index], latest = currentSpeech?.turns[index];
@@ -190,6 +191,7 @@ globalThis.meetingMaterials = (() => {
     results.append(card);
   }
   trigger.onclick = async()=>{
+    if (currentSpeech?.model_provider === "local") return alert("地端模擬請使用人工文字校正。");
     if (!saved()) return alert("請先在「編輯會議資料」按「儲存設定」。");
     if (!confirm("將本場已儲存的參考文字、術語和目前逐字稿送至 Google Gemini 校對，會使用額度。每次最多列出 30 筆，採用後才加上校正標記。請確認已取得同意且不含個資或機密。")) return;
     const job = review = {id:speechId,final:!!currentSpeech.final,turns:currentSpeech.turns.slice()};

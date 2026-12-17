@@ -13,12 +13,37 @@
 
 ### 用音檔練習標記
 
+模擬頁可先選「雲端版模型」或「地端版模型」，每場各自保存選擇與結果。切換模型會清除自動摘要的勾選，開始前可重新選擇。下列兩種重播／串流方式屬於雲端版；地端版的設定與流程見下節。
+
 1. 有完整逐字稿時預設「省額度重播」。每段發言播完才顯示文字，無須重新送 Deepgram。若只有新音檔，也可以先從一般上傳轉錄一次，再回來練習。
 2. 要測試辨識與斷句，請選「真實串流」。播放時伺服器依播放進度傳送原始音訊給 Deepgram。播完或選「完成整場核對」會再轉錄整份音檔，兩次都使用額度。加速播放時文字可能延遲。
 3. 支援暫停、繼續、0.5、1、1.5 和 2 倍速。「標記剛才 15 秒」和逐段標記都依原始音檔時間保存。Gemini 預設關閉，勾選後約每 5 分鐘依已播放的逐字稿和對應標記整理暫稿，整場完成時再整理全稿。
 4. 提前結束可選「只保留已播進度」，不再核對全稿。若選「完成整場核對」，會包含尚未播放的內容。中途關閉網頁時，可從清單結束未完成的模擬。重開模擬會建立新紀錄，從頭播放。
 
 每場模擬都有獨立的逐字稿、標記與摘要。錄音以同一資料卷的硬連結共用，不重複備份。刪除資料時需一併處理對應模擬紀錄，才能移除所有音檔連結。
+
+### 地端模型模擬
+
+- 語音辨識使用 Ollama 的 `frozenlab/qwen3-asr:1.7b` 社群封裝，講者分離使用 Pyannote Community-1，選用的摘要預設為已安裝的 `qwen3:14b`。無須 Deepgram 或 Gemini 金鑰。準備或摘要失敗會顯示錯誤，不會切換至雲端服務。
+- 地端版先處理完整音檔，完成後依播放進度顯示逐字稿，支援原有的播放速度、時間標記、人工校正與獨立紀錄。不是即時串流辨識；提前停止播放時，完整音檔已經在地端處理，但只保留已播放的逐字稿與標記。準備期間可取消。
+- Pyannote 先提供單一講者的時間區間，再將每段最多 30 秒的音訊交給 Qwen3-ASR。文字轉為繁體，時間標記採講者片段邊界，沒有逐字強制對齊。重疊語音、短片段和說話者切換處需人工回聽核對。本模式不啟用另套 CAM++ 聲音比對或 Gemini 講者／用詞建議。
+- 摘要選用地端 Ollama，沿用原有的原文引用驗證、標記及會議資料。為避免截斷證據，目前輸入（含提示、結構與資料）保守限制為 22,000 UTF-8 位元組，超長會保留逐字稿並顯示錯誤；建議先用短音檔比較模型。
+
+地端模型必須在**執行聲緒後端的主機**上可用。瀏覽器在手機或另一台電腦都可以，但部署在 VPS 的聲緒無法直接讀取 Mac 的 Ollama 或外接 SSD；VPS 尚未配置本機模型時，地端開始按鈕會停用。此功能不會公開 Mac 的 Ollama 埠或自動建立跨主機連線。
+
+在 Mac 啟動聲緒前，設定已有的獨立 Pyannote 環境及模型路徑（可位於外接 SSD）：
+
+```bash
+export SHENGXU_LOCAL_PYTHON='/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/runtime/bin/python'
+export SHENGXU_PYANNOTE_MODEL='/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/model'
+# 選填；以下為預設值
+export SHENGXU_LOCAL_ASR_MODEL='frozenlab/qwen3-asr:1.7b'
+export SHENGXU_LOCAL_SUMMARY_MODEL='qwen3:14b'
+```
+
+啟動 Ollama（`127.0.0.1:11434`），確認 `ollama list` 包含上述兩個模型。Pyannote 環境需要 `pyannote.audio` 4.x、PyTorch、TorchCodec 與可用的 FFmpeg；下載 Community-1 前須登入 Hugging Face 並同意其使用條件。模型資料夾需包含 `config.yaml`、`segmentation/pytorch_model.bin`、`embedding/pytorch_model.bin`、`plda/plda.npz`、`plda/xvec_transform.npz`。執行時採離線載入並關閉遙測，不需把 Hugging Face 權杖放進聲緒。Pyannote 依賴不加入一般網頁環境或 Docker 映像，避免改動雲端版的執行環境。
+
+模型存在、SSD 已掛載且 Ollama 正常時，在模擬頁按「重新讀取模型狀態」會顯示已就緒。每次只處理一份地端準備工作；重啟後中斷的工作需重新建立模擬。
 
 ## 啟動 Mac 伺服器
 

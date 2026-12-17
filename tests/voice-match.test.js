@@ -44,7 +44,17 @@ test("matching follows eligible modes without a second checkbox",()=>{
   const home=fs.readFileSync(path.join(__dirname,"../web/index.html"),"utf8");
   assert.doesNotMatch(home,/id="(soundOpt|autoSpeech|autoMinutes)"/);
   assert.match(home,/id="soundStop"/);
-  assert.match(home,/<summary>會議前資料設定.*非必填.*完整性/);
+  assert.match(home,/<summary>會議前資料設定.*選填/);
+});
+
+test("local simulation uses Pyannote without the separate CAM++ matching option",()=>{
+  const {state,fields}=setup();
+  fields.livePanel.hidden=true;
+  fields.simPanel.hidden=false;
+  state.localSimulation=()=>true;
+  state.updateSoundOption();
+  assert.equal(state.soundRequested(),false);
+  assert.equal(fields.soundSetup.hidden,true);
 });
 
 test("replay works without Deepgram, uploads and unavailable models stay off",()=>{

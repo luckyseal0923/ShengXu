@@ -5,7 +5,7 @@ from pathlib import Path
 from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
-from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers
+from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers, local_models
 from server import voice_model, voice_match, speaker_names
 from starlette.concurrency import run_in_threadpool
 from server.sessions import PasswordChangeRequired, ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
@@ -377,7 +377,18 @@ def simulate(meeting: str, body: simulation.Options, request: Incoming):
         if body.plan:
             marks.set_plan(d, body.plan)
         write(d, meta)
+    if body.provider == "local":
+        local_models.start(d)
     return {"meeting": meta, "seed": seed}
+
+
+@app.get("/api/meetings/{meeting}/simulate/preparation")
+def simulation_preparation(meeting: str, request: Incoming):
+    d = folder(meeting, auth(request))
+    meta = read(d)
+    if meta.get("model_provider") != "local" or meta.get("source") != "simulation":
+        raise HTTPException(409, "這不是地端模擬。")
+    return local_models.preparation(d, include_seed=meta["state"] == "simulating")
 
 
 @app.post("/api/meetings/{meeting}/simulate/progress")
@@ -521,7 +532,7 @@ def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
 def transcription_settings(request: Incoming):
     owner = auth(request)
     return {"configured": transcription.configured(), "gemini": gemini.configured(),
-            "voice_match":voice_model.PATH.is_file()}
+            "voice_match":voice_model.PATH.is_file(), "local": local_models.settings()}
 
 
 @app.get("/api/meetings/{meeting}/transcription")
@@ -529,6 +540,7 @@ def transcript(meeting: str, request: Incoming):
     owner = auth(request)
     d = folder(meeting, owner)
     data = transcription.status(d)
+    data["model_provider"] = local_models.provider(d)
     data["marks"] = marks.read(d)
     data.update(speakers.project(data, data["marks"]))
     data.update(speaker_names.resolve(speaker_names.read(d),data,data["marks"]))
@@ -570,6 +582,8 @@ async def import_material(request: Incoming, kind: str):
 @app.post("/api/meetings/{meeting}/proofread")
 def proofread_meeting(meeting: str, request: Incoming, version: int, final: bool):
     d = folder(meeting,auth(request))
+    if local_models.provider(d) == "local":
+        raise HTTPException(409, "地端模擬請使用人工文字校正。")
     data = marks.read(d)
     speech = transcription.status(d)
     if data["version"] != version or bool(speech.get("final")) != final:
@@ -621,6 +635,8 @@ def speaker_edit(meeting: str, edit: speakers.Edit, request: Incoming):
 def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming):
     owner = auth(request)
     d = folder(meeting, owner)
+    if local_models.provider(d) == "local":
+        raise HTTPException(409, "地端模擬請回聽後手動指定講者。")
     try:
         return speakers.suggest(transcription.status(d), marks.read(d), body)
     except ValueError as exc:
@@ -632,9 +648,11 @@ def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming)
 @app.post("/api/meetings/{meeting}/transcription", status_code=202)
 def start_transcription(meeting: str, request: Incoming, summarize: bool = False):
     owner = auth(request)
+    d = folder(meeting, owner)
+    if local_models.provider(d) == "local":
+        raise HTTPException(409, "地端模擬使用獨立準備的逐字稿，請重新建立模擬來重試。")
     if summarize and not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
-    d = folder(meeting, owner)
     if not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram 金鑰")
     with lock:
@@ -651,7 +669,10 @@ def start_transcription(meeting: str, request: Incoming, summarize: bool = False
 def request_minutes(meeting: str, request: Incoming):
     owner = auth(request)
     d = folder(meeting, owner)
-    if not gemini.configured():
+    if local_models.provider(d) == "local":
+        if not local_models.settings()["summary"]:
+            raise HTTPException(503, "地端摘要模型尚未就緒。")
+    elif not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
     data = transcription.status(d)
     if not data["final"] or not data["turns"]:
@@ -736,7 +757,7 @@ async def stream_audio(meeting: str, ws: WebSocket):
 
         def allowed():
             m = read(d)
-            return (m.get("stream") and m.get("auto_transcribe") and m["state"] in ("recording", "simulating")
+            return (m.get("model_provider") != "local" and m.get("stream") and m.get("auto_transcribe") and m["state"] in ("recording", "simulating")
                     and sessions.lookup(token, device) is not None)
 
         with lock:

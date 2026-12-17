@@ -5,7 +5,8 @@
 let soundReady=false, soundSession=null;
 function updateSoundOption() {
   const live=!$("livePanel").hidden;
-  $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy();
+  const local=!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation();
+  $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy() || local;
   const waiting = live && (!speechReady || !minutesReady);
   $("soundBadge").textContent=!soundReady || waiting ? "暫不可用" : "自動啟用";
   $("soundInfo").textContent=!soundReady ? "聲音模型尚未就緒，仍可手動校正講者。" :
@@ -14,6 +15,7 @@ function updateSoundOption() {
 }
 // Matching follows the selected mode. It must never enable a paid service.
 function soundRequested() {
+  if (!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation()) return false;
   return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
     (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && minutesReady));
 }

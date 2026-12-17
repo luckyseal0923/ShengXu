@@ -653,7 +653,7 @@ function meetingRow(m) {
   const imported = m.source === "upload" || practice;
   const badge = document.createElement("span");
   badge.className = imported ? "badge import" : "badge";
-  badge.textContent = practice ? (m.mode === "replay" ? "模擬 · 省額度" : "模擬 · 串流") : m.practice ? "練習音檔" : imported ? "上傳錄音檔" : "即時錄音";
+  badge.textContent = practice ? (m.model_provider === "local" ? "模擬 · 地端模型" : m.mode === "replay" ? "模擬 · 雲端版重播" : "模擬 · 雲端串流") : m.practice ? "練習音檔" : imported ? "上傳錄音檔" : "即時錄音";
   const title = document.createElement("strong");
   title.textContent = m.speech?.topic || (imported ? m.filename : "會議錄音");
   const info = document.createElement("div");
@@ -785,12 +785,14 @@ $("driveConnect").onclick = async () => {
 
 let minutesReady = false;
 let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null, speechRequest = 0;
+let localModelSettings = {configured:false,summary:false};
 
 function resetSpeech() {
   meetingNote.reset();
   clearPeople();
   speechRequest++;
   speechReady = minutesReady = false;
+  localModelSettings = {configured:false,summary:false};
   clearMinutes();
   resetMarks();
   resetVoicePanel();
@@ -805,6 +807,7 @@ function resetSpeech() {
 async function speechSettings() {
   const generation = epoch;
   speechReady = minutesReady = soundReady = false;
+  localModelSettings = {configured:false,summary:false};
   $("retrySettings").hidden = true;
   $("smartStatus").textContent = "正在讀取智慧錄音設定…";
   controls();
@@ -814,6 +817,7 @@ async function speechSettings() {
     speechReady = !!settings.configured;
     minutesReady = !!settings.gemini;
     soundReady=!!settings.voice_match;
+    localModelSettings = settings.local || {configured:false,summary:false};
     const missing = [!speechReady && "Deepgram 轉錄", !minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent = missing.length
       ? "智慧錄音暫時無法開始，請聯絡管理者設定" + missing.join("及") + "。" : "";
@@ -861,7 +865,7 @@ function speechRow(m, row, tools) {
     view.onclick = () => watchSpeech(m, true);
     tools.insertBefore(view,tools.lastChild);
   }
-  if (!finished || !speechReady || ["working","complete"].includes(state)) return;
+  if (!finished || m.model_provider === "local" || !speechReady || ["working","complete"].includes(state)) return;
   function offer(summarize) {
     const start = document.createElement("button");
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
@@ -928,6 +932,7 @@ async function watchSpeech(m, scroll) {
     }
     adoptMarks(data.marks);
     currentSpeech = data;
+    $("speechProvider").textContent = data.model_provider === "local" ? "Qwen3-ASR · Community-1" : "Deepgram · Nova-3";
     meetingNote.sync(markData);
     if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
@@ -970,6 +975,9 @@ $("downloadText").onclick = () => {
 
 let notesDownload = "";
 let detailedMinutes = false;
+function summaryAvailable() {
+  return currentSpeech?.model_provider === "local" ? localModelSettings.summary : minutesReady;
+}
 function clearMinutes(resetFormat = true) {
   if (resetFormat) detailedMinutes = false;
   $("minutesFormat").hidden = true;
@@ -988,11 +996,14 @@ function renderMinutes(result, meeting) {
   const notes = result.notes;
   const stale = !!notes && (result.stale || (result.version || 0) !== (markData.summary_version ?? markData.version));
   if (!ready && !notes && !failed && !working && !meeting?.auto_minutes) return;
-  if (!minutesReady && !notes && !failed && !working) return;
+  const local = currentSpeech.model_provider === "local";
+  const available = summaryAvailable();
+  if (!available && !notes && !failed && !working) return;
   $("notesPanel").hidden = false;
+  $("notesProvider").textContent = local ? "地端 Ollama" : "Gemini";
   $("notesTitle").textContent = ready ? "會議紀錄" : "會中暫定重點";
   $("notesMeeting").textContent = (planOf().topic || $("speechTitle").textContent) + (planOf().attendees ? " · 出席 "+planOf().attendees+" 人" : "");
-  $("makeNotes").hidden = !ready || !minutesReady || working || (!!notes && !stale && !failed);
+  $("makeNotes").hidden = !ready || !available || working || (!!notes && !stale && !failed);
   $("makeNotes").textContent = failed ? "重新產生會議紀錄" : stale ? "更新會議紀錄" : "產生會議紀錄";
   const action = $("speechNotes");
   action.hidden = $("makeNotes").hidden && !notes && !working;
@@ -1002,8 +1013,8 @@ function renderMinutes(result, meeting) {
     ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
     : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
     : stale ? (ready ? "筆記、會議資料或標記已變更。下方仍為舊版，請按「更新會議紀錄」。" : "已儲存的變更會納入下一次整理。")
-    : notes ? (ready ? "可直接切換版本，不會重複使用 Gemini 額度。點時間核對原始發言後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
-    : ready ? "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。"
+    : notes ? (ready ? "可直接切換版本。點時間核對原始發言後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
+    : ready ? (local ? "可由地端 Ollama 整理這份逐字稿。" : "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。")
     : currentSpeech.final ? "未辨識到語音，沒有送出會議紀錄請求。"
     : currentSpeech.status === "failed" ? "轉錄尚未完成，請先處理錄音。" : "等候可用的逐字稿。";
   if (!notes) return;
@@ -1119,14 +1130,16 @@ $("speechNotes").onclick = () => {
 };
 
 $("makeNotes").onclick = async () => {
-  if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !minutesReady ||
-      !confirm("確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
+  if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !summaryAvailable()) return;
+  const local = currentSpeech.model_provider === "local";
+  if (!confirm(local ? "由這台聲緒伺服器的地端 Ollama 整理逐字稿、會議資料與標記。開始產生會議紀錄？" :
+      "確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
   const id = speechId, generation = epoch;
   $("speechNotes").disabled = $("makeNotes").disabled = true;
   try {
     if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("會議筆記尚未儲存，請先重試儲存再產生紀錄。");
     if (generation !== epoch || speechId !== id) return;
-    $("notesState").textContent = "正在請 Gemini 產生會議紀錄…";
+    $("notesState").textContent = local ? "正在以地端 Ollama 產生會議紀錄…" : "正在請 Gemini 產生會議紀錄…";
     $("notesPanel").scrollIntoView({block:"start"});
     const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
     if (generation !== epoch || speechId !== id) return;

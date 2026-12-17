@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 import wave
@@ -11,7 +12,7 @@ import wave
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from server import gemini, minutes, simulation, transcription, live
+from server import gemini, minutes, simulation, transcription, live, local_models
 
 
 def audio():
@@ -51,6 +52,11 @@ class Runs(unittest.TestCase):
         self.dg = self.use(patch.object(transcription,"transcribe",return_value=(32000,self.rows)))
         self.ws = self.use(patch.object(live,"connect"))
         self.ai = self.use(patch.object(gemini,"summarize",return_value={"overview":"完成"}))
+        self.local_settings = self.use(patch.object(local_models, "settings", return_value={
+            "configured": True, "summary": True, "message": "地端模型已就緒。"}))
+        self.local_asr = self.use(patch.object(local_models, "transcribe", return_value=[
+            {**row, "text": "地端" + row["text"]} for row in self.rows]))
+        self.local_ai = self.use(patch.object(local_models, "summarize", return_value={"overview":"地端完成"}))
         self.addCleanup(self.wait)
 
     def use(self,ctx):
@@ -59,11 +65,11 @@ class Runs(unittest.TestCase):
         return value
 
     def wait(self):
-        for pool in [transcription._pool,minutes._pool]:
+        for pool in [local_models._pool,transcription._pool,minutes._pool]:
             pool.submit(lambda:None).result(8)
 
-    def start(self,mode="replay",summarize=False):
-        r = self.client.post(self.base+"/simulate",json={"mode":mode,"summarize":summarize})
+    def start(self,mode="replay",summarize=False,provider="cloud"):
+        r = self.client.post(self.base+"/simulate",json={"mode":mode,"summarize":summarize,"provider":provider})
         self.assertEqual(r.status_code,201,r.text)
         self.m = r.json()["meeting"]
         self.url = "/api/meetings/"+self.m["id"]
@@ -102,6 +108,122 @@ class Runs(unittest.TestCase):
         self.ws.assert_not_called()
         self.queue.assert_not_called()
         self.ai.assert_not_called()
+        self.local_asr.assert_not_called()
+        self.local_ai.assert_not_called()
+
+    def test_local_generates_own_turns_and_routes_notes_without_cloud_keys(self):
+        with patch.dict(os.environ, DEEPGRAM_API_KEY="", GEMINI_API_KEY=""):
+            self.assertIsNone(self.start("local", True, "local"))
+            self.wait()
+            prepared = self.client.get(self.url+"/simulate/preparation").json()
+            self.assertEqual(prepared["status"], "complete")
+            self.assertEqual(prepared["seed"]["names"], {})
+            self.assertEqual(prepared["seed"]["turns"], self.local_asr.return_value)
+            self.assertEqual(self.m["model_provider"], "local")
+            self.assertFalse(self.m["stream"])
+            self.advance(.5)
+            self.assertFalse(self.speech()["turns"])
+            self.advance(300)
+            self.assertEqual(self.local_ai.call_count, 1)
+            self.assertNotIn("未來內容", str(self.local_ai.call_args))
+            self.advance(322,"finish")
+            self.assertEqual(self.local_ai.call_count, 2)
+            self.assertEqual(self.speech()["minutes"]["provider"], "local")
+            self.assertEqual(self.speech()["model_provider"], "local")
+            self.assertTrue(self.speech()["final"])
+            self.assertEqual(transcription.status(self.source)["turns"], self.rows)
+            self.assertFalse((self.root/self.m["id"]/"seed.json").exists())
+            self.dg.assert_not_called()
+            self.ai.assert_not_called()
+            self.ws.assert_not_called()
+            self.queue.assert_not_called()
+
+    def test_local_endpoints_cannot_accidentally_call_cloud(self):
+        self.start("local", False, "local")
+        self.wait()
+        self.advance(2,"finish")
+        with patch.object(gemini,"proofread") as proofread, patch.object(simulation.local_models,"settings",return_value={"summary":False}):
+            for suffix, body in [("/transcription", None), ("/proofread?version=0&final=true", None),
+                                 ("/speaker-suggestions", {"version":0,"final":True}), ("/minutes", None)]:
+                res = self.client.post(self.url+suffix, json=body)
+                self.assertIn(res.status_code, (409,503), res.text)
+            proofread.assert_not_called()
+        with self.assertRaises(WebSocketDisconnect):
+            with self.client.websocket_connect(self.url+"/live",headers={"origin":"https://testserver"}) as ws:
+                ws.send_text(self.tab)
+                ws.receive_json()
+        self.dg.assert_not_called()
+        self.ai.assert_not_called()
+        self.ws.assert_not_called()
+
+    def test_local_not_ready_rejects_without_fallback_and_mismatches_reject(self):
+        self.local_settings.return_value = {"configured":False,"summary":False,"message":"尚未就緒"}
+        r = self.client.post(self.base+"/simulate",json={"provider":"local","mode":"local"})
+        self.assertEqual(r.status_code,503)
+        for provider, mode in [("local","replay"),("local","stream"),("cloud","local")]:
+            r = self.client.post(self.base+"/simulate",json={"provider":provider,"mode":mode})
+            self.assertEqual(r.status_code,422)
+        self.local_asr.assert_not_called()
+        self.dg.assert_not_called()
+
+    def test_local_preparation_auth_and_cancel_never_publishes_unplayed_seed(self):
+        entered, release = threading.Event(), threading.Event()
+        def work(_):
+            entered.set()
+            release.wait(4)
+            return self.rows
+        self.local_asr.side_effect = work
+        self.addCleanup(release.set)
+        self.start("local", True, "local")
+        self.assertTrue(entered.wait(2))
+        with TestClient(self.client.app) as anon:
+            self.assertEqual(anon.get(self.url+"/simulate/preparation").status_code,401)
+        from server import app
+        app.sessions.register("test-123456", {"email":"other@example.invalid"})
+        uid = app.sessions.members()[0]["id"]
+        app.sessions.review(uid, "approve")
+        other = app.sessions.issue(False, owner=uid)[0]
+        self.assertEqual(self.client.get(self.url+"/simulate/preparation",headers={"x-shengxu-session":other}).status_code,404)
+        self.assertEqual(self.client.get(self.url+"/simulate/preparation").json()["status"],"working")
+        self.assertEqual(self.client.post(self.url+"/simulate/progress",json={"position":0,"action":"finish"}).status_code,409)
+        r = self.client.post(self.url+"/simulate/progress",json={"position":0,"action":"stop"})
+        self.assertEqual(r.json()["state"],"stopped")
+        self.assertEqual(self.client.get(self.url+"/simulate/preparation").json()["status"],"cancelled")
+        release.set()
+        self.wait()
+        self.assertNotIn("seed",self.client.get(self.url+"/simulate/preparation").json())
+        self.assertFalse((self.root/self.m["id"]/"seed.json").exists())
+        self.assertFalse(self.speech()["turns"])
+        self.local_ai.assert_not_called()
+        self.dg.assert_not_called()
+        self.ai.assert_not_called()
+
+    def test_local_failure_stays_failed_and_cloud_keeps_original_provider(self):
+        self.local_asr.side_effect = local_models.Problem("地端辨識測試失敗")
+        self.start("local", False, "local")
+        self.wait()
+        state = self.client.get(self.url+"/simulate/preparation").json()
+        self.assertEqual(state["status"], "failed")
+        self.assertIn("地端辨識測試失敗", state["message"])
+        self.dg.assert_not_called()
+        self.start()
+        self.assertEqual(self.m["model_provider"],"cloud")
+        self.assertEqual(self.client.get(self.url+"/simulate/preparation").status_code,409)
+
+    def test_local_summary_failure_is_retryable_without_cloud_fallback(self):
+        self.local_ai.side_effect = local_models.Problem("地端摘要測試失敗")
+        self.start("local", True, "local")
+        self.wait()
+        self.advance(322,"finish")
+        self.assertEqual(self.speech()["minutes"]["status"], "failed")
+        self.assertTrue(self.speech()["turns"])
+        self.local_ai.side_effect = None
+        self.assertEqual(self.client.post(self.url+"/minutes").status_code,202)
+        self.wait()
+        self.assertEqual(self.speech()["minutes"]["status"], "complete")
+        self.assertEqual(self.local_asr.call_count, 1)
+        self.ai.assert_not_called()
+        self.dg.assert_not_called()
 
     def test_only_played_material_goes_to_optional_previews(self):
         self.start(summarize=True)
