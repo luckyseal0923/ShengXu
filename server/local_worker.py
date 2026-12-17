@@ -94,6 +94,8 @@ class Worker:
         info = {"worker": self.config["worker"], "asr_ready": ready["configured"],
                 "summary_ready": ready["summary"], "asr_model": ready["asr_model"],
                 "summary_model": ready["summary_model"], "realtime": ready["realtime"],
+                "asr_models": ready.get("asr_models", []), "diarization_ready": ready.get("diarization_ready", False),
+                "streaming_ready": ready.get("streaming_ready", False),
                 "stream_speakers": ready.get("stream_speakers", False)}
         info["sentence_stream"] = ready.get("sentence_stream", False)
         if self.current:

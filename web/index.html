@@ -176,6 +176,9 @@
         <span><strong>地端即時逐字稿</strong><small>邊出文字邊辨識講者，依停頓或換人收段，結束後校正全稿。</small></span>
       </label>
     </fieldset>
+    <div id="liveAsrField" hidden><label for="liveAsr">地端語音辨識模型</label>
+      <select id="liveAsr" aria-describedby="liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+      <p id="liveAsrHint" class="hint"></p></div>
     <label id="liveSummaryOption" class="remember" hidden><input id="liveSummary" type="checkbox"><span>會後用地端 Ollama 整理摘要</span></label>
     <div class="record-clock"><div id="timer">00:00</div>
       <svg viewBox="0 0 184 48" aria-hidden="true" focusable="false"><path d="M2 22v4m8-8v12m8-9v6m8-16v26m8-20v14m8-24v34m8-27v20m8-25v30m8-20v10m8-14v18m8-13v8m8-18v28m8-35v42m8-33v24m8-18v12m8-10v8m8-17v26m8-30v34m8-24v14m8-19v24m8-18v12m8-8v4m8-6v8"/></svg>
@@ -227,6 +230,9 @@
           <span><strong>地端版模型</strong><small>播放時同步顯示文字與講者，跨段沿用編號，會後校正全稿；可選地端摘要。</small></span>
         </label>
       </fieldset>
+      <div id="simAsrField" hidden><label for="simAsr">地端語音辨識模型</label>
+        <select id="simAsr" aria-describedby="simAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+        <p id="simAsrHint" class="hint"></p></div>
       <p id="simModelStatus" class="hint" role="status"></p>
       <button id="simReloadModels" class="small" type="button">重新讀取模型狀態</button>
       <label for="simSource">選擇已儲存的錄音</label>
@@ -454,4 +460,4 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/app.js?v=20261218-caption2"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261218-caption2"></script><script src="/static/speakers.js?v=20261218-caption2"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=20261218-caption2"></script></body></html>
+</main><script src="/static/local-models.js?v=20261218-asr-choice1"></script><script src="/static/app.js?v=20261218-asr-choice1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261218-asr-choice1"></script><script src="/static/speakers.js?v=20261218-asr-choice1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=20261218-asr-choice1"></script></body></html>

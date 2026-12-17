@@ -60,12 +60,18 @@ def readiness(asr, summary):
     with _lock:
         info = _read(root() / "worker.json", {})
     online = len(os.getenv("SHENGXU_WORKER_TOKEN", "")) >= 32 and time.time() - info.get("seen", 0) < PRESENCE
-    configured = bool(online and info.get("asr_ready") and info.get("asr_model") == asr)
+    choices = info.get("asr_models", [])
+    diarization = bool(info.get("diarization_ready")) if choices else bool(info.get("asr_ready"))
+    has_asr = asr in {row["id"] for row in choices} if choices else bool(info.get("asr_ready") and info.get("asr_model") == asr)
+    configured = bool(online and diarization and has_asr)
     notes = bool(online and info.get("summary_ready") and info.get("summary_model") == summary)
-    streaming = bool(configured and info.get("realtime") and info.get("stream_speakers") and info.get("sentence_stream"))
+    streaming_ready = bool(info.get("streaming_ready")) if choices else bool(info.get("realtime") and info.get("stream_speakers") and info.get("sentence_stream"))
+    streaming = bool(configured and streaming_ready)
     return {"configured": configured, "summary": notes, "transport": "worker", "online": online,
             "realtime": streaming, "stream_speakers": streaming,
             "sentence_stream": streaming,
+            "asr_models": choices if online else [], "diarization_ready": bool(online and diarization),
+            "streaming_ready": bool(online and streaming_ready),
             "asr_model": asr, "summary_model": summary,
             "message": "Mac mini 地端模型已連線。" if streaming else
                        "請更新 Mac 工作站與 LocalGate，並確認即時講者模型權限。" if configured else
@@ -101,6 +107,9 @@ def heartbeat(info):
         saved["realtime"] = bool(info.get("realtime"))
         saved["stream_speakers"] = bool(info.get("stream_speakers"))
         saved["sentence_stream"] = bool(info.get("sentence_stream"))
+        saved["asr_models"] = info.get("asr_models", [])
+        saved["diarization_ready"] = bool(info.get("diarization_ready"))
+        saved["streaming_ready"] = bool(info.get("streaming_ready"))
         _write(root() / "worker.json", {**saved, "seen": now})
         active = True
         if info.get("job"):

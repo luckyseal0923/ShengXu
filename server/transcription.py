@@ -81,7 +81,7 @@ def transcribe(directory, count, skip):
                 raise Incomplete("片段暫時無法解碼，收到下一段或結束錄音後會再處理。")
             raise Problem("無法解碼完整音檔，請檢查錄音格式及長度（上限 8 小時）。")
         if local:
-            turns = (worker_queue.dispatch(directory, "transcribe", {"asr_model": local_models.asr_model()}, audio=path)
+            turns = (worker_queue.dispatch(directory, "transcribe", {"asr_model": local_models.asr_model(directory)}, audio=path)
                      if worker_queue.enabled() else local_models._infer(directory, path))
             return int(result.stdout), local_models._traditional(turns)
         terms = meeting_keyterms(directory)

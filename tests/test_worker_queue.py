@@ -111,6 +111,49 @@ class RemoteWorker(unittest.TestCase):
         with patch.object(worker_queue.time,"time",return_value=time.time()+60):
             self.assertFalse(local_models.settings()["configured"])
 
+    def test_selected_asr_is_saved_and_carried_to_the_worker_without_changing_default(self):
+        selected = "MediaTek-Research/Breeze-ASR-26"
+        self.info.update(asr_models=[{"id": self.info["asr_model"], "label": "Qwen3-ASR"},
+            {"id": selected, "label": "Breeze-ASR-26", "description": "國台語混合"}],
+            diarization_ready=True, streaming_ready=True)
+        self.beat()
+        state = self.client.get("/api/transcription").json()["local"]
+        self.assertEqual(len(state["asr_models"]), 2)
+        self.assertNotEqual(state["asr_model"], selected)
+        response = self.client.post("/api/meetings/"+self.source.name+"/simulate",
+            json={"mode":"local", "provider":"local", "asr_model":selected})
+        self.assertEqual(response.status_code,201,response.text)
+        meeting = response.json()["meeting"]
+        directory = self.root / meeting["id"]
+        self.runs.append(directory)
+        self.assertEqual(meeting["asr_model"],selected)
+        self.assertEqual(local_models.asr_model(directory),selected)
+        job = self.claim()
+        self.assertEqual(job["payload"]["asr_model"],selected)
+        self.complete(job,self.rows).raise_for_status()
+        local_models._pool.submit(lambda:None).result(4)
+        self.info["asr_models"] = self.info["asr_models"][:1]
+        self.beat()
+        denied = self.client.post("/api/meetings/"+self.source.name+"/simulate",
+            json={"mode":"local", "provider":"local", "asr_model":selected})
+        self.assertEqual(denied.status_code,503)
+
+    def test_local_recording_keeps_its_selected_model_and_rejects_unadvertised_models(self):
+        selected = "adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"
+        self.info.update(asr_models=[{"id":selected,"label":"Taiwan Tongues ASR CE"}],
+                         diarization_ready=True,streaming_ready=True)
+        self.beat()
+        response = self.client.post("/api/meetings",params={"provider":"local","transcribe":"true",
+            "stream":"true","asr_model":selected})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["asr_model"],selected)
+        refused = self.client.post("/api/meetings",params={"provider":"local","transcribe":"true",
+            "asr_model":"unauthorized/model"})
+        self.assertEqual(refused.status_code,503)
+        empty = self.client.post("/api/meetings",params={"provider":"local","transcribe":"true","asr_model":""})
+        self.assertEqual(empty.status_code,422)
+        self.cloud_asr.assert_not_called()
+
     def test_remote_audio_turns_and_notes_return_to_the_original_account(self):
         self.start(summarize=True)
         job=self.claim()

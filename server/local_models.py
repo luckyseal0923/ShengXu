@@ -28,7 +28,13 @@ def provider(d):
     return "local" if meta.get("model_provider") == "local" else "cloud"
 
 
-def asr_model():
+def asr_model(directory=None):
+    if directory is not None:
+        path = directory / "meeting.json"
+        if path.is_file():
+            model = json.loads(path.read_text("utf8")).get("asr_model")
+            if isinstance(model, str) and model:
+                return model
     return os.getenv("SHENGXU_LOCAL_ASR_MODEL", "frozenlab/qwen3-asr:1.7b")
 
 
@@ -36,17 +42,24 @@ def summary_model():
     return os.getenv("SHENGXU_LOCAL_SUMMARY_MODEL", "qwen3:14b")
 
 
-def settings():
+def settings(selected=None):
+    selected = asr_model() if selected is None else selected
     if worker_queue.enabled():
-        return worker_queue.readiness(asr_model(), summary_model())
+        return worker_queue.readiness(selected, summary_model())
     names = localgate.catalog()
-    ready = localgate.PYANNOTE in names and asr_model() in names
-    streaming = bool(ready and localgate.CAMPPLUS in names and
+    choices = [{"id": name, **{field: info.get(field, [] if field == "use_cases" else "") for field in
+        ("label", "description", "use_cases", "output_note")}} for name, info in sorted(names.items())
+        if len(name) <= 160 and (info.get("kind") == "transcription" or ("kind" not in info and name == asr_model()))]
+    diarization = localgate.PYANNOTE in names
+    ready = diarization and selected in {row["id"] for row in choices}
+    streaming_ready = bool(diarization and localgate.CAMPPLUS in names and
                      "resident_audio" in names[localgate.PYANNOTE].get("capabilities", []))
+    streaming = ready and streaming_ready
     return {"configured": ready, "summary": summary_model() in names,
+            "asr_models": choices, "diarization_ready": diarization, "streaming_ready": streaming_ready,
             "realtime": streaming, "stream_speakers": streaming,
             "sentence_stream": streaming,
-            "asr_model": asr_model(), "summary_model": summary_model(),
+            "asr_model": selected, "summary_model": summary_model(),
             "message": "LocalGate 地端模型已就緒。" if streaming else
                        "地端文字模型已就緒，請更新 LocalGate 並確認即時講者模型權限。" if ready else
                        "LocalGate 地端模型尚未就緒，請確認模型授權、Mac 及 SSD 後重新讀取。"}
@@ -139,7 +152,7 @@ def _traditional(turns):
 def _infer(d, audio, *, cancelled=None):
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "TEMP", "TMP") if k in os.environ}
     env.update({key: os.environ[key] for key in ("SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY") if key in os.environ})
-    args = [sys.executable, "-m", "server.local_runner", str(audio), asr_model()]
+    args = [sys.executable, "-m", "server.local_runner", str(audio), asr_model(d)]
     options = {"cancelled": cancelled} if cancelled else {}
     return _traditional(json.loads(_run(d, args, env, 28800, **options)))
 
@@ -154,7 +167,7 @@ def live_chunk(d, pcm, *, speakers=False, cancelled=None):
             output.setparams((1, 2, 16000, 0, "NONE", "NONE"))
             output.writeframes(pcm)
         if worker_queue.enabled():
-            result = worker_queue.dispatch(d, "transcribe" if speakers else "recognize", {"asr_model": asr_model()},
+            result = worker_queue.dispatch(d, "transcribe" if speakers else "recognize", {"asr_model": asr_model(d)},
                 audio=audio, priority=10 if speakers else 0, cancelled=cancelled)
             return _traditional(result) if speakers else _traditional([{"text": result["text"]}])[0]["text"]
         if speakers:
@@ -162,7 +175,7 @@ def live_chunk(d, pcm, *, speakers=False, cancelled=None):
         from server.local_runner import recognize
         if cancelled and cancelled():
             raise Problem("即時轉錄已停止。")
-        return _traditional([{"text": recognize(pcm, asr_model())}])[0]["text"]
+        return _traditional([{"text": recognize(pcm, asr_model(d))}])[0]["text"]
 
 
 def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True):
@@ -176,28 +189,28 @@ def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True):
         audio = Path(temp) / "audio.wav"
         audio.write_bytes(localgate.wav(pcm))
         if worker_queue.enabled():
-            result = worker_queue.dispatch(d, "live" if recognition else "voices", {"asr_model": asr_model(), "prefix": prefix},
+            result = worker_queue.dispatch(d, "live" if recognition else "voices", {"asr_model": asr_model(d), "prefix": prefix},
                                            audio=audio, priority=0, cancelled=cancelled)
         else:
             from server.local_runner import stream
-            result = stream(audio, asr_model(), prefix, recognition)
+            result = stream(audio, asr_model(d), prefix, recognition)
         result["turns"] = _traditional(result["turns"])
         return result
 
 
 def warmup(d, *, cancelled=None):
     if worker_queue.enabled():
-        return worker_queue.dispatch(d, "warmup", {"asr_model": asr_model()}, priority=-10, cancelled=cancelled)
+        return worker_queue.dispatch(d, "warmup", {"asr_model": asr_model(d)}, priority=-10, cancelled=cancelled)
     from concurrent.futures import ThreadPoolExecutor
     def warm(model):
         return localgate.call("POST", "/v1/audio/warmup", params={"model": model}, timeout=35)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        return {"ready": all(row.get("ready") for row in pool.map(warm, [asr_model(), localgate.PYANNOTE, localgate.CAMPPLUS]))}
+        return {"ready": all(row.get("ready") for row in pool.map(warm, [asr_model(d), localgate.PYANNOTE, localgate.CAMPPLUS]))}
 
 
 def transcribe(d):
     if worker_queue.enabled():
-        return worker_queue.dispatch(d, "transcribe", {"asr_model": asr_model()})
+        return worker_queue.dispatch(d, "transcribe", {"asr_model": asr_model(d)})
     # Decode without credentials; the cancellable client sends audio to LocalGate.
     with tempfile.TemporaryDirectory(dir=d, prefix=".local-audio-") as temp:
         audio = Path(temp) / "audio.wav"
