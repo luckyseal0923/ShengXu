@@ -186,7 +186,7 @@ class Accounts(unittest.TestCase):
         self.assertEqual(self.a.get("/api/drive/status").status_code,403)
         self.assertEqual(self.a.post("/api/drive/connect").status_code,403)
         self.assertEqual(self.b.post(path+"/drive-upload").status_code,404)
-        with patch.object(self.app.voice_model,"PATH",Path(__file__)), patch.object(self.app.transcription,"configured",return_value=True):
+        with patch.object(self.app.voice_model,"configured",return_value=True), patch.object(self.app.transcription,"configured",return_value=True):
             for suffix in ("/live","/voice-match"):
                 with self.assertRaises(WebSocketDisconnect):
                     with self.b.websocket_connect(path+suffix,headers={"Origin":"https://testserver"}) as ws:

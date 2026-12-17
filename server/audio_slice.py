@@ -51,8 +51,9 @@ def extract(directory, count, skip, output):
     # already submitted samples, never a guessed multiple of five minutes.
     position = 0
     resample = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-    with source(directory, count) as src, av.open(str(output), "w", format="flac") as target:
-        stream = target.add_stream("flac", rate=RATE)
+    wav = Path(output).suffix == ".wav"
+    with source(directory, count) as src, av.open(str(output), "w", format="wav" if wav else "flac") as target:
+        stream = target.add_stream("pcm_s16le" if wav else "flac", rate=RATE)
         stream.layout = "mono"
 
         def emit(frame):

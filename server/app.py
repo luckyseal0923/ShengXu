@@ -588,7 +588,7 @@ def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
 def transcription_settings(request: Incoming):
     owner = auth(request)
     return {"configured": transcription.configured(), "gemini": gemini.configured(),
-            "voice_match":voice_model.PATH.is_file(), "local": local_models.settings()}
+            "voice_match":voice_model.configured(), "local": local_models.settings()}
 
 
 @app.get("/api/meetings/{meeting}/transcription")
@@ -770,7 +770,7 @@ async def match_voices(meeting: str, ws: WebSocket):
         device = marker == "device"
         token = ws.cookies.get(COOKIE) if device else marker
         identity = sessions.identity(token, device)
-        if not identity or not voice_model.PATH.is_file():
+        if not identity or not voice_model.configured():
             await ws.close(code=1008)
             return
         d = folder(meeting, identity[0])

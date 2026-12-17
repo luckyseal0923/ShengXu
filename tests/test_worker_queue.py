@@ -209,7 +209,7 @@ class RemoteWorker(unittest.TestCase):
 
     def test_worker_config_requires_private_file_and_https(self):
         path=self.root/"config.json"
-        base=dict(worker=self.identity,token=self.worker_token,server_url="https://example.org")
+        base=dict(worker=self.identity,token=self.worker_token,server_url="https://example.org",localgate_url="http://127.0.0.1:8787",localgate_key="lg_"+"x"*43)
         path.write_text(json.dumps(base))
         path.chmod(0o600)
         self.assertEqual(configuration(path)["server_url"],"https://example.org")
@@ -231,7 +231,7 @@ class WorkerClient(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.config=dict(token="x"*48,worker=uuid.uuid4().hex,server_url="https://example.org",
-                         work_dir=str(self.root/"jobs"),local_python="/models/python",pyannote_model="/models/pyannote")
+                         work_dir=str(self.root/"jobs"),localgate_url="http://127.0.0.1:8787",localgate_key="lg_"+"x"*43)
 
     def worker(self):
         worker=Worker(self.config)
@@ -251,6 +251,7 @@ class WorkerClient(unittest.TestCase):
             env=start.call_args.kwargs["env"]
             self.assertNotIn("SHENGXU_WORKER_TOKEN",env)
             self.assertNotIn("GEMINI_API_KEY",env)
+            self.assertIn("SHENGXU_LOCALGATE_KEY",env)
             self.assertTrue(start.call_args.kwargs["start_new_session"])
             self.assertNotIn("lease",json.loads((self.root/"job.json").read_text()))
 

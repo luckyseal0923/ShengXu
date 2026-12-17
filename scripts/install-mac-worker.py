@@ -7,6 +7,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from server.local_worker import configuration
@@ -35,9 +36,13 @@ program = {"Label":label, "ProgramArguments":[sys.executable, "-m", "server.loca
 target = "gui/" + str(os.getuid())
 subprocess.run(["launchctl", "bootout", target + "/" + label], capture_output=True)
 plist.write_bytes(plistlib.dumps(program))
-try:
-    subprocess.run(["launchctl", "bootstrap", target, str(plist)], check=True, capture_output=True)
-except subprocess.CalledProcessError:
+for attempt in range(40):
+    started = subprocess.run(["launchctl", "bootstrap", target, str(plist)], capture_output=True)
+    if started.returncode == 0:
+        break
+    # bootout can return before launchd releases the old service label.
+    time.sleep(.25)
+else:
     if old:
         plist.write_bytes(old)
         subprocess.run(["launchctl", "bootstrap", target, str(plist)], capture_output=True)
