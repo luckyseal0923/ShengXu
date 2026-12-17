@@ -248,6 +248,49 @@ class RemoteWorker(unittest.TestCase):
         self.assertEqual(results["recognize"], {"text": "先出文字"})
         self.assertFalse((worker_queue.root() / text["id"] / "audio.original").exists())
 
+    def test_live_voice_results_are_bounded_validated_and_removed_after_delivery(self):
+        self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
+        result = {}
+        def submit():
+            result.update(worker_queue.dispatch(self.source, "live", {"prefix": 0.},
+                audio=self.source / "recording.original", priority=0))
+        thread = threading.Thread(target=submit)
+        thread.start()
+        self.beat()
+        job = self.claim()
+        body = {"turns": self.rows, "voices": [{"speaker": 0, "embedding": [1., 0.],
+                "seconds": 2., "spans": [[.1, 2.]]}], "speaker_error": False}
+        bad = {**body, "voices": [{**body["voices"][0], "spans": [[0., 9.]]}]}
+        self.assertEqual(self.complete(job, bad).status_code, 422)
+        bad = {**body, "voices": [{**body["voices"][0], "embedding": [float('inf'), 0.]}]}
+        with self.assertRaises(Exception):
+            worker_queue.validate_live(bad)
+        self.complete(job, body).raise_for_status()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, body)
+        path = worker_queue.root() / job["id"]
+        self.assertFalse((path / "audio.original").exists())
+        self.assertFalse((path / "result.json").exists())
+
+    def test_long_poll_wakes_on_new_live_work(self):
+        self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
+        self.beat()
+        delivered, job = threading.Event(), {}
+        def wait():
+            job.update(worker_queue.claim(self.identity, 5))
+            delivered.set()
+        waiter = threading.Thread(target=wait)
+        waiter.start()
+        result = []
+        submit = threading.Thread(target=lambda: result.append(worker_queue.dispatch(self.source, "recognize", {})))
+        submit.start()
+        self.assertTrue(delivered.wait(2))
+        self.complete(job, {"text": "即時工作"}).raise_for_status()
+        waiter.join(1)
+        submit.join(2)
+        self.assertEqual(result, [{"text": "即時工作"}])
+
     def test_closed_live_stream_cancels_only_its_own_job(self):
         self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
         stop = threading.Event()

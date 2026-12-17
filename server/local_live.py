@@ -1,14 +1,15 @@
-"""Bounded local live PCM: ASR first, provisional speakers later, final pass elsewhere."""
+"""Bounded local PCM with continuous speaker tracking and labeled text updates."""
 import asyncio
 import json
 import threading
 import time
 
 from server import gemini, local_models, transcription
+from server.local_speakers import Tracker
 
 RATE = 16000
 TEXT_BYTES = 6 * RATE * 2
-SPEAKER_BYTES = 30 * RATE * 2
+CONTEXT_BYTES = 2 * RATE * 2
 MAX_BYTES = 8 * 3600 * RATE * 2
 _sessions = set()
 
@@ -18,8 +19,8 @@ async def relay(ws, directory, authorized, *, playback=None):
         raise local_models.Problem("地端即時工作繁忙，請稍後再試。")
     _sessions.add(directory)
     stopped = threading.Event()
-    text_queue = asyncio.Queue(maxsize=16)
-    speaker_queue = asyncio.Queue(maxsize=3)
+    queue = asyncio.Queue(maxsize=10)
+    tracker = Tracker()
     pending = bytearray()
     received = 0
     started = time.monotonic()
@@ -39,7 +40,7 @@ async def relay(ws, directory, authorized, *, playback=None):
         received += len(pcm)
         pending.extend(pcm)
         while len(pending) >= TEXT_BYTES:
-            await text_queue.put(bytes(pending[:TEXT_BYTES]))
+            await queue.put(bytes(pending[:TEXT_BYTES]))
             del pending[:TEXT_BYTES]
 
     class Sink:
@@ -68,72 +69,48 @@ async def relay(ws, directory, authorized, *, playback=None):
                     raise ValueError("Audio sent too quickly")
                 await accept(pcm)
         if pending:
-            await text_queue.put(bytes(pending))
+            await queue.put(bytes(pending))
             pending.clear()
-        await text_queue.put(None)
-
-    async def queue_speakers(start, pcm):
-        # Text keeps priority if speaker analysis falls behind. A skipped
-        # preview window keeps its text and is covered by the full final pass.
-        if speaker_queue.full():
-            speaker_queue.get_nowait()
-        await speaker_queue.put((start, pcm))
+        await queue.put(None)
 
     async def recognize():
-        position = 0
-        speaker_start = 0
-        speaker_pcm = bytearray()
+        position, context, warned = 0, b"", False
         while True:
-            pcm = await text_queue.get()
+            pcm = await queue.get()
             if pcm is None:
-                if speaker_pcm:
-                    await queue_speakers(speaker_start, bytes(speaker_pcm))
-                await speaker_queue.put(None)
                 return
             if cancelled():
                 raise gemini.Problem("即時轉錄已停止。")
-            text = await asyncio.to_thread(local_models.live_chunk, directory, pcm, cancelled=cancelled)
-            start, end = position / 32000, (position + len(pcm)) / 32000
+            start = (position - len(context)) / 32000
+            boundary = position / 32000
+            result = await asyncio.to_thread(local_models.live_speakers, directory, context + pcm,
+                prefix=len(context) / 32000, cancelled=cancelled)
+            if cancelled():
+                raise gemini.Problem("即時轉錄已停止。")
+            turns = tracker.apply(result, start, boundary)
             position += len(pcm)
-            if text.strip():
-                turns = [{"at": round(start, 3), "end": round(end, 3), "speaker": None, "text": text.strip()}]
-                result = await asyncio.to_thread(transcription.commit_stream, directory, turns)
-                if not result:
+            context = (context + pcm)[-CONTEXT_BYTES:]
+            if turns:
+                committed = await asyncio.to_thread(transcription.commit_stream, directory, turns)
+                if not committed:
                     raise gemini.Problem("即時轉錄已停止。")
-                count, updated = result
+                count, updated = committed
                 await ws.send_json({"kind": "turns", "turns": turns, "count": count, "updated": updated})
-            speaker_pcm.extend(pcm)
-            if len(speaker_pcm) >= SPEAKER_BYTES:
-                await queue_speakers(speaker_start, bytes(speaker_pcm))
-                speaker_start = position / 32000
-                speaker_pcm.clear()
-
-    async def label_speakers():
-        while True:
-            item = await speaker_queue.get()
-            if item is None:
-                return
-            if cancelled():
-                raise gemini.Problem("即時轉錄已停止。")
-            start, pcm = item
-            try:
-                turns = await asyncio.to_thread(local_models.live_chunk, directory, pcm, speakers=True, cancelled=cancelled)
-                if not turns:
-                    continue
-                updated = await asyncio.to_thread(transcription.replace_stream, directory, start,
-                    start + len(pcm) / 32000, turns, int(start // 30) + 1)
+            if tracker.resolved:
+                updated = await asyncio.to_thread(transcription.label_stream, directory, tracker.resolved)
                 if updated is not None:
                     await ws.send_json({"kind": "refresh", "updated": updated, "phase": "speakers"})
-            except gemini.Problem:
-                if cancelled():
-                    raise
-                await ws.send_json({"kind": "status", "text": "文字持續辨識中，部分講者標籤將在會後核對。"})
+            if result["speaker_error"] and not warned:
+                warned = True
+                await ws.send_json({"kind": "status", "text": "文字持續辨識中，部分講者待確認，會後再校正全稿。"})
+            if queue.qsize() > 2:
+                await ws.send_json({"kind": "status", "text": "地端辨識稍有延遲，正在依序補上文字與講者；原音持續保存。"})
 
     jobs = []
     try:
-        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 6, "speaker_seconds": 30})
-        jobs = [asyncio.create_task(function()) for function in (upload, recognize, label_speakers)]
-        # A failed consumer must unblock a producer waiting on a full queue.
+        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 6,
+                            "speaker_seconds": 6, "stream_speakers": True})
+        jobs = [asyncio.create_task(function()) for function in (upload, recognize)]
         done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)
         for job in done:
             job.result()
@@ -142,4 +119,6 @@ async def relay(ws, directory, authorized, *, playback=None):
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        tracker.close()
+        pending.clear()
         _sessions.discard(directory)

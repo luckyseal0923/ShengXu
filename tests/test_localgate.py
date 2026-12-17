@@ -10,6 +10,61 @@ from server import audio_slice, gemini, localgate, local_runner, voice_model
 
 
 class LocalGateClient(unittest.TestCase):
+    def test_live_window_emits_only_new_audio_and_excludes_overlap_from_voice_samples(self):
+        def audio(route, model, data, **params):
+            if route == "diarizations":
+                return {"streaming": True, "exclusive_segments": [{"start": 0., "end": 4., "speaker": "A"},
+                                                {"start": 4., "end": 8., "speaker": "B"}],
+                        "segments": [{"start": 0., "end": 4., "speaker": "A"},
+                                     {"start": 3.5, "end": 8., "speaker": "B"}]}
+            with wave.open(io.BytesIO(data)) as wav:
+                seconds = wav.getnframes() / 16000
+            if route == "speaker-embeddings":
+                self.assertIn(seconds, (3.5, 4.))
+                return {"embedding": [1., 0.]}
+            self.assertIn(seconds, (2., 4.))
+            return {"text": "同步文字"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.wav"
+            path.write_bytes(localgate.wav(bytes(8 * 32000)))
+            with patch.object(localgate, "audio", side_effect=audio):
+                result = local_runner.stream(path, "test-asr", 2.)
+        self.assertEqual([(t["at"], t["end"], t["speaker"]) for t in result["turns"]], [(2., 4., 0), (4., 8., 1)])
+        self.assertEqual([v["seconds"] for v in result["voices"]], [3.5, 4.])
+        self.assertFalse(result["speaker_error"])
+
+    def test_live_diarizer_failure_retains_text_without_guessing_a_speaker(self):
+        def audio(route, model, data, **params):
+            if route == "diarizations":
+                raise gemini.Problem("unavailable")
+            return {"text": "原文字保留"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.wav"
+            path.write_bytes(localgate.wav(bytes(32000)))
+            with patch.object(localgate, "audio", side_effect=audio):
+                result = local_runner.stream(path, "test-asr")
+        self.assertEqual(result["turns"][0]["speaker"], None)
+        self.assertEqual(result["turns"][0]["text"], "原文字保留")
+        self.assertTrue(result["speaker_error"])
+        self.assertFalse(result["voices"])
+
+    def test_old_gateway_is_not_mistaken_for_online_speaker_segmentation(self):
+        def audio(route, model, data, **params):
+            if route == "diarizations":
+                return {"exclusive_segments": [{"start": 0., "end": 2., "speaker": "SAME_BATCH_ID"},
+                                                {"start": 3., "end": 6., "speaker": "SAME_BATCH_ID"}]}
+            if route == "speaker-embeddings":
+                with wave.open(io.BytesIO(data)) as wav:
+                    return {"embedding": [1., 0.] if wav.getnframes() == 32000 else [0., 1.]}
+            return {"text": "分開核對"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "input.wav"
+            path.write_bytes(localgate.wav(bytes(6 * 32000)))
+            with patch.object(localgate, "audio", side_effect=audio):
+                result = local_runner.stream(path, "test-asr")
+        self.assertTrue(result["speaker_error"])
+        self.assertTrue(all(t["speaker"] is None for t in result["turns"]))
+
     def test_authenticated_https_without_proxy_redirect_or_provider_error_leak(self):
         with patch.dict(os.environ, SHENGXU_LOCALGATE_URL="https://llm.example.org", SHENGXU_LOCALGATE_KEY="lg_"+"x"*43), \
                 patch.object(localgate._http, "request") as call:

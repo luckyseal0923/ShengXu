@@ -56,7 +56,7 @@ function updateSimControls() {
   $("simBegin").disabled = blocked || !valid;
   $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
   $("simModelStatus").textContent = local ? (localModelSettings.message || "正在讀取地端模型狀態…") +
-    " 播放時先分段出字，稍後補講者標籤，結束後校正全稿。" :
+    " 播放時同步顯示文字與講者，同一講者沿用編號，結束後校正全稿。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
     (worker ? "音檔先儲存在聲緒，播放到的音訊以 HTTPS 分段傳到 Mac mini 的 LocalGate 辨識；工作完成後移除 Mac 的工作音檔暫存。會後可由 Ollama 整理完整內容與標記。" :
@@ -67,7 +67,7 @@ function updateSimControls() {
     $("simNow").textContent = simPicked?.file.name || (saved && sourceLabel(saved)) || "尚未選擇音檔";
     $("simName").textContent = !signedIn ? "請先連線再選擇音檔。" :
       !saved && !simPicked ? "可選現有錄音或新檔案。標有「有逐字稿」的錄音可直接重播。" :
-      local ? "邊播放邊以地端模型辨識；先顯示文字，講者稍後補上，會後再核對整場。" :
+      local ? "邊播放邊以地端模型辨識文字與講者；同一講者沿用編號，會後再核對整場。" :
       canReplay ? "可直接重播，原始逐字稿和標記不會更動。" :
       saved?.speech?.status === "working" ? "整場轉錄中，完成後將自動選擇省額度重播。" :
       saved?.speech?.status === "failed" ? "整場轉錄失敗，可從錄音清單重試整場轉錄。" :
@@ -373,7 +373,7 @@ async function playSim(run) {
     $("simToggle").textContent = "暫停";
     simMessage(run.seed ? (run.meeting.model_provider === "local" ? "地端模型模擬中" : "省額度重播中") +
       " · 依原始時間顯示發言。" : run.meeting.model_provider === "local" ?
-      "地端即時辨識中 · 先分段出字，講者稍後更新；辨識速度取決於 Mac、網路與播放速度。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
+      "地端即時辨識中 · 文字與講者一起更新；辨識速度取決於 Mac、網路與播放速度。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
   } catch {
     if (simulationRun === run) {
       $("simToggle").textContent = "播放";
@@ -409,7 +409,7 @@ $("simBegin").onclick = async () => {
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。有本場術語時會一併傳送篩選後的詞，術語提示另計費。" : "",
-    provider === "local" ? "播放時會透過 LocalGate 以地端 Qwen3-ASR 分段辨識文字，稍後補上 Pyannote 講者標籤。結束時再以完整音檔校正，包含尚未播放的內容。" : "",
+    provider === "local" ? "播放時會透過 LocalGate 以地端模型同步辨識文字與講者，並以本場聲音特徵維持講者編號。結束時再以完整音檔校正，包含尚未播放的內容。" : "",
     summarize ? (provider === "local" ? "逐字稿及會議資料交由地端 Ollama 摘要。" :
       "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。") : ""
   ].filter(Boolean);

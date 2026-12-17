@@ -572,7 +572,7 @@ $("start").onclick = async () => {
   const local=localRecording(), summarize=!local || $("liveSummary").checked;
   const match=!local && soundRequested();
   const notices = [
-    local ? "錄音會保存在聲緒，音訊分段交由地端 Mac 的 Qwen3-ASR 辨識，先顯示文字，再補 Pyannote 講者標籤；結束後傳送完整音檔校正全稿。" +
+    local ? "錄音會保存在聲緒，音訊分段交由地端 Mac 同步辨識文字與講者，並以本場聲音特徵維持講者編號；結束後傳送完整音檔校正全稿。" +
       (summarize ? "逐字稿、會議資料與標記也會交由地端 Ollama 整理摘要。" : "") :
       "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。有本場術語時會一併傳送篩選後的詞，術語提示另計費。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
   ];
@@ -800,10 +800,10 @@ function updateLiveControls(blocked) {
   $("liveCloud").disabled=$("liveLocal").disabled=!signedIn || blocked || signingIn;
   $("liveSummaryOption").hidden=!local;
   $("liveSummary").disabled=!signedIn || blocked || !localModelSettings.summary;
-  $("smartSummary").textContent=local ? "先分段出字，稍後補暫定講者標籤，結束後以完整音檔校正。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
+  $("smartSummary").textContent=local ? "文字與講者同步分段顯示，同一講者沿用編號，結束後以完整音檔校正。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
   $("smartNotice").textContent=local ? "音訊交由地端模型處理。請保持 Mac 工作站及網路連線；顯示速度取決於模型與工作佇列。" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
-  if (local) $("smartStatus").textContent=localModelSettings.configured && localModelSettings.realtime===false ? "請先更新 Mac 工作站以啟用即時逐字稿。" : localModelSettings.message || "正在讀取地端模型狀態…";
+  if (local) $("smartStatus").textContent=localModelSettings.configured && localModelSettings.realtime===false ? (localModelSettings.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : localModelSettings.message || "正在讀取地端模型狀態…";
   else {
     const missing=[!speechReady && "Deepgram 轉錄",!minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent=missing.length ? "智慧錄音暫時無法開始，請聯絡管理者設定"+missing.join("及")+"。" : "";

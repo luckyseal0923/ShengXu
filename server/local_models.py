@@ -39,12 +39,15 @@ def summary_model():
 def settings():
     if worker_queue.enabled():
         return worker_queue.readiness(asr_model(), summary_model())
-    names = localgate.models()
+    names = localgate.catalog()
     ready = localgate.PYANNOTE in names and asr_model() in names
+    streaming = bool(ready and localgate.CAMPPLUS in names and
+                     "streaming_diarization" in names[localgate.PYANNOTE].get("capabilities", []))
     return {"configured": ready, "summary": summary_model() in names,
-            "realtime": ready,
+            "realtime": streaming, "stream_speakers": streaming,
             "asr_model": asr_model(), "summary_model": summary_model(),
-            "message": "LocalGate 地端模型已就緒。" if ready else
+            "message": "LocalGate 地端模型已就緒。" if streaming else
+                       "地端文字模型已就緒，請更新 LocalGate 並確認即時講者模型權限。" if ready else
                        "LocalGate 地端模型尚未就緒，請確認模型授權、Mac 及 SSD 後重新讀取。"}
 
 
@@ -159,6 +162,26 @@ def live_chunk(d, pcm, *, speakers=False, cancelled=None):
         if cancelled and cancelled():
             raise Problem("即時轉錄已停止。")
         return _traditional([{"text": recognize(pcm, asr_model())}])[0]["text"]
+
+
+def live_speakers(d, pcm, *, prefix=0., cancelled=None):
+    """One bounded window: text and voice evidence, using LocalGate only."""
+    if (not pcm or len(pcm) % 2 or len(pcm) > 8 * 32000
+            or not 0 <= prefix < len(pcm) / 32000):
+        raise Problem("即時音訊片段無效。")
+    if cancelled and cancelled():
+        raise Problem("即時轉錄已停止。")
+    with tempfile.TemporaryDirectory(dir=d, prefix=".local-live-") as temp:
+        audio = Path(temp) / "audio.wav"
+        audio.write_bytes(localgate.wav(pcm))
+        if worker_queue.enabled():
+            result = worker_queue.dispatch(d, "live", {"asr_model": asr_model(), "prefix": prefix},
+                                           audio=audio, priority=0, cancelled=cancelled)
+        else:
+            from server.local_runner import stream
+            result = stream(audio, asr_model(), prefix)
+        result["turns"] = _traditional(result["turns"])
+        return result
 
 
 def transcribe(d):

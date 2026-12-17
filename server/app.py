@@ -3,7 +3,7 @@ import sys
 import hashlib, hmac, json, os, re, shutil, subprocess, threading, time, uuid
 from pathlib import Path
 from collections import deque
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers, local_models
 from server import voice_model, voice_match, speaker_names, worker_queue, local_live
@@ -40,6 +40,7 @@ class WorkerHeartbeat(WorkerIdentity):
     asr_model: str = Field(max_length=160)
     summary_model: str = Field(max_length=160)
     realtime: bool = False
+    stream_speakers: bool = False
     job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     lease: str = Field(default="", max_length=100)
 
@@ -51,9 +52,9 @@ def local_worker_heartbeat(body: WorkerHeartbeat, request: Incoming):
 
 
 @app.post("/api/local-worker/claim")
-def local_worker_claim(body: WorkerIdentity, request: Incoming):
+def local_worker_claim(body: WorkerIdentity, request: Incoming, wait: float = Query(default=0., ge=0, le=5)):
     worker_queue.authorize(request)
-    return {"job": worker_queue.claim(body.worker)}
+    return {"job": worker_queue.claim(body.worker, wait)}
 
 
 @app.get("/api/local-worker/jobs/{job}/audio")

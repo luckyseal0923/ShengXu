@@ -40,19 +40,25 @@ def call(method, path, *, timeout=180, **kwargs):
         raise gemini.Problem("LocalGate 呼叫失敗，請確認模型開放、金鑰權限、額度及 Mac 連線。") from None
 
 
-def models():
+def catalog():
     try:
-        return {m["id"] for m in call("GET", "/v1/models", timeout=8)["data"]}
+        return {m["id"]: m for m in call("GET", "/v1/models", timeout=8)["data"]}
     except (gemini.Problem, KeyError, TypeError):
-        return set()
+        return {}
 
 
-def audio(path, model, data, *, minimum=None):
+def models():
+    return set(catalog())
+
+
+def audio(path, model, data, *, minimum=None, streaming=False):
     params = {"model": model}
     if minimum is not None:
         params["minimum"] = minimum
+    if streaming:
+        params["streaming"] = "true"
     return call("POST", "/v1/audio/" + path, params=params, data=data,
-                headers={"Content-Type": "audio/wav"}, timeout=7210 if path == "diarizations" else 190)
+                headers={"Content-Type": "audio/wav"}, timeout=45 if streaming else 7210 if path == "diarizations" else 190)
 
 
 def wav(pcm):

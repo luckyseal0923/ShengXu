@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from server import gemini
 
 _lock = threading.RLock()
+_changed = threading.Condition(_lock)
 BOOT = uuid.uuid4().hex
 PRESENCE = 45
 LEASE = 75
@@ -61,10 +62,12 @@ def readiness(asr, summary):
     online = len(os.getenv("SHENGXU_WORKER_TOKEN", "")) >= 32 and time.time() - info.get("seen", 0) < PRESENCE
     configured = bool(online and info.get("asr_ready") and info.get("asr_model") == asr)
     notes = bool(online and info.get("summary_ready") and info.get("summary_model") == summary)
+    streaming = bool(configured and info.get("realtime") and info.get("stream_speakers"))
     return {"configured": configured, "summary": notes, "transport": "worker", "online": online,
-            "realtime": bool(configured and info.get("realtime")),
+            "realtime": streaming, "stream_speakers": streaming,
             "asr_model": asr, "summary_model": summary,
-            "message": "Mac mini 地端模型已連線。" if configured else
+            "message": "Mac mini 地端模型已連線。" if streaming else
+                       "請更新 Mac 工作站與 LocalGate，並確認即時講者模型權限。" if configured else
                        "Mac mini 已連線，請檢查 SSD、Ollama 與地端模型。" if online else
                        "Mac mini 地端工作站未連線，請確認主機、網路與外接 SSD。"}
 
@@ -95,6 +98,7 @@ def heartbeat(info):
             raise HTTPException(409, "另一個地端工作站已連線。")
         saved = {k: info[k] for k in ("worker", "asr_ready", "summary_ready", "asr_model", "summary_model")}
         saved["realtime"] = bool(info.get("realtime"))
+        saved["stream_speakers"] = bool(info.get("stream_speakers"))
         _write(root() / "worker.json", {**saved, "seen": now})
         active = True
         if info.get("job"):
@@ -117,7 +121,18 @@ def _terminal(path, meta, status, message=""):
         (path / "result.json").unlink(missing_ok=True)
 
 
-def claim(worker):
+def claim(worker, wait=0.):
+    deadline = time.monotonic() + min(5., max(0., wait))
+    with _changed:
+        while True:
+            job = _claim(worker)
+            remaining = deadline - time.monotonic()
+            if job or remaining <= 0:
+                return job
+            _changed.wait(remaining)
+
+
+def _claim(worker):
     now = time.time()
     with _lock:
         presence = _read(root() / "worker.json", {})
@@ -142,7 +157,7 @@ def claim(worker):
         meta.update(status="working", worker=worker, lease=secrets.token_urlsafe(32), until=now + LEASE)
         _write(path / "job.json", meta)
         payload = _read(path / "input.json", {})
-        if meta["kind"] in ("transcribe", "recognize"):
+        if meta["kind"] in ("transcribe", "recognize", "live"):
             audio = path / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
             payload["size"] = audio.stat().st_size
         return {"id": path.name, "kind": meta["kind"], "lease": meta["lease"], "payload": payload}
@@ -163,7 +178,7 @@ def _directory(meta):
 def audio(key, worker, lease):
     with _lock:
         job, meta = _working(key, worker, lease)
-        if meta["kind"] not in ("transcribe", "recognize"):
+        if meta["kind"] not in ("transcribe", "recognize", "live"):
             raise HTTPException(409, "這項工作沒有音檔。")
         path = job / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
         if not path.is_file():
@@ -180,6 +195,8 @@ def complete(key, worker, lease, result):
             if (not isinstance(result, dict) or set(result) != {"text"}
                     or not isinstance(result["text"], str) or len(result["text"]) > 16000):
                 raise HTTPException(422, "即時辨識文字格式無效。")
+        elif meta["kind"] == "live":
+            result = validate_live(result)
         else:
             payload = _read(path / "input.json")
             try:
@@ -210,6 +227,37 @@ def validate_turns(rows):
         raise HTTPException(422, "逐字稿格式或時間無效。") from None
 
 
+def validate_live(value):
+    from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+    class Voice(BaseModel):
+        model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+        speaker: int = Field(ge=0, lt=32)
+        embedding: list[float] | None = Field(min_length=2, max_length=4096)
+        seconds: float = Field(ge=0, le=8)
+        spans: list[list[float]] = Field(min_length=1, max_length=128)
+
+        @model_validator(mode="after")
+        def bounds(self):
+            if any(len(s) != 2 or not 0 <= s[0] < s[1] <= 8 for s in self.spans):
+                raise ValueError("Invalid voice spans")
+            return self
+    class Result(BaseModel):
+        model_config = ConfigDict(strict=True, extra="forbid")
+        turns: list = Field(max_length=128)
+        voices: list[Voice] = Field(max_length=32)
+        speaker_error: bool
+    try:
+        checked = Result.model_validate(value).model_dump()
+        checked["turns"] = validate_turns(checked["turns"])
+        ids = [v["speaker"] for v in checked["voices"]]
+        if (len(ids) != len(set(ids)) or any(t["end"] > 8 or
+                (t["speaker"] is not None and t["speaker"] not in ids) for t in checked["turns"])):
+            raise ValueError()
+        return checked
+    except (ValueError, TypeError, ValidationError):
+        raise HTTPException(422, "即時講者資料格式無效。") from None
+
+
 def fail(key, worker, lease):
     with _lock:
         path, meta = _working(key, worker, lease)
@@ -234,7 +282,7 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
         meta = _read(directory / "meeting.json", {})
         if meta.get("model_provider") != "local":
             raise gemini.Problem("只有選擇地端模型的會議可交給 Mac mini。")
-        if kind in ("transcribe", "recognize") and meta.get("state") not in ("simulating", "recording", "complete"):
+        if kind in ("transcribe", "recognize", "live") and meta.get("state") not in ("simulating", "recording", "complete"):
             raise gemini.Problem("地端工作已停止。")
         if cancelled and cancelled():
             raise gemini.Problem("地端工作已停止。")
@@ -248,6 +296,7 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
         meta = {"boot": BOOT, "kind": kind, "directory": name, "status": "queued", "created": time.time(),
                 "audio": audio is not None, "priority": priority}
         _write(path / "job.json", meta)
+        _changed.notify_all()
     try:
         while True:
             with _lock:
@@ -268,7 +317,7 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
                         (state == "working" and now > meta["until"]) or now - meta["created"] > 7500):
                     _terminal(path, meta, "failed", "Mac mini 連線中斷或工作逾時，請恢復連線後重試；原始資料已保留。")
                     raise gemini.Problem(meta["message"])
-            time.sleep(.5)
+            time.sleep(.1 if kind == "live" else .5)
     finally:
         with _lock:
             meta = _read(path / "job.json")

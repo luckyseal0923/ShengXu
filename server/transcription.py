@@ -138,6 +138,29 @@ def commit_stream(d, turns):
         return len(state["turns"]), state["updated"]
 
 
+def label_stream(d, spans):
+    """Resolve only unknown live labels; keep text, times and manual marks."""
+    with _guard:
+        if d not in _streams or d in _active:
+            return None
+        state = load(d)
+        if state["final"]:
+            return None
+        changed = False
+        for row in state["turns"]:
+            if row.get("speaker") is not None:
+                continue
+            for a, b, key in spans:
+                if min(row["end"], b) - max(row["at"], a) >= .7 * (row["end"] - row["at"]):
+                    row["speaker"] = key
+                    changed = True
+                    break
+        if changed:
+            state["updated"] = time.time()
+            save(d, state)
+            return state["updated"]
+
+
 def replace_stream(d, start, end, turns, part):
     """Replace a provisional window by timestamp; marks retain their time anchors."""
     with _guard:
@@ -257,6 +280,10 @@ def _worker(d):
             skip = data["samples"] if count else 0
             try:
                 end, turns = transcribe(d, count, skip)
+                from server import local_models
+                if not count and local_models.provider(d) == "local":
+                    from server.local_speakers import reconcile
+                    turns = reconcile(data["turns"], turns)
                 for turn in turns:
                     turn["at"] = round(turn["at"] + skip / RATE, 2)
                     if "end" in turn:

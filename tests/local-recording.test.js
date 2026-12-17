@@ -17,7 +17,7 @@ test("local recording works without cloud keys and checks its own optional summa
   assert.equal(ctx.recordingReady(),true);
   ctx.updateLiveControls(false);
   assert.equal($("liveSummaryOption").hidden,false);
-  assert.match($("smartSummary").textContent,/先分段出字/);
+  assert.match($("smartSummary").textContent,/文字與講者同步/);
   ctx.localModelSettings.summary=false;
   assert.equal(ctx.recordingReady(),true);
   $("liveSummary").checked=true;
@@ -28,6 +28,7 @@ test("local recording works without cloud keys and checks its own optional summa
 test("an outdated worker cannot start local live; cloud still requires both services",()=>{
   const {ctx,$}=setup();
   ctx.localModelSettings.realtime=false;
+  ctx.localModelSettings.message="請先更新 Mac 工作站以啟用即時講者辨識。";
   assert.equal(ctx.recordingReady(),false);
   ctx.updateLiveControls(false);
   assert.match($("smartStatus").textContent,/更新 Mac 工作站/);

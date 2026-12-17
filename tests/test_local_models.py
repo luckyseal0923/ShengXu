@@ -15,13 +15,18 @@ from server.local_runner import clip_ranges, recognize
 
 class LocalModels(unittest.TestCase):
     def test_readiness_requires_asr_and_diarization_grants(self):
-        with patch.object(localgate, "models") as models:
-            models.return_value = {local_models.asr_model(), local_models.summary_model()}
+        with patch.object(localgate, "catalog") as models:
+            models.return_value = {local_models.asr_model(): {}, local_models.summary_model(): {}}
             self.assertFalse(local_models.settings()["configured"])
-            models.return_value.add(localgate.PYANNOTE)
+            models.return_value[localgate.PYANNOTE] = {"capabilities": ["diarization"]}
             self.assertTrue(local_models.settings()["configured"])
             self.assertTrue(local_models.settings()["summary"])
-            models.return_value = set()
+            self.assertFalse(local_models.settings()["realtime"])
+            models.return_value[localgate.CAMPPLUS] = {}
+            self.assertFalse(local_models.settings()["stream_speakers"])
+            models.return_value[localgate.PYANNOTE]["capabilities"].append("streaming_diarization")
+            self.assertTrue(local_models.settings()["stream_speakers"])
+            models.return_value = {}
             self.assertFalse(local_models.settings()["summary"])
 
     def test_summary_uses_localgate_and_checks_evidence_with_no_fallback(self):

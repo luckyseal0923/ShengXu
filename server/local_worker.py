@@ -93,7 +93,8 @@ class Worker:
         ready = local_models.settings()
         info = {"worker": self.config["worker"], "asr_ready": ready["configured"],
                 "summary_ready": ready["summary"], "asr_model": ready["asr_model"],
-                "summary_model": ready["summary_model"], "realtime": True}
+                "summary_model": ready["summary_model"], "realtime": ready["realtime"],
+                "stream_speakers": ready.get("stream_speakers", False)}
         if self.current:
             info.update(job=self.current["id"], lease=self.current["lease"])
         try:
@@ -135,7 +136,7 @@ class Worker:
             while proc.poll() is None:
                 self.beat()
                 try:
-                    proc.wait(timeout=1)
+                    proc.wait(timeout=.2 if job["kind"] == "live" else 1)
                 except subprocess.TimeoutExpired:
                     pass
             if proc.returncode:
@@ -156,7 +157,7 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.work, prefix="job-") as tmp:
                 directory = Path(tmp)
                 self.beat(force=True)
-                if job["kind"] in ("transcribe", "recognize"):
+                if job["kind"] in ("transcribe", "recognize", "live"):
                     self.download(job, directory)
                 result = self.execute(job, directory)
                 body = {"worker": self.config["worker"], "lease": job["lease"], "result": result}
@@ -187,13 +188,13 @@ class Worker:
         print("聲緒地端工作站啟動，正在連接正式站。", flush=True)
         while not self.stopping:
             try:
-                self.beat(force=True)
-                with self.request("POST", "/claim", json={"worker": self.config["worker"]}) as response:
+                self.beat()
+                with self.request("POST", "/claim", params={"wait": 5}, json={"worker": self.config["worker"]}) as response:
                     job = response.json()["job"]
                 if job:
                     self.perform(job)
                 else:
-                    time.sleep(2)
+                    time.sleep(.25)
             except (requests.RequestException, Stopped, ValueError, OSError):
                 print("正式站暫時無法連線，稍後自動重試。", flush=True)
                 time.sleep(10)
@@ -214,6 +215,9 @@ def execute(directory):
             if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not 0 < audio.getnframes() <= 30 * 16000:
                 raise ValueError("Invalid live audio")
             result = {"text": recognize(audio.readframes(audio.getnframes()), payload["asr_model"])}
+    elif job["kind"] == "live":
+        from server.local_runner import stream
+        result = stream(directory / "recording.original", payload["asr_model"], payload["prefix"])
     elif job["kind"] == "summarize":
         os.environ["SHENGXU_LOCAL_SUMMARY_MODEL"] = payload["summary_model"]
         result = local_models.summarize(payload["turns"], payload["final"], payload.get("previous"))

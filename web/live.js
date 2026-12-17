@@ -78,7 +78,7 @@ function receiveTurns(c, data) {
   currentSpeech.status = "preview";
   currentSpeech.updated = data.updated;
   currentSpeech.turns.push(...data.turns);
-  $("speechState").textContent = c.meeting.model_provider === "local" ? "文字暫稿 · 講者標籤稍後更新，會後再校正全稿。" : "已分段 · 點選發言可標記，會後再核對講者與內容。";
+  $("speechState").textContent = c.meeting.model_provider === "local" ? "文字與講者暫稿 · 同一講者沿用編號，會後再校正全稿。" : "已分段 · 點選發言可標記，會後再核對講者與內容。";
   renderTurns(true);
 }
 
@@ -124,7 +124,7 @@ async function startStreaming(meeting, stream, audio) {
         c.ready = true;
         for (const frame of waiting) ws.send(frame);
         waiting.length = 0;
-        $("streamStatus").textContent = local ? "地端即時轉錄中 · 每約 6 秒分段出字，講者稍後更新；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
+        $("streamStatus").textContent = local ? "地端即時轉錄中 · 文字與講者一起更新，同一講者沿用編號；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
       } else if (data.kind === "keyterms") receiveTermStatus(c,data);
       else if (data.kind === "turns") receiveTurns(c, data);
       else if (data.kind === "refresh") void watchSpeech(c.meeting,false);

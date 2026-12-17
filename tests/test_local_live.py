@@ -51,45 +51,43 @@ class LocalLive(unittest.TestCase):
         for _ in range(seconds * 2):
             ws.send_bytes(bytes(16000))
 
-    def test_text_precedes_speakers_then_final_realigns_without_losing_marks(self):
-        started, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
+    def test_text_arrives_with_stable_speakers_and_final_keeps_numbers_and_marks(self):
         count = 0
 
-        def chunk(directory, pcm, *, speakers=False, cancelled=None):
+        def chunk(directory, pcm, *, prefix=0., cancelled=None):
             nonlocal count
-            if speakers:
-                started.set()
-                if not release.wait(4):
-                    raise AssertionError("speaker test was not released")
-                return [{"at": 0., "end": 6., "speaker": 0, "text": "講者暫稿甲"},
-                        {"at": 6., "end": 12., "speaker": 1, "text": "講者暫稿乙"}]
             count += 1
-            return "先出的文字" + str(count)
+            if count == 1:
+                self.assertEqual((len(pcm), prefix), (6 * 32000, 0.))
+                return {"turns": [{"at": 0., "end": 6., "speaker": 0, "text": "甲先發言"}],
+                        "voices": [{"speaker": 0, "embedding": [1., 0.], "seconds": 6., "spans": [[0., 6.]]}],
+                        "speaker_error": False}
+            self.assertEqual((len(pcm), prefix), (8 * 32000, 2.))
+            return {"turns": [{"at": 2., "end": 5., "speaker": 1, "text": "還是甲"},
+                              {"at": 5., "end": 8., "speaker": 0, "text": "乙回應"}],
+                    "voices": [{"speaker": 1, "embedding": [1., .1], "seconds": 5., "spans": [[0., 5.]]},
+                               {"speaker": 0, "embedding": [0., 1.], "seconds": 3., "spans": [[5., 8.]]}],
+                    "speaker_error": False}
 
-        with patch.object(local_models, "live_chunk", side_effect=chunk), \
-                patch.object(local_live, "SPEAKER_BYTES", 12 * 32000):
+        with patch.object(local_models, "live_speakers", side_effect=chunk):
             with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
                 ws.send_text(self.tab)
                 ready = ws.receive_json()
-                self.assertEqual((ready["kind"], ready["provider"]), ("ready", "local"))
+                self.assertEqual((ready["kind"], ready["provider"], ready["stream_speakers"]), ("ready", "local", True))
                 self.send(ws, 6)
                 text = ws.receive_json()
-                self.assertEqual(text["turns"][0]["speaker"], None)
-                self.assertEqual(text["turns"][0]["text"], "先出的文字1")
+                self.assertEqual(text["turns"][0]["speaker"], 0)
+                self.assertEqual(text["turns"][0]["text"], "甲先發言")
                 mark = {"id": "a" * 32, "tag": "重點", "spans": [{"start": 1., "end": 2.}]}
                 self.client.post(self.base + "/marks", json=mark).raise_for_status()
                 self.send(ws, 6)
-                self.assertEqual(ws.receive_json()["count"], 2)
-                self.assertTrue(started.wait(2))
-                self.assertTrue(all(row["speaker"] is None for row in transcription.status(self.directory)["turns"]))
-                release.set()
-                self.assertEqual(ws.receive_json()["phase"], "speakers")
+                self.assertEqual(ws.receive_json()["count"], 3)
                 rows = transcription.status(self.directory)["turns"]
-                self.assertEqual([row["speaker"] for row in rows], [0, 1])
-                self.assertTrue(all(row["part"] == 1 for row in rows))
+                self.assertEqual([row["speaker"] for row in rows], [0, 0, 1])
+                self.assertTrue(all("part" not in row for row in rows))
                 ws.send_text("stop")
-        final = [{"at": 0., "end": 12., "speaker": 2, "text": "整場校正後的全稿"}]
+        final = [{"at": 0., "end": 9., "speaker": 5, "text": "甲整場校正"},
+                 {"at": 9., "end": 12., "speaker": 2, "text": "乙整場校正"}]
         with patch.object(local_models, "_infer", return_value=final) as infer:
             self.client.put(self.base + "/parts/0?last=true", content=wav()).raise_for_status()
             self.client.post(self.base + "/finish", json={"expected": 1, "mime": "audio/wav"}).raise_for_status()
@@ -97,19 +95,18 @@ class LocalLive(unittest.TestCase):
             infer.assert_called_once()
         data = self.client.get(self.base + "/transcription").json()
         self.assertTrue(data["final"])
-        self.assertEqual(data["turns"], final)
+        self.assertEqual(data["turns"], [{**row, "speaker": key} for row, key in zip(final, [0, 1])])
         self.assertEqual(marks.align(data["marks"]["items"], data["turns"])[0]["refs"], [1])
         self.cloud.assert_not_called()
         self.cloud_asr.assert_not_called()
         self.cloud_notes.assert_not_called()
 
-    def test_short_tail_is_flushed_and_label_failure_keeps_the_text(self):
-        def chunk(directory, pcm, *, speakers=False, cancelled=None):
-            if speakers:
-                raise gemini.Problem("speaker offline")
+    def test_short_tail_is_flushed_and_missing_voice_evidence_keeps_the_text(self):
+        def chunk(directory, pcm, *, prefix=0., cancelled=None):
             self.assertEqual(len(pcm), 2 * 32000)
-            return "最後兩秒"
-        with patch.object(local_models, "live_chunk", side_effect=chunk):
+            return {"turns": [{"at": 0., "end": 2., "speaker": None, "text": "最後兩秒"}],
+                    "voices": [], "speaker_error": True}
+        with patch.object(local_models, "live_speakers", side_effect=chunk):
             with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
                 ws.send_text(self.tab)
                 self.assertEqual(ws.receive_json()["kind"], "ready")
@@ -119,6 +116,32 @@ class LocalLive(unittest.TestCase):
                 self.assertEqual(ws.receive_json()["kind"], "status")
         self.assertEqual(transcription.status(self.directory)["turns"][0]["text"], "最後兩秒")
         self.cloud.assert_not_called()
+
+    def test_confirmed_voice_fills_prior_unknown_without_replacing_text_or_marks(self):
+        count = 0
+        def chunk(directory, pcm, *, prefix=0., cancelled=None):
+            nonlocal count
+            count += 1
+            start = prefix
+            return {"turns": [{"at": start, "end": start + 1.5, "speaker": 0, "text": "短句" + str(count)}],
+                    "voices": [{"speaker": 0, "embedding": [1., 0.] if count == 1 else [.8, .6],
+                                "seconds": 1.5, "spans": [[start, start + 1.5]]}], "speaker_error": False}
+        with patch.object(local_models, "live_speakers", side_effect=chunk):
+            with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                ws.receive_json()
+                self.send(ws, 6)
+                self.assertIsNone(ws.receive_json()["turns"][0]["speaker"])
+                self.client.post(self.base + "/marks", json={"id": "c" * 32, "tag": "重點",
+                    "spans": [{"start": 0., "end": 1.5}]}).raise_for_status()
+                self.send(ws, 6)
+                self.assertEqual(ws.receive_json()["turns"][0]["speaker"], 0)
+                self.assertEqual(ws.receive_json()["kind"], "refresh")
+                ws.send_text("stop")
+        data = self.client.get(self.base + "/transcription").json()
+        self.assertEqual([row["speaker"] for row in data["turns"]], [0, 0])
+        self.assertEqual([row["text"] for row in data["turns"]], ["短句1", "短句2"])
+        self.assertEqual(len(data["marks"]["items"]), 1)
 
     def test_local_stream_starts_without_full_preparation_and_stop_never_reads_future_audio(self):
         self.client.put(self.base + "/parts/0?last=true", content=wav()).raise_for_status()
@@ -140,7 +163,7 @@ class LocalLive(unittest.TestCase):
         self.cloud.assert_not_called()
 
     def test_invalid_origin_or_login_never_gets_local_audio_processing(self):
-        with patch.object(local_models, "live_chunk") as chunk:
+        with patch.object(local_models, "live_speakers") as chunk:
             for origin, token in [("https://elsewhere", self.tab), ("https://testserver", "invalid")]:
                 with self.assertRaises(WebSocketDisconnect):
                     with self.client.websocket_connect(self.base + "/live", headers={"origin": origin}) as ws:
