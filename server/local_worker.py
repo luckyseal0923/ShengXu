@@ -1,4 +1,4 @@
-"""Mac pulls scoped jobs over HTTPS; Ollama and model paths stay on the Mac."""
+"""Mac pulls scoped jobs over HTTPS and calls its authenticated LocalGate."""
 import argparse
 import json
 import os
@@ -34,6 +34,8 @@ def configuration(path):
     if not re.fullmatch(r"[0-9a-f]{32}", config["worker"]):
         raise ValueError("工作站識別碼無效。")
     config["server_url"] = config["server_url"].rstrip("/")
+    from server import localgate
+    localgate.configuration(config["localgate_url"], config["localgate_key"])
     return config
 
 
@@ -64,8 +66,8 @@ class Worker:
         for old in self.work.glob("job-*"):
             if old.is_dir() and time.time() - old.stat().st_mtime > 86400:
                 shutil.rmtree(old)
-        os.environ.update(SHENGXU_LOCAL_TRANSPORT="direct", SHENGXU_LOCAL_PYTHON=config["local_python"],
-                          SHENGXU_PYANNOTE_MODEL=config["pyannote_model"],
+        os.environ.update(SHENGXU_LOCAL_TRANSPORT="direct", SHENGXU_LOCALGATE_URL=config["localgate_url"],
+                          SHENGXU_LOCALGATE_KEY=config["localgate_key"],
                           SHENGXU_LOCAL_ASR_MODEL=config.get("asr_model", "frozenlab/qwen3-asr:1.7b"),
                           SHENGXU_LOCAL_SUMMARY_MODEL=config.get("summary_model", "qwen3:14b"))
 
@@ -125,7 +127,7 @@ class Worker:
         (directory / "job.json").write_text(json.dumps({"kind":job["kind"],"payload":job["payload"]},
                                                      ensure_ascii=False), encoding="utf8")
         env = {key: value for key, value in os.environ.items() if key in (
-            "PATH", "LANG", "SYSTEMROOT", "TEMP", "TMP", "SHENGXU_LOCAL_PYTHON", "SHENGXU_PYANNOTE_MODEL",
+            "PATH", "LANG", "SYSTEMROOT", "TEMP", "TMP", "SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY",
             "SHENGXU_LOCAL_ASR_MODEL", "SHENGXU_LOCAL_SUMMARY_MODEL")}
         proc = subprocess.Popen([sys.executable, "-m", "server.local_worker", "--execute", str(directory)],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

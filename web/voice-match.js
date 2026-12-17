@@ -19,7 +19,7 @@ function soundRequested() {
   return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
     (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && minutesReady));
 }
-const soundNotice="本場聲音比對已開啟。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
+const soundNotice="本場聲音比對已開啟。每次最多 8 秒的聲音片段會經 HTTPS 傳至管理者 Mac mini 的 LocalGate 處理。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
 function soundStatus(text) {
   $("soundStatus").textContent=text;
 }

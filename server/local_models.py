@@ -1,4 +1,4 @@
-"""Local-only simulation preparation and grounded Ollama notes. Never falls back to cloud."""
+"""LocalGate simulation preparation and grounded notes. Never falls back to cloud."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -8,15 +8,7 @@ import sys
 import tempfile
 import threading
 
-import requests
-
-from server import gemini, worker_queue
-
-OLLAMA = "http://127.0.0.1:11434"
-_http = requests.Session()
-_http.trust_env = False  # Loopback traffic must not inherit a system HTTP proxy.
-FILES = ("config.yaml", "segmentation/pytorch_model.bin", "embedding/pytorch_model.bin",
-         "plda/plda.npz", "plda/xvec_transform.npz")
+from server import gemini, worker_queue, localgate
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-simulation")
 _guard = threading.Lock()
 _active = set()
@@ -45,21 +37,12 @@ def summary_model():
 def settings():
     if worker_queue.enabled():
         return worker_queue.readiness(asr_model(), summary_model())
-    python = os.getenv("SHENGXU_LOCAL_PYTHON", "")
-    model = os.getenv("SHENGXU_PYANNOTE_MODEL", "")
-    files_ready = bool(python and model and Path(python).is_file() and os.access(python, os.X_OK)
-                       and all((Path(model) / name).is_file() for name in FILES))
-    try:
-        response = _http.get(OLLAMA + "/api/tags", timeout=(1, 2), allow_redirects=False)
-        response.raise_for_status()
-        names = {m["name"] for m in response.json()["models"]}
-    except (requests.RequestException, ValueError, KeyError, TypeError):
-        names = set()
-    ready = files_ready and asr_model() in names
+    names = localgate.models()
+    ready = localgate.PYANNOTE in names and asr_model() in names
     return {"configured": ready, "summary": summary_model() in names,
             "asr_model": asr_model(), "summary_model": summary_model(),
-            "message": "地端模型已就緒。" if ready else
-                       "這台聲緒伺服器的地端模型尚未就緒，請聯絡管理者設定後重新讀取。"}
+            "message": "LocalGate 地端模型已就緒。" if ready else
+                       "LocalGate 地端模型尚未就緒，請確認模型授權、Mac 及 SSD 後重新讀取。"}
 
 
 def _save(d, name, value):
@@ -127,18 +110,14 @@ def _run(d, args, env, timeout):
 def transcribe(d):
     if worker_queue.enabled():
         return worker_queue.dispatch(d, "transcribe", {"asr_model": asr_model()})
-    # Decode in the platform's bounded decoder. Run Pyannote in its separate
-    # environment, so installing local models never replaces the web runtime.
+    # Decode without credentials; the cancellable client sends audio to LocalGate.
     with tempfile.TemporaryDirectory(dir=d, prefix=".local-audio-") as temp:
-        audio = Path(temp) / "audio.flac"
+        audio = Path(temp) / "audio.wav"
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "TEMP", "TMP") if k in os.environ}
         try:
             _run(d, [sys.executable, "-m", "server.audio_slice", str(d), "0", "0", str(audio)], env, 300)
-            env.update(HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1", PYANNOTE_METRICS_ENABLED="0",
-                       OMP_NUM_THREADS="4", MPLCONFIGDIR=str(Path(os.environ["SHENGXU_PYANNOTE_MODEL"]).parent / "mpl-cache"))
-            result = _run(d, [os.environ["SHENGXU_LOCAL_PYTHON"], "-I", "-B",
-                              str(Path(__file__).with_name("local_runner.py")), str(audio),
-                              os.environ["SHENGXU_PYANNOTE_MODEL"], asr_model()], env, 7200)
+            gateway_env = {**env, **{k: os.environ[k] for k in ("SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY") if k in os.environ}}
+            result = _run(d, [sys.executable, "-m", "server.local_runner", str(audio), asr_model()], gateway_env, 28800)
             turns = json.loads(result)
             from opencc import OpenCC
             converter = OpenCC("s2tw")
@@ -146,7 +125,7 @@ def transcribe(d):
                 turn["text"] = converter.convert(turn["text"])
             return turns
         except (OSError, KeyError, ValueError, subprocess.SubprocessError):
-            raise Problem("地端辨識未完成，請確認 SSD、Pyannote 環境及 Ollama 服務後重新建立模擬；音檔已保留。") from None
+            raise Problem("地端辨識未完成，請確認 LocalGate 模型權限、Mac 及 SSD 後重新建立模擬；音檔已保留。") from None
 
 
 def _prepare(d):
@@ -183,16 +162,15 @@ def summarize(turns, final, previous=None, *, directory=None):
         return worker_queue.dispatch(directory, "summarize", {"turns": turns, "final": final,
             "previous": previous or {}, "summary_model": summary_model()})
     try:
-        response = _http.post(OLLAMA + "/api/chat", allow_redirects=False, timeout=(5, 600), json={
-            "model": summary_model(), "messages": messages, "stream": False, "think": False,
-            "format": schema, "keep_alive": 0,
-            "options": {"num_ctx": 32768, "num_predict": 8192, "temperature": 0.2}})
-        response.raise_for_status()
-        result = response.json()
-        if result.get("done_reason") == "length":
+        result = localgate.call("POST", "/v1/chat/completions", timeout=610, json={
+            "model": summary_model(), "messages": messages, "stream": False,
+            "response_format": {"type": "json_schema", "json_schema": {"name": "meeting_notes", "schema": schema}},
+            "max_tokens": 8192, "temperature": 0.2})
+        choice = result["choices"][0]
+        if choice.get("finish_reason") == "length":
             raise Problem("地端摘要輸出未完成，請縮短測試音檔後重試。")
-        return gemini.checked(result["message"]["content"], turns)
+        return gemini.checked(choice["message"]["content"], turns)
     except Problem:
         raise
-    except (requests.RequestException, ValueError, KeyError, TypeError):
-        raise Problem("地端摘要未完成，請確認 Ollama 及摘要模型後重試；逐字稿已保留。") from None
+    except (gemini.Problem, ValueError, KeyError, TypeError, IndexError):
+        raise Problem("地端摘要未完成，請確認 LocalGate 及摘要模型權限後重試；逐字稿已保留。") from None

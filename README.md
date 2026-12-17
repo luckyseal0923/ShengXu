@@ -29,29 +29,36 @@
 - Pyannote 先提供單一講者的時間區間，再將每段最多 30 秒的音訊交給 Qwen3-ASR。文字轉為繁體，時間標記採講者片段邊界，沒有逐字強制對齊。重疊語音、短片段和說話者切換處需人工回聽核對。本模式不啟用另套 CAM++ 聲音比對或 Gemini 講者／用詞建議。
 - 摘要選用地端 Ollama，沿用原有的原文引用驗證、標記及會議資料。為避免截斷證據，目前輸入（含提示、結構與資料）保守限制為 22,000 UTF-8 位元組，超長會保留逐字稿並顯示錯誤；建議先用短音檔比較模型。
 
-地端可在聲緒後端同機執行，或使用下節的 Mac 工作站。瀏覽器在手機或另一台電腦都可以。模型未就緒或工作站離線時，地端開始按鈕會停用；可按「重新讀取模型狀態」更新。Ollama 使用 Mac 的 `127.0.0.1:11434`。
+所有地端推論都由 LocalGate 管理。聲緒與 Mac 工作站只持有各自所需的 API 金鑰，不直接呼叫 Ollama 或載入 Pyannote、CAM++。在 LocalGate 開放並授權聲緒以下模型：
 
-在 Mac 啟動聲緒前，設定已有的獨立 Pyannote 環境及模型路徑（可位於外接 SSD）：
+| 用途 | LocalGate 模型 ID |
+| --- | --- |
+| 語音辨識 | `frozenlab/qwen3-asr:1.7b` |
+| 講者分離 | `pyannote/speaker-diarization-community-1` |
+| 摘要 | `qwen3:14b` |
+| 本場聲音比對 | `3dspeaker/campplus-zh-cn-16k` |
+
+同機執行聲緒時設定下列環境變數；VPS 使用下節的 Mac 工作站處理大型音檔：
 
 ```bash
-export SHENGXU_LOCAL_PYTHON='/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/runtime/bin/python'
-export SHENGXU_PYANNOTE_MODEL='/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/model'
+export SHENGXU_LOCALGATE_URL='http://127.0.0.1:8787'
+export SHENGXU_LOCALGATE_KEY='由 LocalGate 核發的聲緒專用金鑰'
 # 選填；以下為預設值
 export SHENGXU_LOCAL_ASR_MODEL='frozenlab/qwen3-asr:1.7b'
 export SHENGXU_LOCAL_SUMMARY_MODEL='qwen3:14b'
 ```
 
-啟動 Ollama（`127.0.0.1:11434`），確認 `ollama list` 包含上述兩個模型。Pyannote 環境需要 `pyannote.audio` 4.x、PyTorch、TorchCodec 與可用的 FFmpeg；下載 Community-1 前須登入 Hugging Face 並同意其使用條件。模型資料夾需包含 `config.yaml`、`segmentation/pytorch_model.bin`、`embedding/pytorch_model.bin`、`plda/plda.npz`、`plda/xvec_transform.npz`。執行時採離線載入並關閉遙測，不需把 Hugging Face 權杖放進聲緒。Pyannote 依賴不加入一般網頁環境或 Docker 映像，避免改動雲端版的執行環境。
+LocalGate 的原生音訊環境及模型放在外接 SSD。Pyannote 依賴不加入聲緒的網頁或工作站環境；Hugging Face 權杖不交給聲緒。LocalGate 以離線模式執行 Pyannote，偵測到可用 MPS 時使用 Mac GPU，也可由管理者設定 CPU。音檔先解碼為 16 kHz 單聲道 PCM16 WAV，再送 LocalGate 講者分離，依時間切成最多 30 秒交給辨識介面。所有介面受相同的模型開放、金鑰暫停、授權、額度、限流及流量紀錄控制；無權使用、模型離線或工作站未連線時不自動改走其他服務。
 
-模型存在、SSD 已掛載且 Ollama 正常時，在模擬頁按「重新讀取模型狀態」會顯示已就緒。每次只處理一份地端準備工作；重啟後中斷的工作需重新建立模擬。
+瀏覽器在手機或另一台電腦都可以。按「重新讀取模型狀態」會更新就緒狀態；每次只處理一份地端準備工作。Ollama 的 11434 埠維持本機使用。
 
 ### VPS 連接 Mac mini 工作站
 
-VPS 在 Coolify 的執行環境設定 `SHENGXU_LOCAL_TRANSPORT=worker` 和至少 32 字元的隨機 `SHENGXU_WORKER_TOKEN`，重新部署後生效。工作站憑證獨立於平台登入密碼，僅可領取使用者選擇地端的工作、讀取該工作的音檔及回傳結果，不能存取一般錄音清單或會員管理 API。不要將憑證提交 Git。
+VPS 在 Coolify 的執行環境設定 `SHENGXU_LOCAL_TRANSPORT=worker` 和至少 32 字元的隨機 `SHENGXU_WORKER_TOKEN`，重新部署後生效。VPS 另設定 `SHENGXU_LOCALGATE_URL=https://llm.wfhai.org` 與 `SHENGXU_LOCALGATE_KEY`，供最多 8 秒的 CAM++ 聲音比對片段呼叫；金鑰只放在執行環境，不交給前端或映像建置。大型音檔由工作站從 VPS 領取，再以本機迴路呼叫 LocalGate，避免 Tunnel 的上傳與等待限制。工作站憑證獨立於平台登入密碼，僅可領取使用者選擇地端的工作、讀取該工作的音檔及回傳結果，不能存取一般錄音清單或會員管理 API。不要將憑證提交 Git。
 
-Mac 主動以 HTTPS 連到聲緒，每約 10 秒更新狀態，依序處理 Qwen3-ASR／Pyannote 辨識與 Ollama 摘要。VPS 不需連入 Mac 或公開 Ollama 埠。開始前會先確認 Mac 已連線且模型已安裝。VPS 的音檔與帳號資料維持原位；選擇地端時，音檔及摘要所需的逐字稿、會議資料與標記才交給 Mac。結果回存原使用者的模擬會議，不自動備份至 Drive。
+Mac 主動以 HTTPS 連到聲緒，每約 10 秒更新狀態，透過本機 LocalGate 依序處理 Qwen3-ASR／Pyannote 辨識與 Ollama 摘要。VPS 不需連入 Mac 或公開 Ollama 埠。開始前會先確認 Mac 已連線且模型已安裝。VPS 的音檔與帳號資料維持原位；選擇地端時，音檔及摘要所需的逐字稿、會議資料與標記才交給 Mac。結果回存原使用者的模擬會議，不自動備份至 Drive。
 
-在外接 SSD 建立獨立 Python 環境並安裝 `requirements-worker.txt`；Pyannote 沿用原有的獨立環境。將以下設定存為只限目前使用者讀寫的 JSON（`chmod 600`），替換範例路徑與憑證：
+在外接 SSD 建立獨立 Python 環境並安裝 `requirements-worker.txt`；模型環境由 LocalGate 持有。將以下設定存為只限目前使用者讀寫的 JSON（`chmod 600`），替換範例路徑與憑證：
 
 ```json
 {
@@ -59,14 +66,14 @@ Mac 主動以 HTTPS 連到聲緒，每約 10 秒更新狀態，依序處理 Qwen
   "token": "與 Coolify SHENGXU_WORKER_TOKEN 相同的隨機憑證",
   "worker": "以 uuid.uuid4().hex 產生的 32 字元工作站識別碼",
   "work_dir": "/Volumes/你的外接SSD/AI-Models/ShengXu-Worker/jobs",
-  "local_python": "/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/runtime/bin/python",
-  "pyannote_model": "/Volumes/你的外接SSD/AI-Models/Pyannote-Community-1/model",
+  "localgate_url": "http://127.0.0.1:8787",
+  "localgate_key": "由 LocalGate 核發的聲緒專用金鑰",
   "asr_model": "frozenlab/qwen3-asr:1.7b",
   "summary_model": "qwen3:14b"
 }
 ```
 
-使用工作站的 Python 執行 `python -m server.local_worker --config /完整路徑/config.json` 可前景驗證。要在登入 Mac 後自動連線，用同一個 Python 執行 `python scripts/install-mac-worker.py --config /完整路徑/config.json`。安裝程式會建立 `org.shengxu.local-worker` LaunchAgent、保存原有程式版本，設定檔旁的 `logs` 保存不含音檔文字與憑證的執行紀錄。Mac 需要保持開機、已登入、網路正常且 SSD 已掛載。
+使用工作站的 Python 執行 `python -m server.local_worker --config /完整路徑/config.json` 可前景驗證。要在登入 Mac 後自動連線，用同一個 Python 執行 `python scripts/install-mac-worker.py --config /完整路徑/config.json`。安裝程式會建立 `org.shengxu.local-worker` LaunchAgent、保存原有程式版本，設定檔旁的 `logs` 保存不含音檔文字與憑證的執行紀錄。Mac 需要保持開機、已登入、網路正常且 SSD 已掛載，LocalGate 與 Tunnel 需持續執行。工作子程序只持有 LocalGate 金鑰，不持有 VPS 工作站憑證或雲端模型金鑰。
 
 工作音檔暫存在 SSD 的 `work_dir`，成功、失敗或正常取消後移除；程式異常終止留下的暫存會在下次啟動清理超過 24 小時的項目。VPS 的佇列輸入和結果於完成後移除，工作狀態最多保留約一天供後續清理。停止模擬會撤銷工作租約並通知 Mac 停止；斷線或重啟中斷的工作會明確失敗，恢復連線後可重試，沒有雲端備援轉送。
 
@@ -146,7 +153,7 @@ bash start-mac.sh 192.168.1.100
 - 可隨時取消勾選自動校正改為只提示。每段「自動校正」可單獨撤銷，會中撤銷或改判會重置這位講者的樣本，其他已校正的段落保留。原始轉錄不改寫。畫面與 TXT 註明自動來源。逐字稿、講者選單及下載共用代號。會後重新轉錄可能改變講者分群，仍要依時間及原音核對。Gemini 摘要只採用人工確認的講者變更。
 - 取樣至少 2 秒，待比對句至少 1.5 秒，最長擷取中間 8 秒。略過已知時間重疊、過小聲、嚴重失真及結果相近的片段。混在同一段的多個聲音仍有可能誤判。門檻只經合成語音初測。請以原音核對，特別是決議及負責人。
 - 即時錄音僅在伺服器記憶體暫存最近 3 分鐘串流供取樣，模擬直接擷取原檔。聲音特徵只在本場連線記憶體保留，不跨場辨識，不另外傳給外部服務。停用、結束或連線中斷會清除樣本，無回應的連線會逾時清理。原錄音、逐字稿及已儲存的校正依原流程保留。
-- 使用 [3D-Speaker 中文 CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) 與 [sherpa-onnx 發行的模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)，在聲緒伺服器以 CPU 執行。Docker 建置時下載並核對 `server/voice_model.py` 固定的 SHA-256。自行安裝時，在專案目錄啟用虛擬環境並安裝依賴後執行 `python -m server.voice_model --install`。預設儲存於 `.venv/campplus.onnx`，可用 `SHENGXU_VOICE_MODEL` 指定完整路徑。未安裝模型仍可使用一般校正。
+- 使用 [3D-Speaker 中文 CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) 與 [sherpa-onnx 發行的模型](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)，透過 LocalGate 在 Mac mini 執行。每次最多 8 秒的單人音訊會從 VPS 以 HTTPS 傳到 LocalGate，回傳聲音特徵供本場比對。模型權重由 LocalGate 安裝並核對固定 SHA-256，聲緒 Docker 不再安裝模型或推論依賴。模型未開放／未授權或 Mac 離線時，仍可手動校正。
 
 ## 逐段即時標記
 

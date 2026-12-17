@@ -22,7 +22,7 @@ class VoiceTest(unittest.TestCase):
         self.app = app
         sessions = Sessions(root,token)
         self.enterContext(patch.multiple(app,DATA=root,TOKEN=token,sessions=sessions))
-        self.enterContext(patch.object(voice_model,"PATH",Path(__file__)))
+        self.enterContext(patch.object(voice_model,"configured",return_value=True))
         self.tab = sessions.issue(False)[0]
         self.client = self.enterContext(TestClient(app.app,base_url="https://testserver",
                          headers={"x-shengxu-session":self.tab}))

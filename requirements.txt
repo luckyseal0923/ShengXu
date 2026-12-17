@@ -7,7 +7,6 @@ av>=18.1.1,<19; python_version >= "3.11"
 requests>=2.32,<3
 websockets>=14,<18
 numpy>=1.26,<3
-sherpa-onnx==2.0.4
 pypdf>=6,<8
 defusedxml>=0.7,<1
 opencc-python-reimplemented>=0.1.7,<0.2
