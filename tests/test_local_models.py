@@ -24,7 +24,7 @@ class LocalModels(unittest.TestCase):
             self.assertFalse(local_models.settings()["realtime"])
             models.return_value[localgate.CAMPPLUS] = {}
             self.assertFalse(local_models.settings()["stream_speakers"])
-            models.return_value[localgate.PYANNOTE]["capabilities"].append("streaming_diarization")
+            models.return_value[localgate.PYANNOTE]["capabilities"].append("resident_audio")
             self.assertTrue(local_models.settings()["stream_speakers"])
             models.return_value = {}
             self.assertFalse(local_models.settings()["summary"])

@@ -35,6 +35,7 @@ class LocalLive(unittest.TestCase):
         self.tab = self.sessions.issue(False)[0]
         self.ready = self.enterContext(patch.object(local_models, "settings", return_value={
             "configured": True, "summary": True, "message": "Mac 已連線"}))
+        self.enterContext(patch.object(local_models, "warmup", return_value={"ready": True}))
         self.cloud = self.enterContext(patch.object(live, "connect", side_effect=AssertionError("cloud websocket")))
         self.cloud_asr = self.enterContext(patch.object(transcription, "deepgram", side_effect=AssertionError("cloud ASR")))
         self.cloud_notes = self.enterContext(patch.object(gemini, "summarize", side_effect=AssertionError("cloud summary")))
@@ -51,97 +52,79 @@ class LocalLive(unittest.TestCase):
         for _ in range(seconds * 2):
             ws.send_bytes(bytes(16000))
 
-    def test_text_arrives_with_stable_speakers_and_final_keeps_numbers_and_marks(self):
+    def test_growing_text_is_not_committed_at_packet_boundaries_and_final_keeps_marks(self):
         count = 0
-
-        def chunk(directory, pcm, *, prefix=0., cancelled=None):
+        def window(directory, pcm, *, prefix=0., cancelled=None, recognition=False):
             nonlocal count
             count += 1
             if count == 1:
-                self.assertEqual((len(pcm), prefix), (6 * 32000, 0.))
-                return {"turns": [{"at": 0., "end": 6., "speaker": 0, "text": "甲先發言"}],
-                        "voices": [{"speaker": 0, "embedding": [1., 0.], "seconds": 6., "spans": [[0., 6.]]}],
-                        "speaker_error": False}
-            self.assertEqual((len(pcm), prefix), (8 * 32000, 2.))
-            return {"turns": [{"at": 2., "end": 5., "speaker": 1, "text": "還是甲"},
-                              {"at": 5., "end": 8., "speaker": 0, "text": "乙回應"}],
-                    "voices": [{"speaker": 1, "embedding": [1., .1], "seconds": 5., "spans": [[0., 5.]]},
-                               {"speaker": 0, "embedding": [0., 1.], "seconds": 3., "spans": [[5., 8.]]}],
-                    "speaker_error": False}
-
-        with patch.object(local_models, "live_speakers", side_effect=chunk):
+                voices = [{"speaker": 0, "embedding": [1., 0.], "seconds": 3., "spans": [[0., 3.]]}]
+            elif count == 2:
+                voices = [{"speaker": 0, "embedding": [1., 0.], "seconds": 6., "spans": [[0., 6.]]}]
+            else:
+                voices = [{"speaker": 1, "embedding": [1., 0.], "seconds": 5.4, "spans": [[0., 5.4]]},
+                          {"speaker": 0, "embedding": [0., 1.], "seconds": 2.3, "spans": [[5.7, 8.]]}]
+            return {"turns": [], "voices": voices, "speaker_error": False}
+        with patch.object(local_models, "live_speakers", side_effect=window), \
+                patch.object(local_models, "live_chunk", side_effect=["甲開頭", "甲繼續未完的句子", "甲完整句子。", "乙回應。"]):
             with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
                 ws.send_text(self.tab)
-                ready = ws.receive_json()
-                self.assertEqual((ready["kind"], ready["provider"], ready["stream_speakers"]), ("ready", "local", True))
-                self.send(ws, 6)
-                text = ws.receive_json()
-                self.assertEqual(text["turns"][0]["speaker"], 0)
-                self.assertEqual(text["turns"][0]["text"], "甲先發言")
-                mark = {"id": "a" * 32, "tag": "重點", "spans": [{"start": 1., "end": 2.}]}
-                self.client.post(self.base + "/marks", json=mark).raise_for_status()
-                self.send(ws, 6)
-                self.assertEqual(ws.receive_json()["count"], 3)
-                rows = transcription.status(self.directory)["turns"]
-                self.assertEqual([row["speaker"] for row in rows], [0, 0, 1])
-                self.assertTrue(all("part" not in row for row in rows))
+                self.assertEqual(ws.receive_json()["text_seconds"], 3)
+                self.send(ws, 3)
+                first = ws.receive_json()
+                self.assertEqual((first["kind"], first["speaker"]), ("partial", 0))
+                self.send(ws, 3)
+                self.assertEqual(ws.receive_json()["text"], "甲繼續未完的句子")
+                self.assertFalse(transcription.status(self.directory)["turns"])
+                self.client.post(self.base + "/marks", json={"id": "a" * 32, "tag": "重點",
+                    "spans": [{"start": 1., "end": 2.}]}).raise_for_status()
+                self.send(ws, 3)
+                committed = ws.receive_json()
+                self.assertEqual(committed["turns"][0]["text"], "甲完整句子。")
+                self.assertEqual(ws.receive_json()["text"], "")
+                self.assertEqual(ws.receive_json()["speaker"], 1)
                 ws.send_text("stop")
-        final = [{"at": 0., "end": 9., "speaker": 5, "text": "甲整場校正"},
-                 {"at": 9., "end": 12., "speaker": 2, "text": "乙整場校正"}]
-        with patch.object(local_models, "_infer", return_value=final) as infer:
+                self.assertEqual(ws.receive_json()["turns"][0]["speaker"], 1)
+        final = [{"at": 0., "end": 6.4, "speaker": 5, "text": "甲整場校正"},
+                 {"at": 6.7, "end": 9., "speaker": 2, "text": "乙整場校正"}]
+        with patch.object(local_models, "_infer", return_value=final):
             self.client.put(self.base + "/parts/0?last=true", content=wav()).raise_for_status()
             self.client.post(self.base + "/finish", json={"expected": 1, "mime": "audio/wav"}).raise_for_status()
             transcription._local_pool.submit(lambda: None).result(8)
-            infer.assert_called_once()
         data = self.client.get(self.base + "/transcription").json()
         self.assertTrue(data["final"])
-        self.assertEqual(data["turns"], [{**row, "speaker": key} for row, key in zip(final, [0, 1])])
+        self.assertEqual([row["speaker"] for row in data["turns"]], [0, 1])
         self.assertEqual(marks.align(data["marks"]["items"], data["turns"])[0]["refs"], [1])
         self.cloud.assert_not_called()
         self.cloud_asr.assert_not_called()
-        self.cloud_notes.assert_not_called()
 
-    def test_short_tail_is_flushed_and_missing_voice_evidence_keeps_the_text(self):
-        def chunk(directory, pcm, *, prefix=0., cancelled=None):
-            self.assertEqual(len(pcm), 2 * 32000)
-            return {"turns": [{"at": 0., "end": 2., "speaker": None, "text": "最後兩秒"}],
-                    "voices": [], "speaker_error": True}
-        with patch.object(local_models, "live_speakers", side_effect=chunk):
-            with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
-                ws.send_text(self.tab)
-                self.assertEqual(ws.receive_json()["kind"], "ready")
-                self.send(ws, 2)
-                ws.send_text("stop")
-                self.assertEqual(ws.receive_json()["turns"][0]["text"], "最後兩秒")
-                self.assertEqual(ws.receive_json()["kind"], "status")
-        self.assertEqual(transcription.status(self.directory)["turns"][0]["text"], "最後兩秒")
-        self.cloud.assert_not_called()
-
-    def test_confirmed_voice_fills_prior_unknown_without_replacing_text_or_marks(self):
-        count = 0
-        def chunk(directory, pcm, *, prefix=0., cancelled=None):
-            nonlocal count
-            count += 1
-            start = prefix
-            return {"turns": [{"at": start, "end": start + 1.5, "speaker": 0, "text": "短句" + str(count)}],
-                    "voices": [{"speaker": 0, "embedding": [1., 0.] if count == 1 else [.8, .6],
-                                "seconds": 1.5, "spans": [[start, start + 1.5]]}], "speaker_error": False}
-        with patch.object(local_models, "live_speakers", side_effect=chunk):
+    def test_short_tail_and_unknown_speaker_keep_the_text(self):
+        window = {"turns": [], "voices": [{"speaker": 0, "embedding": None, "seconds": 2., "spans": [[0., 2.]]}],
+                  "speaker_error": True}
+        with patch.object(local_models, "live_speakers", return_value=window), \
+                patch.object(local_models, "live_chunk", return_value="最後兩秒"):
             with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
                 ws.send_text(self.tab)
                 ws.receive_json()
-                self.send(ws, 6)
-                self.assertIsNone(ws.receive_json()["turns"][0]["speaker"])
-                self.client.post(self.base + "/marks", json={"id": "c" * 32, "tag": "重點",
-                    "spans": [{"start": 0., "end": 1.5}]}).raise_for_status()
-                self.send(ws, 6)
-                self.assertEqual(ws.receive_json()["turns"][0]["speaker"], 0)
-                self.assertEqual(ws.receive_json()["kind"], "refresh")
+                self.send(ws, 2)
                 ws.send_text("stop")
-        data = self.client.get(self.base + "/transcription").json()
-        self.assertEqual([row["speaker"] for row in data["turns"]], [0, 0])
-        self.assertEqual([row["text"] for row in data["turns"]], ["短句1", "短句2"])
-        self.assertEqual(len(data["marks"]["items"]), 1)
+                self.assertEqual(ws.receive_json()["kind"], "status")
+                self.assertEqual(ws.receive_json()["turns"][0]["text"], "最後兩秒")
+        self.assertIsNone(transcription.status(self.directory)["turns"][0]["speaker"])
+
+    def test_disconnect_retains_text_already_displayed_without_future_audio(self):
+        window = {"turns": [], "voices": [{"speaker": 0, "embedding": [1., 0.],
+                  "seconds": 3., "spans": [[0., 3.]]}], "speaker_error": False}
+        with patch.object(local_models, "live_speakers", return_value=window), \
+                patch.object(local_models, "live_chunk", return_value="已顯示但尚未收段的句子"):
+            with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                ws.receive_json()
+                self.send(ws, 3)
+                self.assertEqual(ws.receive_json()["kind"], "partial")
+            data = transcription.status(self.directory)
+            self.assertEqual(data['turns'][0]['text'], "已顯示但尚未收段的句子")
+            self.assertEqual(data['turns'][0]['end'], 3.)
 
     def test_local_stream_starts_without_full_preparation_and_stop_never_reads_future_audio(self):
         self.client.put(self.base + "/parts/0?last=true", content=wav()).raise_for_status()

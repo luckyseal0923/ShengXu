@@ -800,7 +800,7 @@ function updateLiveControls(blocked) {
   $("liveCloud").disabled=$("liveLocal").disabled=!signedIn || blocked || signingIn;
   $("liveSummaryOption").hidden=!local;
   $("liveSummary").disabled=!signedIn || blocked || !localModelSettings.summary;
-  $("smartSummary").textContent=local ? "文字與講者同步分段顯示，同一講者沿用編號，結束後以完整音檔校正。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
+  $("smartSummary").textContent=local ? "文字與講者同步顯示，句子持續補完，停頓或換人後收段；結束後校正全稿。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
   $("smartNotice").textContent=local ? "音訊交由地端模型處理。請保持 Mac 工作站及網路連線；顯示速度取決於模型與工作佇列。" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
   if (local) $("smartStatus").textContent=localModelSettings.configured && localModelSettings.realtime===false ? (localModelSettings.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : localModelSettings.message || "正在讀取地端模型狀態…";

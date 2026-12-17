@@ -65,8 +65,21 @@ function stopStreaming() {
 
 function showPartial() {
   const tail = isStreaming(speechId) && capture.tail;
+  const local = capture?.meeting.model_provider === "local" && currentSpeech && !currentSpeech.final;
+  let label = "辨識中";
+  if (local) {
+    currentSpeech.live_draft = tail ? {speaker:capture.tailSpeaker} : null;
+    buildDirectory();
+    if (tail) label = voiceName(voiceKey(currentSpeech.live_draft)) + " · 辨識中";
+  }
   $("partial").hidden = !tail;
-  $("partial").textContent = tail ? "辨識中　" + tail : "";
+  $("partial").textContent = tail ? label + "　" + tail : "";
+}
+
+function receivePartial(c, data) {
+  c.tail = data.text;
+  c.tailSpeaker = data.speaker;
+  showPartial();
 }
 
 function receiveTurns(c, data) {
@@ -129,7 +142,7 @@ async function startStreaming(meeting, stream, audio) {
       else if (data.kind === "turns") receiveTurns(c, data);
       else if (data.kind === "refresh") void watchSpeech(c.meeting,false);
       else if (data.kind === "status") $("streamStatus").textContent=data.text;
-      else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
+      else if (data.kind === "partial") receivePartial(c, data);
     };
     c.source = audio.createMediaStreamSource(stream);
     c.node = new AudioWorkletNode(audio, "meeting-pcm", {channelCount:1, channelCountMode:"explicit"});

@@ -95,6 +95,7 @@ class Worker:
                 "summary_ready": ready["summary"], "asr_model": ready["asr_model"],
                 "summary_model": ready["summary_model"], "realtime": ready["realtime"],
                 "stream_speakers": ready.get("stream_speakers", False)}
+        info["sentence_stream"] = ready.get("sentence_stream", False)
         if self.current:
             info.update(job=self.current["id"], lease=self.current["lease"])
         try:
@@ -136,7 +137,7 @@ class Worker:
             while proc.poll() is None:
                 self.beat()
                 try:
-                    proc.wait(timeout=.2 if job["kind"] == "live" else 1)
+                    proc.wait(timeout=.15 if job["kind"] in ("live", "voices", "recognize", "warmup") else 1)
                 except subprocess.TimeoutExpired:
                     pass
             if proc.returncode:
@@ -157,7 +158,7 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.work, prefix="job-") as tmp:
                 directory = Path(tmp)
                 self.beat(force=True)
-                if job["kind"] in ("transcribe", "recognize", "live"):
+                if job["kind"] in ("transcribe", "recognize", "live", "voices"):
                     self.download(job, directory)
                 result = self.execute(job, directory)
                 body = {"worker": self.config["worker"], "lease": job["lease"], "result": result}
@@ -215,9 +216,12 @@ def execute(directory):
             if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not 0 < audio.getnframes() <= 30 * 16000:
                 raise ValueError("Invalid live audio")
             result = {"text": recognize(audio.readframes(audio.getnframes()), payload["asr_model"])}
-    elif job["kind"] == "live":
+    elif job["kind"] in ("live", "voices"):
         from server.local_runner import stream
-        result = stream(directory / "recording.original", payload["asr_model"], payload["prefix"])
+        result = stream(directory / "recording.original", payload["asr_model"], payload["prefix"], job["kind"] == "live")
+    elif job["kind"] == "warmup":
+        os.environ["SHENGXU_LOCAL_ASR_MODEL"] = payload["asr_model"]
+        result = local_models.warmup(directory)
     elif job["kind"] == "summarize":
         os.environ["SHENGXU_LOCAL_SUMMARY_MODEL"] = payload["summary_model"]
         result = local_models.summarize(payload["turns"], payload["final"], payload.get("previous"))

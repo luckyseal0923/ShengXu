@@ -41,6 +41,7 @@ class WorkerHeartbeat(WorkerIdentity):
     summary_model: str = Field(max_length=160)
     realtime: bool = False
     stream_speakers: bool = False
+    sentence_stream: bool = False
     job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     lease: str = Field(default="", max_length=100)
 

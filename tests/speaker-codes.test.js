@@ -54,6 +54,15 @@ test("legacy manual B reserves B, sparse model IDs get A and C, silent roles do 
   assert.match(line(2),/發言者 C/);
   assert.equal(state.displayRole("手動 B"),"發言者 B");
 });
+test("a growing local caption reserves its speaker code until the sentence commits",()=>{
+  const {speech,state,labels,append}=setup([]);
+  speech.live_draft={speaker:9};
+  state.renderTurns();
+  assert.deepEqual(labels(),["A"]);
+  speech.live_draft=null;
+  append(9);
+  assert.deepEqual(labels(),["A"]);
+});
 test("wait before numbering, high similarity reuses B, different speaker gets C, undo keeps C stable",()=>{
   const {run,state,speech,sent,append,labels,line}=setup();
   append(0);

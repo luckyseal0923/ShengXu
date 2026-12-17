@@ -140,6 +140,7 @@ def commit_stream(d, turns):
 
 def label_stream(d, spans):
     """Resolve only unknown live labels; keep text, times and manual marks."""
+    from server.local_speakers import match_span
     with _guard:
         if d not in _streams or d in _active:
             return None
@@ -150,11 +151,10 @@ def label_stream(d, spans):
         for row in state["turns"]:
             if row.get("speaker") is not None:
                 continue
-            for a, b, key in spans:
-                if min(row["end"], b) - max(row["at"], a) >= .7 * (row["end"] - row["at"]):
-                    row["speaker"] = key
-                    changed = True
-                    break
+            key = match_span(row, spans)
+            if key is not None:
+                row["speaker"] = key
+                changed = True
         if changed:
             state["updated"] = time.time()
             save(d, state)

@@ -203,7 +203,7 @@ function simSocket(run) {
       else if (data.kind === "turns") receiveTurns(c,data);
       else if (data.kind === "refresh") void watchSpeech(c.meeting,false);
       else if (data.kind === "status") simMessage(data.text);
-      else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
+      else if (data.kind === "partial") receivePartial(c, data);
     };
   });
 }

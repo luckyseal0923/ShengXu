@@ -14,7 +14,7 @@ def clip_ranges(segments, duration):
         start, end = max(0, start), min(duration, end)
         if end <= start:
             continue
-        if merged and merged[-1][2] == speaker and 0 <= start - merged[-1][1] <= .6:
+        if merged and merged[-1][2] == speaker and 0 <= start - merged[-1][1] <= 1.:
             merged[-1][1] = end
         else:
             merged.append([start, end, speaker])
@@ -33,7 +33,7 @@ def recognize(pcm, model):
     return text
 
 
-def stream(path, model, prefix=0.):
+def stream(path, model, prefix=0., recognition=True):
     """Sliding-window diarization and ASR; voice features accompany the text."""
     from server import gemini
     with wave.open(str(path), "rb") as audio:
@@ -48,6 +48,8 @@ def stream(path, model, prefix=0.):
         if result.get("streaming") is not True:
             raise gemini.Problem("LocalGate 需更新即時講者介面。")
     except gemini.Problem:
+        if not recognition:
+            return {"turns": [], "voices": [], "speaker_error": True}
         text = recognize(pcm[round(prefix * 16000) * 2:], model).strip()
         return {"turns": [{"at": prefix, "end": duration, "speaker": None, "text": text}] if text else [],
                 "voices": [], "speaker_error": True}
@@ -56,7 +58,7 @@ def stream(path, model, prefix=0.):
     origins = {str(i): str(s["speaker"]) for i, s in enumerate(result["exclusive_segments"])}
     spans = [(max(0., float(s["start"])), min(duration, float(s["end"])), str(i))
              for i, s in enumerate(result["exclusive_segments"])]
-    spans = [(a, b, key) for a, b, key in spans if b - a >= .12]
+    spans = [(a, b, key) for a, b, key in spans if b - a >= .12 and (recognition or b > prefix)]
     labels = {key: i for i, key in enumerate(dict.fromkeys(key for _, _, key in spans))}
     if len(labels) > 32:
         raise ValueError("Too many live speakers")
@@ -92,7 +94,7 @@ def stream(path, model, prefix=0.):
     turns = []
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="live-voice") as pool:
         features_job = pool.submit(features)
-        for a, b, key in clip_ranges(spans, duration):
+        for a, b, key in clip_ranges(spans, duration) if recognition else []:
             a = max(a, prefix)
             if b - a < .12:
                 continue

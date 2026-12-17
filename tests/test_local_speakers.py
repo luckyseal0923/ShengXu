@@ -1,6 +1,6 @@
 import unittest
 
-from server.local_speakers import Tracker, reconcile
+from server.local_speakers import Tracker, reconcile, match_span
 
 
 def result(vector, label=0, seconds=4.):
@@ -9,6 +9,11 @@ def result(vector, label=0, seconds=4.):
 
 
 class OnlineSpeakers(unittest.TestCase):
+    def test_multiple_short_voice_examples_resolve_one_sentence_without_double_counting(self):
+        row = {'at': 0., 'end': 4.}
+        self.assertEqual(match_span(row, [(0., 1.8, 3), (2.2, 4., 3)]), 3)
+        self.assertIsNone(match_span(row, [(0., 1.8, 3), (0., 1.8, 3)]))
+        self.assertIsNone(match_span(row, [(0., 4., 3), (0., 4., 4)]))
     def test_a_b_a_keeps_identity_despite_arbitrary_window_numbers(self):
         tracker = Tracker()
         self.assertEqual(tracker.apply(result([1., 0.], 9), 0, 0)[0]["speaker"], 0)

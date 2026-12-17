@@ -16,6 +16,26 @@ def cosine(a, b):
     return sum(x * y for x, y in zip(a, b)) if len(a) == len(b) else -1.
 
 
+def match_span(row, spans):
+    by_key = defaultdict(list)
+    for a, b, key in spans:
+        a, b = max(a, row['at']), min(b, row['end'])
+        if b > a:
+            by_key[key].append((a, b))
+    scores = []
+    for key, intervals in by_key.items():
+        total, until = 0., -1.
+        for a, b in sorted(intervals):
+            total += max(0., b - max(a, until))
+            until = max(until, b)
+        scores.append((total, key))
+    scores.sort(reverse=True)
+    duration = row['end'] - row['at']
+    if scores and scores[0][0] >= .7 * duration and (len(scores) == 1 or scores[0][0] - scores[1][0] >= .15 * duration):
+        return scores[0][1]
+    return None
+
+
 class Tracker:
     def __init__(self):
         self.profiles = {}

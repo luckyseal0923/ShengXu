@@ -116,6 +116,11 @@ function buildDirectory() {
       if (!p.who.startsWith("r")) providers.add(p.who);
     }
   });
+  if (currentSpeech.live_draft?.speaker != null && !currentSpeech.final) {
+    const key=voiceKey(currentSpeech.live_draft);
+    providers.add(key);
+    used.add(key);
+  }
   for (const key of providers) {
     waiting.delete(key);
     const old=previous.get(key);

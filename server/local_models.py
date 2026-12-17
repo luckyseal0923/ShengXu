@@ -42,9 +42,10 @@ def settings():
     names = localgate.catalog()
     ready = localgate.PYANNOTE in names and asr_model() in names
     streaming = bool(ready and localgate.CAMPPLUS in names and
-                     "streaming_diarization" in names[localgate.PYANNOTE].get("capabilities", []))
+                     "resident_audio" in names[localgate.PYANNOTE].get("capabilities", []))
     return {"configured": ready, "summary": summary_model() in names,
             "realtime": streaming, "stream_speakers": streaming,
+            "sentence_stream": streaming,
             "asr_model": asr_model(), "summary_model": summary_model(),
             "message": "LocalGate 地端模型已就緒。" if streaming else
                        "地端文字模型已就緒，請更新 LocalGate 並確認即時講者模型權限。" if ready else
@@ -164,7 +165,7 @@ def live_chunk(d, pcm, *, speakers=False, cancelled=None):
         return _traditional([{"text": recognize(pcm, asr_model())}])[0]["text"]
 
 
-def live_speakers(d, pcm, *, prefix=0., cancelled=None):
+def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True):
     """One bounded window: text and voice evidence, using LocalGate only."""
     if (not pcm or len(pcm) % 2 or len(pcm) > 8 * 32000
             or not 0 <= prefix < len(pcm) / 32000):
@@ -175,13 +176,23 @@ def live_speakers(d, pcm, *, prefix=0., cancelled=None):
         audio = Path(temp) / "audio.wav"
         audio.write_bytes(localgate.wav(pcm))
         if worker_queue.enabled():
-            result = worker_queue.dispatch(d, "live", {"asr_model": asr_model(), "prefix": prefix},
+            result = worker_queue.dispatch(d, "live" if recognition else "voices", {"asr_model": asr_model(), "prefix": prefix},
                                            audio=audio, priority=0, cancelled=cancelled)
         else:
             from server.local_runner import stream
-            result = stream(audio, asr_model(), prefix)
+            result = stream(audio, asr_model(), prefix, recognition)
         result["turns"] = _traditional(result["turns"])
         return result
+
+
+def warmup(d, *, cancelled=None):
+    if worker_queue.enabled():
+        return worker_queue.dispatch(d, "warmup", {"asr_model": asr_model()}, priority=-10, cancelled=cancelled)
+    from concurrent.futures import ThreadPoolExecutor
+    def warm(model):
+        return localgate.call("POST", "/v1/audio/warmup", params={"model": model}, timeout=35)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return {"ready": all(row.get("ready") for row in pool.map(warm, [asr_model(), localgate.PYANNOTE, localgate.CAMPPLUS]))}
 
 
 def transcribe(d):

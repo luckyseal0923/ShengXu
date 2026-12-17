@@ -62,9 +62,10 @@ def readiness(asr, summary):
     online = len(os.getenv("SHENGXU_WORKER_TOKEN", "")) >= 32 and time.time() - info.get("seen", 0) < PRESENCE
     configured = bool(online and info.get("asr_ready") and info.get("asr_model") == asr)
     notes = bool(online and info.get("summary_ready") and info.get("summary_model") == summary)
-    streaming = bool(configured and info.get("realtime") and info.get("stream_speakers"))
+    streaming = bool(configured and info.get("realtime") and info.get("stream_speakers") and info.get("sentence_stream"))
     return {"configured": configured, "summary": notes, "transport": "worker", "online": online,
             "realtime": streaming, "stream_speakers": streaming,
+            "sentence_stream": streaming,
             "asr_model": asr, "summary_model": summary,
             "message": "Mac mini 地端模型已連線。" if streaming else
                        "請更新 Mac 工作站與 LocalGate，並確認即時講者模型權限。" if configured else
@@ -99,6 +100,7 @@ def heartbeat(info):
         saved = {k: info[k] for k in ("worker", "asr_ready", "summary_ready", "asr_model", "summary_model")}
         saved["realtime"] = bool(info.get("realtime"))
         saved["stream_speakers"] = bool(info.get("stream_speakers"))
+        saved["sentence_stream"] = bool(info.get("sentence_stream"))
         _write(root() / "worker.json", {**saved, "seen": now})
         active = True
         if info.get("job"):
@@ -157,7 +159,7 @@ def _claim(worker):
         meta.update(status="working", worker=worker, lease=secrets.token_urlsafe(32), until=now + LEASE)
         _write(path / "job.json", meta)
         payload = _read(path / "input.json", {})
-        if meta["kind"] in ("transcribe", "recognize", "live"):
+        if meta["kind"] in ("transcribe", "recognize", "live", "voices"):
             audio = path / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
             payload["size"] = audio.stat().st_size
         return {"id": path.name, "kind": meta["kind"], "lease": meta["lease"], "payload": payload}
@@ -178,7 +180,7 @@ def _directory(meta):
 def audio(key, worker, lease):
     with _lock:
         job, meta = _working(key, worker, lease)
-        if meta["kind"] not in ("transcribe", "recognize", "live"):
+        if meta["kind"] not in ("transcribe", "recognize", "live", "voices"):
             raise HTTPException(409, "這項工作沒有音檔。")
         path = job / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
         if not path.is_file():
@@ -195,8 +197,11 @@ def complete(key, worker, lease, result):
             if (not isinstance(result, dict) or set(result) != {"text"}
                     or not isinstance(result["text"], str) or len(result["text"]) > 16000):
                 raise HTTPException(422, "即時辨識文字格式無效。")
-        elif meta["kind"] == "live":
+        elif meta["kind"] in ("live", "voices"):
             result = validate_live(result)
+        elif meta["kind"] == "warmup":
+            if not isinstance(result, dict) or result != {"ready": True}:
+                raise HTTPException(422, "模型預備尚未完成。")
         else:
             payload = _read(path / "input.json")
             try:
@@ -282,7 +287,7 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
         meta = _read(directory / "meeting.json", {})
         if meta.get("model_provider") != "local":
             raise gemini.Problem("只有選擇地端模型的會議可交給 Mac mini。")
-        if kind in ("transcribe", "recognize", "live") and meta.get("state") not in ("simulating", "recording", "complete"):
+        if kind in ("transcribe", "recognize", "live", "voices", "warmup") and meta.get("state") not in ("simulating", "recording", "complete"):
             raise gemini.Problem("地端工作已停止。")
         if cancelled and cancelled():
             raise gemini.Problem("地端工作已停止。")
@@ -317,7 +322,7 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
                         (state == "working" and now > meta["until"]) or now - meta["created"] > 7500):
                     _terminal(path, meta, "failed", "Mac mini 連線中斷或工作逾時，請恢復連線後重試；原始資料已保留。")
                     raise gemini.Problem(meta["message"])
-            time.sleep(.1 if kind == "live" else .5)
+            time.sleep(.1 if kind in ("live", "voices", "recognize", "warmup") else .5)
     finally:
         with _lock:
             meta = _read(path / "job.json")

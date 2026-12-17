@@ -6,10 +6,12 @@ import time
 
 from server import gemini, local_models, transcription
 from server.local_speakers import Tracker
+from server.local_speakers import unit
+from server.local_captions import Captions
 
 RATE = 16000
-TEXT_BYTES = 6 * RATE * 2
-CONTEXT_BYTES = 2 * RATE * 2
+TEXT_BYTES = 3 * RATE * 2
+CONTEXT_BYTES = 5 * RATE * 2
 MAX_BYTES = 8 * 3600 * RATE * 2
 _sessions = set()
 
@@ -21,8 +23,10 @@ async def relay(ws, directory, authorized, *, playback=None):
     stopped = threading.Event()
     queue = asyncio.Queue(maxsize=10)
     tracker = Tracker()
+    captions = Captions()
     pending = bytearray()
     received = 0
+    last_partial = None
     started = time.monotonic()
 
     def cancelled():
@@ -73,29 +77,77 @@ async def relay(ws, directory, authorized, *, playback=None):
             pending.clear()
         await queue.put(None)
 
+    async def warm():
+        try:
+            await asyncio.to_thread(local_models.warmup, directory, cancelled=cancelled)
+        except gemini.Problem:
+            pass
+
     async def recognize():
-        position, context, warned = 0, b"", False
+        position, context, warned, cache = 0, b"", False, {}
+
+        async def caption(action):
+            nonlocal last_partial
+            if not action:
+                return
+            if not action['final'] and queue.qsize():
+                return
+            key = action['at'], action['end']
+            if key not in cache:
+                cache[key] = await asyncio.to_thread(local_models.live_chunk, directory,
+                                                     action['pcm'], cancelled=cancelled)
+            text = cache[key]
+            if len(cache) > 4:
+                del cache[next(iter(cache))]
+            if action['final']:
+                if text.strip():
+                    turns = [{k: action[k] for k in ('at', 'end', 'speaker')}]
+                    turns[0]['text'] = text.strip()
+                    committed = await asyncio.to_thread(transcription.commit_stream, directory, turns)
+                    if not committed:
+                        raise gemini.Problem("即時轉錄已停止。")
+                    count, updated = committed
+                    last_partial = None
+                    await ws.send_json({"kind": "turns", "turns": turns, "count": count, "updated": updated})
+                await ws.send_json({"kind": "partial", "text": ""})
+            else:
+                last_partial = {"at": action['at'], "end": action['end'],
+                                "speaker": action['speaker'], "text": text}
+                await ws.send_json({"kind": "partial", "text": text, "speaker": action['speaker'],
+                                    "at": action['at'], "end": action['end']})
+
         while True:
             pcm = await queue.get()
             if pcm is None:
+                await caption(captions.finish())
                 return
             if cancelled():
                 raise gemini.Problem("即時轉錄已停止。")
             start = (position - len(context)) / 32000
             boundary = position / 32000
             result = await asyncio.to_thread(local_models.live_speakers, directory, context + pcm,
-                prefix=len(context) / 32000, cancelled=cancelled)
+                prefix=len(context) / 32000, cancelled=cancelled, recognition=False)
             if cancelled():
                 raise gemini.Problem("即時轉錄已停止。")
-            turns = tracker.apply(result, start, boundary)
+            local = [{"at": a, "end": b, "speaker": v['speaker'], "text": ""}
+                     for v in result['voices'] for a, b in v['spans']]
+            turns = tracker.apply({**result, "turns": local}, start, boundary)
+            vectors = [unit(v['embedding']) for v in result['voices'] for _ in v['spans']]
+            for turn, vector in zip(turns, vectors):
+                turn['vector'] = vector
+            if result['speaker_error'] and not turns:
+                from array import array
+                samples = array('h', pcm)
+                if samples and sum(x*x for x in samples) / len(samples) > 100 ** 2:
+                    turns = [{"at": boundary, "end": boundary + len(pcm) / 32000,
+                              "speaker": None, "vector": None}]
             position += len(pcm)
             context = (context + pcm)[-CONTEXT_BYTES:]
-            if turns:
-                committed = await asyncio.to_thread(transcription.commit_stream, directory, turns)
-                if not committed:
-                    raise gemini.Problem("即時轉錄已停止。")
-                count, updated = committed
-                await ws.send_json({"kind": "turns", "turns": turns, "count": count, "updated": updated})
+            captions.resolve(tracker.resolved)
+            actions = captions.append(pcm, turns, lambda key, row: row['vector'] is not None and
+                                      tracker.score(key, row['vector']) < .48)
+            for action in actions:
+                await caption(action)
             if tracker.resolved:
                 updated = await asyncio.to_thread(transcription.label_stream, directory, tracker.resolved)
                 if updated is not None:
@@ -108,9 +160,9 @@ async def relay(ws, directory, authorized, *, playback=None):
 
     jobs = []
     try:
-        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 6,
-                            "speaker_seconds": 6, "stream_speakers": True})
-        jobs = [asyncio.create_task(function()) for function in (upload, recognize)]
+        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 3,
+                            "speaker_seconds": 3, "stream_speakers": True, "sentence_stream": True})
+        jobs = [asyncio.create_task(function()) for function in (warm, upload, recognize)]
         done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)
         for job in done:
             job.result()
@@ -119,6 +171,11 @@ async def relay(ws, directory, authorized, *, playback=None):
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
-        tracker.close()
-        pending.clear()
-        _sessions.discard(directory)
+        try:
+            if last_partial and last_partial['text'].strip():
+                await asyncio.to_thread(transcription.commit_stream, directory, [last_partial])
+        finally:
+            tracker.close()
+            captions.clear()
+            pending.clear()
+            _sessions.discard(directory)
