@@ -249,12 +249,13 @@ function saveTab(key) {
 function controls() {
   const blocked = busy();
   updateModes();
+  updateLiveControls(blocked);
   $("preFields").querySelectorAll("input,textarea,button").forEach(el=>el.disabled=blocked || !signedIn);
   $("retrySettings").disabled = !signedIn || blocked || signingIn;
   updateSoundOption();
   $("logout").disabled = blocked || signingIn;
   $("keep").disabled = blocked || signingIn;
-  $("start").disabled = !signedIn || blocked || signingIn || !speechReady || !minutesReady;
+  $("start").disabled = !signedIn || blocked || signingIn || !recordingReady();
   $("driveConnect").disabled = !signedIn || blocked || signingIn;
   for (const id of ["driveRefresh", "refresh", "retry"]) $(id).disabled = !signedIn;
 }
@@ -565,12 +566,15 @@ function warnWhileRecording(event) {
 }
 
 $("start").onclick = async () => {
-  if (!signedIn || signingIn || busy() || $("livePanel").hidden || !speechReady || !minutesReady) return;
+  if (!signedIn || signingIn || busy() || $("livePanel").hidden || !recordingReady()) return;
   const plan = preflightPlan();
   if (plan === false) return;
-  const match=soundRequested();
+  const local=localRecording(), summarize=!local || $("liveSummary").checked;
+  const match=!local && soundRequested();
   const notices = [
-    "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。有本場術語時會一併傳送篩選後的詞，術語提示另計費。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
+    local ? "錄音會保存在聲緒，音訊分段交由地端 Mac 的 Qwen3-ASR 辨識，先顯示文字，再補 Pyannote 講者標籤；結束後傳送完整音檔校正全稿。" +
+      (summarize ? "逐字稿、會議資料與標記也會交由地端 Ollama 整理摘要。" : "") :
+      "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。有本場術語時會一併傳送篩選後的詞，術語提示另計費。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
   ];
   if (match) notices.push(soundNotice, "聲音比對會暫存最近 3 分鐘的音訊。");
   notices.push("請確認已取得與會者同意，且內容不含病人資料、個資或機密。開始智慧錄音？");
@@ -583,7 +587,7 @@ $("start").onclick = async () => {
   try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
   if (generation !== epoch) throw Error("登入狀態已變更");
-  const m = await (await api(`/api/meetings?transcribe=true&summarize=true&stream=${!!audio}&match=${match && !!audio}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  const m = await (await api(`/api/meetings?transcribe=true&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}&provider=${local ? "local" : "cloud"}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
   resetDriveLabel();
 
@@ -787,6 +791,28 @@ let minutesReady = false;
 let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null, speechRequest = 0;
 let localModelSettings = {configured:false,summary:false};
 
+function localRecording() { return $("liveLocal").checked; }
+function recordingReady() {
+  return localRecording() ? localModelSettings.configured && localModelSettings.realtime!==false && (!$("liveSummary").checked || localModelSettings.summary) : speechReady && minutesReady;
+}
+function updateLiveControls(blocked) {
+  const local=localRecording();
+  $("liveCloud").disabled=$("liveLocal").disabled=!signedIn || blocked || signingIn;
+  $("liveSummaryOption").hidden=!local;
+  $("liveSummary").disabled=!signedIn || blocked || !localModelSettings.summary;
+  $("smartSummary").textContent=local ? "先分段出字，稍後補暫定講者標籤，結束後以完整音檔校正。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
+  $("smartNotice").textContent=local ? "音訊交由地端模型處理。請保持 Mac 工作站及網路連線；顯示速度取決於模型與工作佇列。" :
+    "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
+  if (local) $("smartStatus").textContent=localModelSettings.configured && localModelSettings.realtime===false ? "請先更新 Mac 工作站以啟用即時逐字稿。" : localModelSettings.message || "正在讀取地端模型狀態…";
+  else {
+    const missing=[!speechReady && "Deepgram 轉錄",!minutesReady && "Gemini 摘要"].filter(Boolean);
+    $("smartStatus").textContent=missing.length ? "智慧錄音暫時無法開始，請聯絡管理者設定"+missing.join("及")+"。" : "";
+  }
+  $("retrySettings").hidden=!!recordingReady();
+}
+$("liveCloud").onchange=$("liveLocal").onchange=()=>{ $("liveSummary").checked=false; controls(); };
+$("liveSummary").onchange=controls;
+
 function resetSpeech() {
   meetingNote.reset();
   clearPeople();
@@ -865,15 +891,17 @@ function speechRow(m, row, tools) {
     view.onclick = () => watchSpeech(m, true);
     tools.insertBefore(view,tools.lastChild);
   }
-  if (!finished || m.model_provider === "local" || !speechReady || ["working","complete"].includes(state)) return;
+  const local = m.model_provider === "local";
+  if (!finished || m.mode === "local" || !(local ? localModelSettings.configured : speechReady) || ["working","complete"].includes(state)) return;
   function offer(summarize) {
     const start = document.createElement("button");
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
-      const purpose = "完整音訊和篩選後的本場術語送 Deepgram 轉錄" +
+      const purpose = local ? "完整音訊交給 Mac 地端模型校正" + (summarize ? "，再交由地端 Ollama 整理摘要" : "") :
+        "完整音訊和篩選後的本場術語送 Deepgram 轉錄" +
         (summarize ? "，再把逐字稿、會議筆記、會前資料、文件文字、術語及已對應的標記、校正、備註送 Google Gemini 摘要" : "");
-      if (!confirm("確認與會者同意將" + purpose + "？會使用額度，術語提示另計費。請勿傳送病人資料或機密內容。")) return;
+      if (!confirm("確認與會者同意將" + purpose + "？" + (local ? "" : "會使用額度，術語提示另計費。") + "請勿傳送病人資料或機密內容。")) return;
       start.disabled = true;
       try {
         if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存會議筆記。");
@@ -886,7 +914,7 @@ function speechRow(m, row, tools) {
     };
     tools.insertBefore(start,tools.lastChild);
   }
-  if (minutesReady) offer(true);
+  if (local ? localModelSettings.summary : minutesReady) offer(true);
   offer(false);
 }
 

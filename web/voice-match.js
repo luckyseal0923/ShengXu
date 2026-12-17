@@ -5,7 +5,8 @@
 let soundReady=false, soundSession=null;
 function updateSoundOption() {
   const live=!$("livePanel").hidden;
-  const local=!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation();
+  const local=(!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation()) ||
+    (live && typeof localRecording === "function" && localRecording());
   $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy() || local;
   const waiting = live && (!speechReady || !minutesReady);
   $("soundBadge").textContent=!soundReady || waiting ? "暫不可用" : "自動啟用";
@@ -15,6 +16,7 @@ function updateSoundOption() {
 }
 // Matching follows the selected mode. It must never enable a paid service.
 function soundRequested() {
+  if (!$("livePanel").hidden && typeof localRecording === "function" && localRecording()) return false;
   if (!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation()) return false;
   return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
     (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && minutesReady));

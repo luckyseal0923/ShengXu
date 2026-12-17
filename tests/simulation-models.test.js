@@ -16,7 +16,7 @@ function setup() {
   $("simReplay").checked=true;
   return {ctx,$};
 }
-test("local preparation works without cloud settings and uses its own summary readiness",()=>{
+test("local streaming works without cloud settings and uses its own summary readiness",()=>{
   const {ctx,$}=setup();
   $("simLocal").checked=true;
   ctx.updateSimControls();
@@ -24,7 +24,8 @@ test("local preparation works without cloud settings and uses its own summary re
   assert.equal($("simGemini").disabled,false);
   assert.equal($("simWays").hidden,true);
   assert.match($("simSummaryLabel").textContent,/qwen3:14b/);
-  assert.match($("simName").textContent,/先以地端模型辨識/);
+  assert.match($("simName").textContent,/邊播放邊以地端模型辨識/);
+  assert.match($("simModelStatus").textContent,/結束後校正全稿/);
   ctx.localModelSettings.configured=false;
   ctx.updateSimControls();
   assert.equal($("simBegin").disabled,true);

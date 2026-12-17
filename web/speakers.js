@@ -151,7 +151,7 @@ function personName(key) {
   return currentSpeech.names?.[key.slice(1).split("_")[0]] || "";
 }
 function voiceName(key) {
-  if (!key) return "未區分";
+  if (!key) return currentSpeech?.model_provider === "local" && !currentSpeech.final ? "講者待補" : "未區分";
   if (key==="new") return "新講者";
   if (directory?.waiting.has(key)) return "聲音比對中…";
   const code=directory?.codes.get(key);

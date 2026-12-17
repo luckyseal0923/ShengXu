@@ -6,7 +6,7 @@ from collections import deque
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Request as Incoming
 from fastapi.responses import FileResponse, HTMLResponse
 from server import drive, recording_names, uploads, transcription, gemini, minutes, live, marks, simulation, speakers, local_models
-from server import voice_model, voice_match, speaker_names, worker_queue
+from server import voice_model, voice_match, speaker_names, worker_queue, local_live
 from starlette.concurrency import run_in_threadpool
 from server.sessions import PasswordChangeRequired, ADMIN, COOKIE, COOKIE_SECONDS, LEGACY_DEVICE_SECONDS, PERMANENT, Sessions
 from fastapi.staticfiles import StaticFiles
@@ -39,6 +39,7 @@ class WorkerHeartbeat(WorkerIdentity):
     summary_ready: bool
     asr_model: str = Field(max_length=160)
     summary_model: str = Field(max_length=160)
+    realtime: bool = False
     job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     lease: str = Field(default="", max_length=100)
 
@@ -377,13 +378,22 @@ def terms():
 
 @app.post("/api/meetings")
 def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False,
-           plan: marks.Plan | None = None, match: bool = False):
+           plan: marks.Plan | None = None, match: bool = False, provider: Literal["cloud", "local"] = "cloud"):
     owner = auth(request)
     if summarize and not transcribe:
         raise HTTPException(400, "自動摘要需要同時啟用轉錄。")
-    if summarize and not gemini.configured():
+    local = provider == "local"
+    if local and transcribe:
+        settings = local_models.settings()
+        if not settings["configured"]:
+            raise HTTPException(503, settings["message"])
+        if stream and settings.get("realtime") is False:
+            raise HTTPException(503, "請先更新 Mac 地端工作站以使用即時逐字稿。")
+        if summarize and not settings["summary"]:
+            raise HTTPException(503, "地端摘要模型尚未就緒。")
+    if not local and summarize and not gemini.configured():
         raise HTTPException(503, "智慧錄音尚未設定 Gemini，請聯絡管理者。")
-    if transcribe and not transcription.configured():
+    if not local and transcribe and not transcription.configured():
         raise HTTPException(503, "智慧錄音尚未設定 Deepgram，請聯絡管理者。")
     with storage.guard(owner):
         storage.require(recording_root(owner), sessions.quota(owner), 1)
@@ -391,7 +401,8 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
     d.mkdir(); (d / "parts").mkdir()
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
-         "auto_minutes": summarize, "stream": transcribe and stream, "voice_match": match and transcribe and stream}
+         "auto_minutes": summarize, "stream": transcribe and stream, "model_provider": provider,
+         "voice_match": not local and match and transcribe and stream}
     label = recording_names.request_label(request)
     if label:
         m["drive_label"] = label
@@ -433,7 +444,7 @@ def simulate(meeting: str, body: simulation.Options, request: Incoming):
         if body.plan:
             marks.set_plan(d, body.plan)
         write(d, meta)
-    if body.provider == "local":
+    if body.mode == "local":
         local_models.start(d)
     return {"meeting": meta, "seed": seed}
 
@@ -705,11 +716,16 @@ def speaker_suggestions(meeting: str, body: speakers.Request, request: Incoming)
 def start_transcription(meeting: str, request: Incoming, summarize: bool = False):
     owner = auth(request)
     d = folder(meeting, owner)
-    if local_models.provider(d) == "local":
+    local = local_models.provider(d) == "local"
+    if local and read(d).get("mode") == "local":
         raise HTTPException(409, "地端模擬使用獨立準備的逐字稿，請重新建立模擬來重試。")
-    if summarize and not gemini.configured():
+    if local:
+        settings = local_models.settings()
+        if not settings["configured"] or (summarize and not settings["summary"]):
+            raise HTTPException(503, "地端轉錄或摘要模型尚未就緒。")
+    if not local and summarize and not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
-    if not transcription.configured():
+    if not local and not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram 金鑰")
     with lock:
         m = read(d)
@@ -806,14 +822,22 @@ async def stream_audio(meeting: str, ws: WebSocket):
         device = marker == "device"
         token = ws.cookies.get(COOKIE) if device else marker
         identity = sessions.identity(token, device)
-        if not identity or not transcription.configured():
+        if not identity:
             await ws.close(code=1008)
             return
         d = folder(meeting, identity[0])
+        local = local_models.provider(d) == "local"
+        ready = await asyncio.to_thread(local_models.settings) if local else {"configured": transcription.configured()}
+        if not ready["configured"]:
+            await ws.close(code=1008)
+            return
+        if local and ready.get("realtime") is False:
+            await ws.close(code=1008)
+            return
 
         def allowed():
             m = read(d)
-            return (m.get("model_provider") != "local" and m.get("stream") and m.get("auto_transcribe") and m["state"] in ("recording", "simulating")
+            return (m.get("stream") and m.get("auto_transcribe") and m["state"] in ("recording", "simulating")
                     and sessions.lookup(token, device) is not None)
 
         with lock:
@@ -821,10 +845,9 @@ async def stream_audio(meeting: str, ws: WebSocket):
         if not claimed:
             await ws.close(code=1008)
             return
-        if read(d).get("source") == "simulation":
-            await live.relay(ws, d, allowed, playback=simulation.feed)
-        else:
-            await live.relay(ws, d, allowed)
+        relay = local_live.relay if local else live.relay
+        playback = simulation.feed if read(d).get("source") == "simulation" else None
+        await relay(ws, d, allowed, playback=playback)
     except Exception:
         # Upstream errors can contain provider headers. Only signal fallback.
         pass

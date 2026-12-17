@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261218-localgate1"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261218-local-live2"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -167,6 +167,16 @@
   </div>
   <div id="livePanel">
     <div class="top"><h2>智慧錄音</h2><span id="badge" class="badge">尚未開始</span></div>
+    <fieldset id="liveModels">
+      <legend>選擇模型</legend>
+      <label><input type="radio" name="liveProvider" id="liveCloud" value="cloud" checked>
+        <span><strong>雲端即時逐字稿</strong><small>Deepgram 語音辨識，Gemini 整理摘要。</small></span>
+      </label>
+      <label><input type="radio" name="liveProvider" id="liveLocal" value="local">
+        <span><strong>地端即時逐字稿</strong><small>先分段顯示文字，稍後補講者標籤，結束後校正全稿。</small></span>
+      </label>
+    </fieldset>
+    <label id="liveSummaryOption" class="remember" hidden><input id="liveSummary" type="checkbox"><span>會後用地端 Ollama 整理摘要</span></label>
     <div class="record-clock"><div id="timer">00:00</div>
       <svg viewBox="0 0 184 48" aria-hidden="true" focusable="false"><path d="M2 22v4m8-8v12m8-9v6m8-16v26m8-20v14m8-24v34m8-27v20m8-25v30m8-20v10m8-14v18m8-13v8m8-18v28m8-35v42m8-33v24m8-18v12m8-10v8m8-17v26m8-30v34m8-24v14m8-19v24m8-18v12m8-8v4m8-6v8"/></svg>
     </div>
@@ -214,7 +224,7 @@
           <span><strong>雲端版模型</strong><small>Deepgram 語音辨識與講者分段，Gemini 摘要。</small></span>
         </label>
         <label><input type="radio" name="simProvider" value="local" id="simLocal">
-          <span><strong>地端版模型</strong><small>Qwen3-ASR 語音辨識、Pyannote 講者分離，Ollama 摘要。</small></span>
+          <span><strong>地端版模型</strong><small>播放時分段出字，稍後補講者標籤，會後校正全稿；可選 Ollama 摘要。</small></span>
         </label>
       </fieldset>
       <p id="simModelStatus" class="hint" role="status"></p>
@@ -444,4 +454,4 @@
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/app.js?v=20261218-localgate1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261218-localgate1"></script><script src="/static/speakers.js?v=20261218-localgate1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-localgate1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-localgate1"></script><script src="/static/simulation.js?v=20261218-localgate1"></script></body></html>
+</main><script src="/static/app.js?v=20261218-local-live1"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261218-local-live1"></script><script src="/static/speakers.js?v=20261218-local-live1"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=20261218-local-live1"></script></body></html>

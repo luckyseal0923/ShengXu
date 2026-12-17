@@ -78,7 +78,7 @@ function receiveTurns(c, data) {
   currentSpeech.status = "preview";
   currentSpeech.updated = data.updated;
   currentSpeech.turns.push(...data.turns);
-  $("speechState").textContent = "已分段 · 點選發言可標記，會後再核對講者與內容。";
+  $("speechState").textContent = c.meeting.model_provider === "local" ? "文字暫稿 · 講者標籤稍後更新，會後再校正全稿。" : "已分段 · 點選發言可標記，會後再核對講者與內容。";
   renderTurns(true);
 }
 
@@ -86,13 +86,15 @@ async function startStreaming(meeting, stream, audio) {
   const c = capture = {meeting, audio, running:true, tail:"", ready:false};
   startSoundMatch(meeting);
   $("quickLive").hidden = $("captureTools").hidden = false;
-  $("streamStatus").textContent = "連接 Deepgram 即時轉錄中…";
+  const local=meeting.model_provider === "local";
+  $("streamStatus").textContent = local ? "連接地端即時轉錄中…" : "連接 Deepgram 即時轉錄中…";
   $("livePanel").closest("section").after($("speechPanel"));
   $("speechPanel").after($("notesPanel"));
   const fallback = () => {
     if (capture !== c || !c.running) return;
     closeRelay(c);
-    $("streamStatus").textContent = "即時轉錄無法連線，已切換為每約 5 分鐘分段轉錄。原始錄音繼續保存。";
+    $("streamStatus").textContent = local ? "地端即時連線已中斷，原始錄音持續保存，後續分段及會後仍交由地端模型處理。" :
+      "即時轉錄無法連線，已切換為每約 5 分鐘分段轉錄。原始錄音繼續保存。";
     void refresh().catch(() => {});
   };
   try {
@@ -122,9 +124,11 @@ async function startStreaming(meeting, stream, audio) {
         c.ready = true;
         for (const frame of waiting) ws.send(frame);
         waiting.length = 0;
-        $("streamStatus").textContent = "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
+        $("streamStatus").textContent = local ? "地端即時轉錄中 · 每約 6 秒分段出字，講者稍後更新；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
       } else if (data.kind === "keyterms") receiveTermStatus(c,data);
       else if (data.kind === "turns") receiveTurns(c, data);
+      else if (data.kind === "refresh") void watchSpeech(c.meeting,false);
+      else if (data.kind === "status") $("streamStatus").textContent=data.text;
       else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
     };
     c.source = audio.createMediaStreamSource(stream);

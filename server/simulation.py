@@ -16,7 +16,7 @@ from server.audio_slice import RATE, MAX_SAMPLES
 
 
 class Options(BaseModel):
-    mode: Literal["stream", "replay", "local"]
+    mode: Literal["stream", "replay", "local", "local_stream"]
     provider: Literal["cloud", "local"] = "cloud"
     summarize: bool = False
     voice_match: bool = False
@@ -32,18 +32,20 @@ def prepare(source, original, d, options):
     if original["state"] != "complete" or not (source / "recording.original").is_file():
         raise HTTPException(409, "請選擇已完成的錄音。")
     local = options.provider == "local"
-    if local != (options.mode == "local"):
+    if local != (options.mode in ("local", "local_stream")):
         raise HTTPException(422, "模型與模擬方式不符，請重新選擇。")
     if local:
         settings = local_models.settings()
         if not settings["configured"]:
             raise HTTPException(503, settings["message"])
+        if options.mode == "local_stream" and settings.get("realtime") is False:
+            raise HTTPException(503, "請先更新 Mac 地端工作站以使用即時逐字稿。")
         if options.summarize and not settings["summary"]:
             raise HTTPException(503, "地端摘要模型尚未就緒，請先取消自動摘要。")
     elif options.summarize and not gemini.configured():
         raise HTTPException(503, "未設定 Gemini，請先取消自動摘要。")
-    streaming = options.mode == "stream"
-    if streaming and not transcription.configured():
+    streaming = options.mode in ("stream", "local_stream")
+    if streaming and not local and not transcription.configured():
         raise HTTPException(503, "尚未設定 Deepgram。")
     seed = None
     if options.mode == "replay":
@@ -116,7 +118,7 @@ def advance(d, meeting, progress, write):
             (d / "seed.json").unlink(missing_ok=True)
     if finish and not replay:
         transcription.enqueue(d, meeting)
-    elif meeting["auto_minutes"] and (finish or (due and not closing)):
+    elif meeting["auto_minutes"] and (finish or (due and not closing and meeting["mode"] != "local_stream")):
         minutes.enqueue(d, state)
     return meeting
 

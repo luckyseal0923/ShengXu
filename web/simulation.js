@@ -51,23 +51,23 @@ function updateSimControls() {
   $("simGemini").disabled = blocked || !(local ? localModelSettings.summary : minutesReady);
   $("simReplay").disabled = blocked || !canReplay;
   $("simStream").disabled = blocked || !speechReady;
-  const valid = local ? localModelSettings.configured && !!(simPicked || saved) :
+  const valid = local ? localModelSettings.configured && localModelSettings.realtime!==false && !!(simPicked || saved) :
     $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
   $("simBegin").disabled = blocked || !valid;
   $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
   $("simModelStatus").textContent = local ? (localModelSettings.message || "正在讀取地端模型狀態…") +
-    " 會先辨識整份音檔，再依時間顯示逐字稿；不會自動改用雲端模型。" :
+    " 播放時先分段出字，稍後補講者標籤，結束後校正全稿。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
-    (worker ? "透過 Mac mini 的 LocalGate 調用 Ollama 整理已播放的內容與標記。音檔先儲存在聲緒，再以 HTTPS 傳到 Mac mini 辨識；工作完成後移除 Mac 的工作音檔暫存。" :
-      "選用摘要時，透過 LocalGate 調用 Ollama 整理已播放的內容與標記。音檔需先送至聲緒伺服器，模型須在該主機可用。") + "不會送 Deepgram 或 Gemini。" :
+    (worker ? "音檔先儲存在聲緒，播放到的音訊以 HTTPS 分段傳到 Mac mini 的 LocalGate 辨識；工作完成後移除 Mac 的工作音檔暫存。會後可由 Ollama 整理完整內容與標記。" :
+      "播放到的音訊透過 LocalGate 由地端模型分段辨識；選用摘要時，會後交由 Ollama 整理完整內容與標記。") + "不會送 Deepgram 或 Gemini。" :
     "依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。";
   if (!simulationRun) {
     $("simBegin").textContent = simPicked ? "上傳並開始模擬" : "開始模擬";
     $("simNow").textContent = simPicked?.file.name || (saved && sourceLabel(saved)) || "尚未選擇音檔";
     $("simName").textContent = !signedIn ? "請先連線再選擇音檔。" :
       !saved && !simPicked ? "可選現有錄音或新檔案。標有「有逐字稿」的錄音可直接重播。" :
-      local ? "開始後先以地端模型辨識完整音檔，再播放及練習標記；講者片段時間仍需回聽核對。" :
+      local ? "邊播放邊以地端模型辨識；先顯示文字，講者稍後補上，會後再核對整場。" :
       canReplay ? "可直接重播，原始逐字稿和標記不會更動。" :
       saved?.speech?.status === "working" ? "整場轉錄中，完成後將自動選擇省額度重播。" :
       saved?.speech?.status === "failed" ? "整場轉錄失敗，可從錄音清單重試整場轉錄。" :
@@ -182,7 +182,7 @@ function simSocket(run) {
       c.running = false;
       showTermStatus();
       simAudio.pause();
-      if (!c.ready) reject(Error("無法建立 Deepgram 串流，請確認連線。"));
+      if (!c.ready) reject(Error(run.meeting.model_provider === "local" ? "無法建立地端串流，請確認 Mac 工作站與網路。" : "無法建立 Deepgram 串流，請確認連線。"));
       else {
         run.lost = true;
         endOptions();
@@ -201,6 +201,8 @@ function simSocket(run) {
         resolve();
       } else if (data.kind === "keyterms") receiveTermStatus(c,data);
       else if (data.kind === "turns") receiveTurns(c,data);
+      else if (data.kind === "refresh") void watchSpeech(c.meeting,false);
+      else if (data.kind === "status") simMessage(data.text);
       else if (data.kind === "partial") { c.tail = data.text; showPartial(); }
     };
   });
@@ -317,7 +319,7 @@ function endOptions() {
   $("simToggle").disabled = !!run.lost || simAudio.ended;
   $("simDecision").hidden = false;
   $("simEndHint").textContent = "只保留已播進度會停止後續處理。完成整場核對會" +
-    (run.seed ? "帶入完整逐字稿" : "將完整原檔及可用術語送 Deepgram 轉錄並計費") +
+    (run.seed ? "帶入完整逐字稿" : run.meeting.model_provider === "local" ? "將完整原檔交由地端模型校正文字與講者" : "將完整原檔及可用術語送 Deepgram 轉錄並計費") +
     (run.meeting.auto_minutes ? "，並將全稿、會議筆記、會前資料、文件文字、術語和標記交由" +
       (run.meeting.model_provider === "local" ? "地端 Ollama" : " Gemini") + "整理" : "") + "，包含尚未播放的部分。";
 }
@@ -347,7 +349,7 @@ async function finishRun(action) {
     updateSimControls();
     if (!simSource()) return simMessage("模擬結果已儲存。請重新整理錄音清單。");
     simMessage(m.state==="stopped" ? "已保留目前的模擬進度與標記，沒有送出整場核對。" :
-      m.model_provider === "local" ? "已完成地端模型模擬。逐字稿及這次標記已另存。" :
+      m.model_provider === "local" ? "播放結束，正在地端核對完整音檔、文字與講者。暫稿及這次標記已保存。" :
       wasReplay ? "已完成省額度重播。這次沒有呼叫 Deepgram。" :
       reusable(simSource()) ? "整場轉錄完成。已選擇省額度重播。" :
       "播放結束，正在以原始音檔核對整場。轉錄完成後可用省額度模式重播。");
@@ -370,7 +372,8 @@ async function playSim(run) {
     simCheck(run);
     $("simToggle").textContent = "暫停";
     simMessage(run.seed ? (run.meeting.model_provider === "local" ? "地端模型模擬中" : "省額度重播中") +
-      " · 依原始時間顯示發言。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
+      " · 依原始時間顯示發言。" : run.meeting.model_provider === "local" ?
+      "地端即時辨識中 · 先分段出字，講者稍後更新；辨識速度取決於 Mac、網路與播放速度。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
   } catch {
     if (simulationRun === run) {
       $("simToggle").textContent = "播放";
@@ -399,16 +402,15 @@ $("simBegin").onclick = async () => {
   if (plan === false) return;
   const file = simPicked, saved = simSource();
   const provider = localSimulation() ? "local" : "cloud";
-  const mode = provider === "local" ? "local" : $("simReplay").checked ? "replay" : "stream";
+  const mode = provider === "local" ? "local_stream" : $("simReplay").checked ? "replay" : "stream";
   const summarize = $("simGemini").checked && (provider === "local" ? localModelSettings.summary : minutesReady);
   const match = provider !== "local" && soundRequested();
   const terms = [
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",
     mode === "stream" ? "播放時會把音訊送往 Deepgram，播完再送完整原檔轉錄，兩次都會計費。有本場術語時會一併傳送篩選後的詞，術語提示另計費。" : "",
-    provider === "local" ? (localModelSettings.transport === "worker" ? "完整音檔會從聲緒傳到 Mac mini，以" : "聲緒伺服器會先以") +
-      " LocalGate 的 Qwen3-ASR 與 Pyannote 處理（包含尚未播放的內容），準備好後才開始播放。" : "",
-    summarize ? (provider === "local" ? "逐字稿及會議資料交由 LocalGate 調用地端 Ollama 摘要。" :
+    provider === "local" ? "播放時會透過 LocalGate 以地端 Qwen3-ASR 分段辨識文字，稍後補上 Pyannote 講者標籤。結束時再以完整音檔校正，包含尚未播放的內容。" : "",
+    summarize ? (provider === "local" ? "逐字稿及會議資料交由地端 Ollama 摘要。" :
       "逐字稿、會議筆記、會前資料、文件文字、術語、標記、校正及備註將送 Google Gemini 整理，會使用額度。") : ""
   ].filter(Boolean);
   if (terms.length && !confirm(terms.join("\n")+"\n請確認已取得與會者同意、符合機構規範且內容不含病人個資或機密。開始模擬？")) return;
@@ -433,7 +435,7 @@ $("simBegin").onclick = async () => {
     resetPrePlan();
     run.meeting = result.meeting;
     run.seed = result.seed;
-    if (provider === "local") {
+    if (mode === "local") {
       $("simCancelPreparation").hidden = false;
       simMessage("地端模型正在辨識完整音檔及區分講者，完成後開始播放。請保持此分頁開啟。");
       while (!run.seed) {
@@ -465,8 +467,8 @@ $("simBegin").onclick = async () => {
     await watchSpeech(run.meeting,false);
     simCheck(run);
     if (!currentSpeech || speechId !== run.meeting.id) throw Error("無法讀取模擬逐字稿。");
-    if (mode === "stream") {
-      simMessage("連接 Deepgram 即時串流中…");
+    if (["stream","local_stream"].includes(mode)) {
+      simMessage(provider === "local" ? "連接地端即時逐字稿…" : "連接 Deepgram 即時串流中…");
       await simSocket(run);
       simCheck(run);
     }

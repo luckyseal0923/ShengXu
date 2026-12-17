@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import wave
 
 from server import gemini, worker_queue, localgate
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-simulation")
@@ -40,6 +42,7 @@ def settings():
     names = localgate.models()
     ready = localgate.PYANNOTE in names and asr_model() in names
     return {"configured": ready, "summary": summary_model() in names,
+            "realtime": ready,
             "asr_model": asr_model(), "summary_model": summary_model(),
             "message": "LocalGate 地端模型已就緒。" if ready else
                        "LocalGate 地端模型尚未就緒，請確認模型授權、Mac 及 SSD 後重新讀取。"}
@@ -79,23 +82,35 @@ def cancel(d):
         if d in _active:
             _cancelled.add(d)
             _save(d, "local-job.json", {"status":"cancelled", "message":"地端模擬已取消。"})
-        proc = _processes.get(d)
-        if proc and proc.poll() is None:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+        for proc in _processes.get(d, set()).copy():
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
         (d / "seed.json").unlink(missing_ok=True)
 
 
-def _run(d, args, env, timeout):
+def _run(d, args, env, timeout, *, cancelled=None):
     with _guard:
         if d in _cancelled:
             raise Problem("地端模擬已取消。")
         proc = subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        _processes[d] = proc
+        _processes.setdefault(d, set()).add(proc)
     try:
-        output, _ = proc.communicate(timeout=timeout)
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancelled and cancelled():
+                raise Problem("即時轉錄已停止。")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(args, timeout)
+            try:
+                output, _ = proc.communicate(timeout=min(1, remaining) if cancelled else remaining)
+                break
+            except subprocess.TimeoutExpired:
+                if not cancelled:
+                    raise
         if proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, args)
         return output
@@ -104,7 +119,46 @@ def _run(d, args, env, timeout):
             proc.kill()
             proc.communicate()
         with _guard:
-            _processes.pop(d, None)
+            _processes.get(d, set()).discard(proc)
+            if not _processes.get(d):
+                _processes.pop(d, None)
+
+
+def _traditional(turns):
+    from opencc import OpenCC
+    converter = OpenCC("s2tw")
+    for turn in turns:
+        turn["text"] = converter.convert(turn["text"])
+    return turns
+
+
+def _infer(d, audio, *, cancelled=None):
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "TEMP", "TMP") if k in os.environ}
+    env.update({key: os.environ[key] for key in ("SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY") if key in os.environ})
+    args = [sys.executable, "-m", "server.local_runner", str(audio), asr_model()]
+    options = {"cancelled": cancelled} if cancelled else {}
+    return _traditional(json.loads(_run(d, args, env, 28800, **options)))
+
+
+def live_chunk(d, pcm, *, speakers=False, cancelled=None):
+    """Text first; bounded speaker windows later. Audio never falls back to cloud."""
+    if not pcm or len(pcm) % 2 or len(pcm) > 30 * 32000:
+        raise Problem("即時音訊片段無效。")
+    with tempfile.TemporaryDirectory(dir=d, prefix=".local-live-") as temp:
+        audio = Path(temp) / "audio.wav"
+        with wave.open(str(audio), "wb") as output:
+            output.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+            output.writeframes(pcm)
+        if worker_queue.enabled():
+            result = worker_queue.dispatch(d, "transcribe" if speakers else "recognize", {"asr_model": asr_model()},
+                audio=audio, priority=10 if speakers else 0, cancelled=cancelled)
+            return _traditional(result) if speakers else _traditional([{"text": result["text"]}])[0]["text"]
+        if speakers:
+            return _infer(d, audio, cancelled=cancelled)
+        from server.local_runner import recognize
+        if cancelled and cancelled():
+            raise Problem("即時轉錄已停止。")
+        return _traditional([{"text": recognize(pcm, asr_model())}])[0]["text"]
 
 
 def transcribe(d):
@@ -116,14 +170,7 @@ def transcribe(d):
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "LANG", "TEMP", "TMP") if k in os.environ}
         try:
             _run(d, [sys.executable, "-m", "server.audio_slice", str(d), "0", "0", str(audio)], env, 300)
-            gateway_env = {**env, **{k: os.environ[k] for k in ("SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY") if k in os.environ}}
-            result = _run(d, [sys.executable, "-m", "server.local_runner", str(audio), asr_model()], gateway_env, 28800)
-            turns = json.loads(result)
-            from opencc import OpenCC
-            converter = OpenCC("s2tw")
-            for turn in turns:
-                turn["text"] = converter.convert(turn["text"])
-            return turns
+            return _infer(d, audio)
         except (OSError, KeyError, ValueError, subprocess.SubprocessError):
             raise Problem("地端辨識未完成，請確認 LocalGate 模型權限、Mac 及 SSD 後重新建立模擬；音檔已保留。") from None
 

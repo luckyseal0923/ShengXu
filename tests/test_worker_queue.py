@@ -207,6 +207,70 @@ class RemoteWorker(unittest.TestCase):
             release.set()
             minutes._local_pool.submit(lambda:None).result(2)
 
+    def test_live_audio_is_immutable_scoped_and_text_has_queue_priority(self):
+        self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
+        self.addCleanup(worker_queue.cancel, self.source)
+        pcm = self.root / "window.wav"
+        pcm.write_bytes(b"bounded audio window")
+        results, errors = {}, []
+
+        def submit(kind, priority):
+            try:
+                results[kind] = worker_queue.dispatch(self.source, kind, {"asr_model": local_models.asr_model()},
+                    audio=pcm, priority=priority)
+            except Exception as exc:
+                errors.append(exc)
+
+        jobs = [threading.Thread(target=submit, args=("transcribe", 20)),
+                threading.Thread(target=submit, args=("recognize", 0))]
+        for job in jobs:
+            job.start()
+        until = time.monotonic() + 3
+        while len(list(worker_queue.root().glob("*/job.json"))) < 2 and time.monotonic() < until:
+            time.sleep(.01)
+        pcm.write_bytes(b"changed after submission")
+        self.beat()
+        text = self.claim()
+        self.assertEqual(text["kind"], "recognize")
+        headers = {"X-ShengXu-Worker": self.identity, "X-ShengXu-Lease": text["lease"]}
+        response = self.worker.get("/api/local-worker/jobs/" + text["id"] + "/audio", headers=headers)
+        self.assertEqual(response.content, b"bounded audio window")
+        bad = self.complete(text, {"text": 42})
+        self.assertEqual(bad.status_code, 422)
+        self.complete(text, {"text": "先出文字"}).raise_for_status()
+        full = self.claim()
+        self.assertEqual(full["kind"], "transcribe")
+        self.complete(full, self.rows).raise_for_status()
+        for job in jobs:
+            job.join(3)
+            self.assertFalse(job.is_alive())
+        self.assertFalse(errors, errors)
+        self.assertEqual(results["recognize"], {"text": "先出文字"})
+        self.assertFalse((worker_queue.root() / text["id"] / "audio.original").exists())
+
+    def test_closed_live_stream_cancels_only_its_own_job(self):
+        self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
+        stop = threading.Event()
+        done = threading.Event()
+        errors = []
+        def submit():
+            try:
+                worker_queue.dispatch(self.source, "recognize", {}, cancelled=stop.is_set)
+            except gemini.Problem:
+                errors.append("cancelled")
+            finally:
+                done.set()
+        thread = threading.Thread(target=submit)
+        thread.start()
+        self.beat()
+        job = self.claim()
+        stop.set()
+        self.assertTrue(done.wait(3))
+        thread.join(1)
+        self.assertEqual(errors, ["cancelled"])
+        self.assertFalse(self.beat(job)["active"])
+        self.assertEqual(self.complete(job, {"text": "late"}).status_code, 409)
+
     def test_worker_config_requires_private_file_and_https(self):
         path=self.root/"config.json"
         base=dict(worker=self.identity,token=self.worker_token,server_url="https://example.org",localgate_url="http://127.0.0.1:8787",localgate_key="lg_"+"x"*43)

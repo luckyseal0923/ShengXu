@@ -93,7 +93,7 @@ class Worker:
         ready = local_models.settings()
         info = {"worker": self.config["worker"], "asr_ready": ready["configured"],
                 "summary_ready": ready["summary"], "asr_model": ready["asr_model"],
-                "summary_model": ready["summary_model"]}
+                "summary_model": ready["summary_model"], "realtime": True}
         if self.current:
             info.update(job=self.current["id"], lease=self.current["lease"])
         try:
@@ -156,7 +156,7 @@ class Worker:
             with tempfile.TemporaryDirectory(dir=self.work, prefix="job-") as tmp:
                 directory = Path(tmp)
                 self.beat(force=True)
-                if job["kind"] == "transcribe":
+                if job["kind"] in ("transcribe", "recognize"):
                     self.download(job, directory)
                 result = self.execute(job, directory)
                 body = {"worker": self.config["worker"], "lease": job["lease"], "result": result}
@@ -207,6 +207,13 @@ def execute(directory):
     if job["kind"] == "transcribe":
         os.environ["SHENGXU_LOCAL_ASR_MODEL"] = payload["asr_model"]
         result = local_models.transcribe(directory)
+    elif job["kind"] == "recognize":
+        import wave
+        from server.local_runner import recognize
+        with wave.open(str(directory / "recording.original"), "rb") as audio:
+            if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not 0 < audio.getnframes() <= 30 * 16000:
+                raise ValueError("Invalid live audio")
+            result = {"text": recognize(audio.readframes(audio.getnframes()), payload["asr_model"])}
     elif job["kind"] == "summarize":
         os.environ["SHENGXU_LOCAL_SUMMARY_MODEL"] = payload["summary_model"]
         result = local_models.summarize(payload["turns"], payload["final"], payload.get("previous"))

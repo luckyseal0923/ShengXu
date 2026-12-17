@@ -67,8 +67,10 @@ def deepgram(path, terms=()):
 
 
 def transcribe(directory, count, skip):
+    from server import local_models, worker_queue
+    local = local_models.provider(directory) == "local"
     with tempfile.TemporaryDirectory(dir=directory, prefix=".speech-") as temp:
-        path = Path(temp) / "audio.flac"
+        path = Path(temp) / ("audio.wav" if local else "audio.flac")
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "LANG") if k in os.environ}
         result = subprocess.run(
             [sys.executable, "-m", "server.audio_slice", str(directory), str(count), str(skip), str(path)],
@@ -78,6 +80,10 @@ def transcribe(directory, count, skip):
             if count:
                 raise Incomplete("片段暫時無法解碼，收到下一段或結束錄音後會再處理。")
             raise Problem("無法解碼完整音檔，請檢查錄音格式及長度（上限 8 小時）。")
+        if local:
+            turns = (worker_queue.dispatch(directory, "transcribe", {"asr_model": local_models.asr_model()}, audio=path)
+                     if worker_queue.enabled() else local_models._infer(directory, path))
+            return int(result.stdout), local_models._traditional(turns)
         terms = meeting_keyterms(directory)
         return int(result.stdout), deepgram(path, terms) if terms else deepgram(path)
 
@@ -98,6 +104,7 @@ def save(d, data):
 # A single worker bounds memory/CPU for long recordings on Coolify. Coalesce
 # uploads while busy, but always run a pending final pass after the preview.
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech")
+_local_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-speech")
 _guard = threading.Lock()
 _pending = {}
 _active = set()
@@ -129,6 +136,24 @@ def commit_stream(d, turns):
                      samples=round(turns[-1]["end"] * RATE), message="")
         save(d, state)
         return len(state["turns"]), state["updated"]
+
+
+def replace_stream(d, start, end, turns, part):
+    """Replace a provisional window by timestamp; marks retain their time anchors."""
+    with _guard:
+        if d not in _streams or d in _active:
+            return None
+        state = load(d)
+        if state["final"]:
+            return None
+        replacement = [{**turn, "at": round(start + turn["at"], 3),
+                        "end": round(min(end, start + turn["end"]), 3), "part": part} for turn in turns]
+        replacement = [turn for turn in replacement if start <= turn["at"] < turn["end"] <= end]
+        keep = [turn for turn in state["turns"] if turn.get("end", turn["at"]) <= start or turn["at"] >= end]
+        state.update(turns=sorted(keep + replacement, key=lambda turn: turn["at"]),
+                     status="preview", updated=time.time(), message="講者標籤為分段暫定，會後以整場校正為準。")
+        save(d, state)
+        return state["updated"]
 
 
 def snapshot_replay(d, turns, names, final):
@@ -202,7 +227,8 @@ def enqueue(d, meeting, *, retry=False):
         data = load(d)
         if count and d in _streams:
             # The same audio must not also go through the batch preview API.
-            if summarize and data["turns"]:
+            from server import local_models
+            if summarize and data["turns"] and local_models.provider(d) != "local":
                 minutes.enqueue(d, data)
             return
         if not count:
@@ -218,7 +244,8 @@ def enqueue(d, meeting, *, retry=False):
             return
         _active.add(d)
         _pending[d] = (count, summarize)
-        _pool.submit(_worker, d)
+        from server import local_models
+        (_local_pool if local_models.provider(d) == "local" else _pool).submit(_worker, d)
 
 
 def _worker(d):
