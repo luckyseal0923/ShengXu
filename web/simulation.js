@@ -53,11 +53,11 @@ function updateSimControls() {
   $("simGemini").disabled = blocked || !(local ? localModelSettings.summary : minutesReady);
   $("simReplay").disabled = blocked || !canReplay;
   $("simStream").disabled = blocked || !speechReady;
-  const valid = local ? ready.configured && ready.realtime!==false && !!(simPicked || saved) :
+  const valid = local ? ready.configured && ready.realtime!==false && localWarmState("simAsr")?.ready!==false && !!(simPicked || saved) :
     $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
   $("simBegin").disabled = blocked || !valid;
   $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
-  $("simModelStatus").textContent = local ? (ready.message || "正在讀取地端模型狀態…") +
+  $("simModelStatus").textContent = local ? (isLocalWarming("simAsr") ? "正在暖機所選地端模型…" : localWarmState("simAsr")?.message || ready.message || "正在讀取地端模型狀態…") +
     " 播放時同步顯示文字與講者，同一講者沿用編號，結束後校正全稿。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
@@ -100,8 +100,8 @@ $("simMode").onclick = () => { switchMode(false,true); updateSimControls(); };
 $("simSource").onchange = e=>chooseSaved(e.target.value);
 $("simPick").onclick = ()=>$("simFile").click();
 $("simStream").onchange = $("simReplay").onchange = updateSimControls;
-$("simCloud").onchange = $("simLocal").onchange = modelChoiceChanged;
-$("simAsr").onchange = updateSimControls;
+$("simCloud").onchange = $("simLocal").onchange = ()=>{ if(localSimulation()) void ensureLocalWarm("simAsr"); modelChoiceChanged(); };
+$("simAsr").onchange = ()=>{ if(localSimulation()) void ensureLocalWarm("simAsr"); updateSimControls(); };
 $("simReloadModels").onclick = () => { if (!busy() && signedIn) void speechSettings(); };
 $("simFile").onchange = () => {
   const file = $("simFile").files[0];
@@ -422,6 +422,10 @@ $("simBegin").onclick = async () => {
   $("simBegin").textContent = "準備中…";
   $("simGemini").checked = summarize;
   try {
+    if (provider === 'local') {
+      simMessage('正在暖機地端模型，完成後開始模擬…');
+      if (!await ensureLocalWarm("simAsr")) throw Error('地端模型暖機未完成，請稍後重試。');
+    }
     if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
     simCheck(run);
     simMessage("讀取音檔，請保持分頁開啟。");

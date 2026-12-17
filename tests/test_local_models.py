@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 import wave
 from unittest.mock import patch
@@ -14,6 +15,44 @@ from server.local_runner import clip_ranges, recognize
 
 
 class LocalModels(unittest.TestCase):
+    def test_prewarm_shares_concurrent_work_caches_success_and_retries_failure(self):
+        from concurrent.futures import ThreadPoolExecutor
+        entered, release = threading.Event(), threading.Event()
+        def warm(directory, *, model):
+            self.assertIsNone(directory)
+            self.assertEqual(model, local_models.asr_model())
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return {"ready": True}
+        with patch.object(local_models, '_prewarming', {}), \
+                patch.object(local_models, '_warm_ready_at', {}), \
+                patch.object(local_models, 'warmup', side_effect=warm) as call, \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(local_models.prewarm)
+            self.assertTrue(entered.wait(2))
+            second = pool.submit(local_models.prewarm)
+            release.set()
+            self.assertEqual(first.result(3), {"ready": True})
+            self.assertEqual(second.result(3), {"ready": True})
+            self.assertEqual(local_models.prewarm(), {"ready": True})
+            call.assert_called_once_with(None, model=local_models.asr_model())
+            local_models._warm_ready_at.clear()
+            call.side_effect = gemini.Problem('model not ready')
+            with self.assertRaises(gemini.Problem):
+                local_models.prewarm()
+            call.side_effect = None
+            call.return_value = {"ready": True}
+            self.assertEqual(local_models.prewarm(), {"ready": True})
+            self.assertEqual(call.call_count, 3)
+
+    def test_different_asr_models_do_not_share_warmup_cache(self):
+        with patch.object(local_models, '_prewarming', {}), \
+                patch.object(local_models, '_warm_ready_at', {}), \
+                patch.object(local_models, 'warmup', return_value={'ready': True}) as warm:
+            local_models.prewarm('model/one')
+            local_models.prewarm('model/two')
+            local_models.prewarm('model/one')
+            self.assertEqual([c.kwargs['model'] for c in warm.call_args_list], ['model/one', 'model/two'])
     def test_saved_asr_applies_to_direct_chunks_warmup_and_full_transcription(self):
         selected = "MediaTek-Research/Breeze-ASR-25"
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SHENGXU_LOCAL_TRANSPORT="direct"):

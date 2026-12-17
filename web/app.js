@@ -584,7 +584,7 @@ $("start").onclick = async () => {
   controls();
   let stream;
   const audio = openAudio();
-  try{if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  try{if(local && !await ensureLocalWarm())throw Error("地端模型暖機未完成，請稍後重試");if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
   if (generation !== epoch) throw Error("登入狀態已變更");
   const m = await (await api(`/api/meetings?transcribe=true&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}&provider=${local ? "local" : "cloud"}${local ? "&asr_model="+encodeURIComponent(selectedLocalAsr("liveAsr")) : ""}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
@@ -792,9 +792,35 @@ let speechReady = false, speechId = "", speechVersion = "", currentSpeech = null
 let localModelSettings = {configured:false,summary:false};
 
 function localRecording() { return $("liveLocal").checked; }
+const localWarmStates = new Map(), localWarmPromises = new Map();
+function localWarmState(field) { return localWarmStates.get(selectedLocalAsr(field)); }
+function isLocalWarming(field) { return localWarmPromises.has(selectedLocalAsr(field)); }
+function ensureLocalWarm(field='liveAsr') {
+  const ready=localAsrState(field), id=selectedLocalAsr(field);
+  if (!signedIn || !ready.configured || ready.realtime===false) return Promise.resolve(false);
+  if (localWarmPromises.has(id)) return localWarmPromises.get(id);
+  const state=localWarmStates.get(id);
+  if (state?.ready && Date.now()-state.at<60000) return Promise.resolve(true);
+  const warming={ready:false};
+  localWarmStates.set(id,warming);
+  const pending=api('/api/local-models/warmup?asr_model='+encodeURIComponent(id),{method:'POST'}).then(()=>{
+    warming.ready=true;
+    warming.at=Date.now();
+    return true;
+  }).catch(()=>{
+    warming.message='地端模型暖機未完成，請按重新讀取模型狀態重試。';
+    return false;
+  }).finally(()=>{
+    if (localWarmPromises.get(id)===pending) localWarmPromises.delete(id);
+    controls();
+    if (typeof updateSimControls==='function') updateSimControls();
+  });
+  localWarmPromises.set(id,pending);
+  return pending;
+}
 function recordingReady() {
   const ready=localAsrState("liveAsr");
-  return localRecording() ? ready.configured && ready.realtime!==false && (!$("liveSummary").checked || ready.summary) : speechReady && minutesReady;
+  return localRecording() ? ready.configured && ready.realtime!==false && localWarmState("liveAsr")?.ready!==false && (!$("liveSummary").checked || ready.summary) : speechReady && minutesReady;
 }
 function updateLiveControls(blocked) {
   const local=localRecording();
@@ -803,18 +829,18 @@ function updateLiveControls(blocked) {
   $("liveCloud").disabled=$("liveLocal").disabled=!signedIn || blocked || signingIn;
   $("liveSummaryOption").hidden=!local;
   $("liveSummary").disabled=!signedIn || blocked || !localModelSettings.summary;
-  $("smartSummary").textContent=local ? "文字與講者同步顯示，句子持續補完，停頓或換人後收段；結束後校正全稿。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
+  $("smartSummary").textContent=local ? "新發言先出文字與暫定講者，持續說話時補完整句；停頓或換人後收段，會後校正全稿。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
   $("smartNotice").textContent=local ? "音訊交由地端模型處理。請保持 Mac 工作站及網路連線；顯示速度取決於模型與工作佇列。" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
-  if (local) $("smartStatus").textContent=ready.configured && ready.realtime===false ? (ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : ready.message || "正在讀取地端模型狀態…";
+  if (local) $("smartStatus").textContent=isLocalWarming("liveAsr") ? "正在暖機地端模型，完成後即可開始錄音…" : localWarmState("liveAsr")?.message || (ready.configured && ready.realtime===false ? (ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : ready.message || "正在讀取地端模型狀態…");
   else {
     const missing=[!speechReady && "Deepgram 轉錄",!minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent=missing.length ? "智慧錄音暫時無法開始，請聯絡管理者設定"+missing.join("及")+"。" : "";
   }
   $("retrySettings").hidden=!!recordingReady();
 }
-$("liveAsr").onchange=()=>controls();
-$("liveCloud").onchange=$("liveLocal").onchange=()=>{ $("liveSummary").checked=false; controls(); };
+$("liveAsr").onchange=()=>{ if(localRecording()) void ensureLocalWarm(); controls(); };
+$("liveCloud").onchange=$("liveLocal").onchange=()=>{ $("liveSummary").checked=false; if(localRecording()) void ensureLocalWarm(); controls(); };
 $("liveSummary").onchange=controls;
 
 function resetSpeech() {
@@ -823,6 +849,8 @@ function resetSpeech() {
   speechRequest++;
   speechReady = minutesReady = false;
   localModelSettings = {configured:false,summary:false};
+  localWarmStates.clear();
+  localWarmPromises.clear();
   clearMinutes();
   resetMarks();
   resetVoicePanel();
@@ -849,6 +877,8 @@ async function speechSettings() {
     soundReady=!!settings.voice_match;
     localModelSettings = settings.local || {configured:false,summary:false};
     refreshAsrSelectors();
+    if (localRecording()) void ensureLocalWarm();
+    if (typeof localSimulation==='function' && localSimulation()) void ensureLocalWarm('simAsr');
     const missing = [!speechReady && "Deepgram 轉錄", !minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent = missing.length
       ? "智慧錄音暫時無法開始，請聯絡管理者設定" + missing.join("及") + "。" : "";

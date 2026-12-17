@@ -34,8 +34,10 @@ class LocalLive(unittest.TestCase):
         self.enterContext(patch.multiple(app, DATA=self.root, sessions=self.sessions))
         self.tab = self.sessions.issue(False)[0]
         self.ready = self.enterContext(patch.object(local_models, "settings", return_value={
-            "configured": True, "summary": True, "message": "Mac 已連線"}))
-        self.enterContext(patch.object(local_models, "warmup", return_value={"ready": True}))
+            "configured": True, "summary": True, "realtime": True, "message": "Mac 已連線"}))
+        self.enterContext(patch.object(local_models, "prewarm", return_value={"ready": True}))
+        self.enterContext(patch.object(local_live, "TEXT_BYTES", 3 * 32000))
+        self.enterContext(patch.object(local_live, "CONTEXT_BYTES", 5 * 32000))
         self.cloud = self.enterContext(patch.object(live, "connect", side_effect=AssertionError("cloud websocket")))
         self.cloud_asr = self.enterContext(patch.object(transcription, "deepgram", side_effect=AssertionError("cloud ASR")))
         self.cloud_notes = self.enterContext(patch.object(gemini, "summarize", side_effect=AssertionError("cloud summary")))
@@ -52,9 +54,45 @@ class LocalLive(unittest.TestCase):
         for _ in range(seconds * 2):
             ws.send_bytes(bytes(16000))
 
+    def test_model_warmup_requires_login_and_creates_no_meeting(self):
+        before = {p.name for p in self.root.iterdir()}
+        with patch.object(local_models, 'prewarm', return_value={'ready': True}) as warm:
+            self.client.post('/api/local-models/warmup').raise_for_status()
+            warm.assert_called_once_with(local_models.asr_model())
+        self.assertEqual({p.name for p in self.root.iterdir()}, before)
+        with TestClient(self.app.app, base_url='https://testserver') as anon:
+            self.assertEqual(anon.post('/api/local-models/warmup').status_code, 401)
+        with patch.object(local_models, 'prewarm', side_effect=gemini.Problem('private failure')):
+            failed = self.client.post('/api/local-models/warmup')
+            self.assertEqual(failed.status_code, 503)
+            self.assertNotIn('private failure', failed.text)
+
+    def test_one_second_head_is_tentative_then_confirmed_without_resegmenting(self):
+        calls = 0
+        def window(directory, pcm, *, prefix=0., cancelled=None, recognition=False, known=None, anchors=None, shown=None):
+            nonlocal calls
+            calls += 1
+            return {'turns': [], 'voices': [{'speaker': 0, 'embedding': [1., 0.],
+                     'seconds': float(calls), 'spans': [[0., float(calls)]]}], 'speaker_error': False}
+        with patch.object(local_live, 'TEXT_BYTES', 32000), \
+                patch.object(local_models, 'live_speakers', side_effect=window), \
+                patch.object(local_models, 'live_chunk', side_effect=['你好', '你好，今天開會。']):
+            with self.client.websocket_connect(self.base + '/live', headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                ws.receive_json()
+                self.send(ws, 1)
+                first = ws.receive_json()
+                self.assertEqual((first['text'], first['speaker'], first['hint']), ('你好', None, 0))
+                self.send(ws, 1)
+                confirmed = ws.receive_json()
+                self.assertEqual((confirmed['text'], confirmed['speaker']), ('你好', 0))
+                self.assertFalse(transcription.status(self.directory)['turns'])
+                ws.send_text('stop')
+                self.assertEqual(ws.receive_json()['turns'][0]['text'], '你好，今天開會。')
+
     def test_growing_text_is_not_committed_at_packet_boundaries_and_final_keeps_marks(self):
         count = 0
-        def window(directory, pcm, *, prefix=0., cancelled=None, recognition=False):
+        def window(directory, pcm, *, prefix=0., cancelled=None, recognition=False, known=None, anchors=None, shown=None):
             nonlocal count
             count += 1
             if count == 1:
@@ -66,10 +104,10 @@ class LocalLive(unittest.TestCase):
                           {"speaker": 0, "embedding": [0., 1.], "seconds": 2.3, "spans": [[5.7, 8.]]}]
             return {"turns": [], "voices": voices, "speaker_error": False}
         with patch.object(local_models, "live_speakers", side_effect=window), \
-                patch.object(local_models, "live_chunk", side_effect=["甲開頭", "甲繼續未完的句子", "甲完整句子。", "乙回應。"]):
+                patch.object(local_models, "live_chunk", side_effect=["甲開頭", "甲繼續未完的句子", "乙回應。", "甲完整句子。"]):
             with self.client.websocket_connect(self.base + "/live", headers=self.origin) as ws:
                 ws.send_text(self.tab)
-                self.assertEqual(ws.receive_json()["text_seconds"], 3)
+                self.assertEqual(ws.receive_json()["text_seconds"], 1)
                 self.send(ws, 3)
                 first = ws.receive_json()
                 self.assertEqual((first["kind"], first["speaker"]), ("partial", 0))
@@ -79,10 +117,9 @@ class LocalLive(unittest.TestCase):
                 self.client.post(self.base + "/marks", json={"id": "a" * 32, "tag": "重點",
                     "spans": [{"start": 1., "end": 2.}]}).raise_for_status()
                 self.send(ws, 3)
+                self.assertEqual(ws.receive_json()["speaker"], 1)
                 committed = ws.receive_json()
                 self.assertEqual(committed["turns"][0]["text"], "甲完整句子。")
-                self.assertEqual(ws.receive_json()["text"], "")
-                self.assertEqual(ws.receive_json()["speaker"], 1)
                 ws.send_text("stop")
                 self.assertEqual(ws.receive_json()["turns"][0]["speaker"], 1)
         final = [{"at": 0., "end": 6.4, "speaker": 5, "text": "甲整場校正"},
@@ -108,6 +145,7 @@ class LocalLive(unittest.TestCase):
                 ws.receive_json()
                 self.send(ws, 2)
                 ws.send_text("stop")
+                self.assertEqual(ws.receive_json()["kind"], "partial")
                 self.assertEqual(ws.receive_json()["kind"], "status")
                 self.assertEqual(ws.receive_json()["turns"][0]["text"], "最後兩秒")
         self.assertIsNone(transcription.status(self.directory)["turns"][0]["speaker"])

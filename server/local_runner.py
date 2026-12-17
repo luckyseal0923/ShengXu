@@ -33,9 +33,11 @@ def recognize(pcm, model):
     return text
 
 
-def stream(path, model, prefix=0., recognition=True):
+def stream(path, model, prefix=0., recognition=True, known=None, anchors=None, shown=None):
     """Sliding-window diarization and ASR; voice features accompany the text."""
     from server import gemini
+    heads = recognition == 'head'
+    recognition = recognition is True
     with wave.open(str(path), "rb") as audio:
         if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000):
             raise ValueError("Invalid live audio")
@@ -62,6 +64,14 @@ def stream(path, model, prefix=0., recognition=True):
     labels = {key: i for i, key in enumerate(dict.fromkeys(key for _, _, key in spans))}
     if len(labels) > 32:
         raise ValueError("Too many live speakers")
+    anchored_slots = {str(s['speaker']) for s in result['exclusive_segments']
+                      for lo, hi in (anchors or [])
+                      if min(float(s['end']), hi) - max(float(s['start']), lo) >= .35}
+    last_anchor = max((b for a, b in (anchors or [])), default=-10.)
+    quick = [(a, b, key) for a, b, key in spans
+             if b - max(a, prefix) >= .2 and (shown is None or a > shown + .65)
+             and (not anchored_slots or origins[key] not in anchored_slots or a - last_anchor >= 1.)]
+    quick = quick[-1:]
 
     def features():
         voices, failed = [], False
@@ -82,7 +92,9 @@ def stream(path, model, prefix=0., recognition=True):
             samples = b"".join(pcm[round(a * 16000) * 2:round(b * 16000) * 2] for a, b in clean)
             vector = None
             try:
-                if len(samples) >= .7 * 32000:
+                anchored = any(max(0., min(b, hi) - max(a, lo)) >= .35
+                               for a, b in intervals for lo, hi in (known or []))
+                if len(samples) >= .7 * 32000 and not anchored:
                     vector = localgate.audio("speaker-embeddings", localgate.CAMPPLUS,
                                              localgate.wav(samples[:8 * 32000]), minimum=.7).get("embedding")
             except gemini.Problem:
@@ -94,8 +106,8 @@ def stream(path, model, prefix=0., recognition=True):
     turns = []
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="live-voice") as pool:
         features_job = pool.submit(features)
-        for a, b, key in clip_ranges(spans, duration) if recognition else []:
-            a = max(a, prefix)
+        for a, b, key in quick if heads else clip_ranges(spans, duration) if recognition else []:
+            a = a if heads else max(a, prefix)
             if b - a < .12:
                 continue
             text = recognize(pcm[round(a * 16000) * 2:round(b * 16000) * 2], model).strip()

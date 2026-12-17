@@ -115,7 +115,7 @@ class RemoteWorker(unittest.TestCase):
         selected = "MediaTek-Research/Breeze-ASR-26"
         self.info.update(asr_models=[{"id": self.info["asr_model"], "label": "Qwen3-ASR"},
             {"id": selected, "label": "Breeze-ASR-26", "description": "國台語混合"}],
-            diarization_ready=True, streaming_ready=True)
+            diarization_ready=True, streaming_ready=True, adaptive_stream=True)
         self.beat()
         state = self.client.get("/api/transcription").json()["local"]
         self.assertEqual(len(state["asr_models"]), 2)
@@ -141,7 +141,7 @@ class RemoteWorker(unittest.TestCase):
     def test_local_recording_keeps_its_selected_model_and_rejects_unadvertised_models(self):
         selected = "adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0"
         self.info.update(asr_models=[{"id":selected,"label":"Taiwan Tongues ASR CE"}],
-                         diarization_ready=True,streaming_ready=True)
+                         diarization_ready=True,streaming_ready=True,adaptive_stream=True)
         self.beat()
         response = self.client.post("/api/meetings",params={"provider":"local","transcribe":"true",
             "stream":"true","asr_model":selected})
@@ -153,6 +153,23 @@ class RemoteWorker(unittest.TestCase):
         empty = self.client.post("/api/meetings",params={"provider":"local","transcribe":"true","asr_model":""})
         self.assertEqual(empty.status_code,422)
         self.cloud_asr.assert_not_called()
+
+    def test_selected_model_warmup_checks_grants_and_adaptive_worker(self):
+        selected = 'test/other-asr'
+        self.info.update(asr_models=[{'id': selected}], diarization_ready=True,
+                         streaming_ready=True, adaptive_stream=False)
+        self.beat()
+        with patch.object(local_models, 'prewarm', return_value={'ready': True}) as warm:
+            self.assertEqual(self.client.post('/api/local-models/warmup',
+                params={'asr_model': selected}).status_code, 503)
+            warm.assert_not_called()
+            self.info['adaptive_stream'] = True
+            self.beat()
+            self.client.post('/api/local-models/warmup', params={'asr_model': selected}).raise_for_status()
+            warm.assert_called_once_with(selected)
+            self.assertEqual(self.client.post('/api/local-models/warmup',
+                params={'asr_model': 'unauthorized/model'}).status_code, 503)
+            warm.assert_called_once_with(selected)
 
     def test_remote_audio_turns_and_notes_return_to_the_original_account(self):
         self.start(summarize=True)
@@ -315,6 +332,35 @@ class RemoteWorker(unittest.TestCase):
         path = worker_queue.root() / job["id"]
         self.assertFalse((path / "audio.original").exists())
         self.assertFalse((path / "result.json").exists())
+        self.assertFalse(path.exists())
+        archived = worker_queue.archive_root() / job['id']
+        self.assertEqual({p.name for p in archived.iterdir()}, {'job.json'})
+        self.assertEqual(self.complete(job, body).status_code, 409)
+        self.assertIsNone(worker_queue.claim(self.identity))
+
+    def test_model_only_warmup_has_no_meeting_or_audio(self):
+        self.beat()
+        result = []
+        before = {p.name for p in self.root.iterdir()}
+        thread = threading.Thread(target=lambda: result.append(worker_queue.dispatch(
+            None, 'warmup', {'asr_model': local_models.asr_model()}, priority=-10)))
+        thread.start()
+        job = self.claim()
+        self.assertEqual(job['kind'], 'warmup')
+        self.assertNotIn('size', job['payload'])
+        headers = {'X-ShengXu-Worker': self.identity, 'X-ShengXu-Lease': job['lease']}
+        response = self.worker.get('/api/local-worker/jobs/' + job['id'] + '/audio', headers=headers)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.complete(job, {'ready': False}).status_code, 422)
+        self.complete(job, {'ready': True}).raise_for_status()
+        thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, [{'ready': True}])
+        self.assertEqual({p.name for p in self.root.iterdir()}, before)
+        with self.assertRaises(gemini.Problem):
+            worker_queue.dispatch(None, 'scan', {})
+        with self.assertRaises(gemini.Problem):
+            worker_queue.dispatch(None, 'warmup', {}, audio=self.source / 'recording.original')
 
     def test_long_poll_wakes_on_new_live_work(self):
         self.app.write(self.source, {**self.app.read(self.source), "model_provider": "local"})
@@ -373,6 +419,35 @@ class RemoteWorker(unittest.TestCase):
 
 
 class WorkerClient(unittest.TestCase):
+    def test_fast_jobs_reuse_a_credential_scoped_client_process(self):
+        worker = self.worker()
+        proc = MagicMock(pid=32123)
+        proc.poll.return_value = None
+        (self.root / 'result.json').write_text(json.dumps({'text': '快速暫稿'}))
+        with patch('server.local_worker.subprocess.Popen', return_value=proc) as start, \
+                patch.object(worker, 'fast_reply', side_effect=[b'ready', b'done', b'done']):
+            for _ in range(2):
+                self.assertEqual(worker.execute({'kind': 'recognize', 'payload': {'asr_model': 'test'}}, self.root), {'text': '快速暫稿'})
+            self.assertEqual(start.call_count, 1)
+            env = start.call_args.kwargs['env']
+            self.assertNotIn('SHENGXU_WORKER_TOKEN', env)
+            self.assertNotIn('GEMINI_API_KEY', env)
+            self.assertIn('SHENGXU_LOCALGATE_KEY', env)
+            proc.poll.return_value = 0
+            worker.stop_fast()
+
+    def test_fast_client_cancellation_terminates_its_own_process(self):
+        worker = self.worker()
+        proc = MagicMock(pid=32123)
+        proc.poll.return_value = None
+        with patch('server.local_worker.subprocess.Popen', return_value=proc), \
+                patch.object(worker, 'fast_reply', side_effect=Stopped), \
+                patch('server.local_worker.os.killpg') as kill:
+            with self.assertRaises(Stopped):
+                worker.execute({'kind': 'voices', 'payload': {}}, self.root)
+            kill.assert_called_once_with(32123, signal.SIGTERM)
+            self.assertIsNone(worker.fast)
+
     def setUp(self):
         temp=tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

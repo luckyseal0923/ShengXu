@@ -10,8 +10,9 @@ from server.local_speakers import unit
 from server.local_captions import Captions
 
 RATE = 16000
-TEXT_BYTES = 3 * RATE * 2
-CONTEXT_BYTES = 5 * RATE * 2
+TEXT_BYTES = RATE * 2
+CONTEXT_BYTES = 7 * RATE * 2
+REFINE_SECONDS = 3
 MAX_BYTES = 8 * 3600 * RATE * 2
 _sessions = set()
 
@@ -79,18 +80,28 @@ async def relay(ws, directory, authorized, *, playback=None):
 
     async def warm():
         try:
-            await asyncio.to_thread(local_models.warmup, directory, cancelled=cancelled)
-        except gemini.Problem:
+            await asyncio.to_thread(local_models.prewarm, local_models.asr_model(directory))
+        except (gemini.Problem, TimeoutError):
             pass
 
     async def recognize():
         position, context, warned, cache = 0, b"", False, {}
+        last_deep, previous_speaker = -3., None
 
-        async def caption(action):
-            nonlocal last_partial
+        async def caption(action, *, preview=False):
+            nonlocal last_partial, previous_speaker
             if not action:
                 return
-            if not action['final'] and queue.qsize():
+            fresh = last_partial is None or last_partial['at'] != action['at']
+            if (not action['final'] and last_partial and action['at'] < last_partial['at'] - .35
+                    and action['speaker'] != (last_partial['speaker'] if last_partial['speaker'] is not None else last_partial.get('hint'))):
+                return
+            if (preview or not action['final']) and fresh and len(action['pcm']) < (.2 if preview else .3) * 32000:
+                return
+            if not preview and not action['final'] and not fresh and action['end'] - last_partial['end'] < REFINE_SECONDS:
+                if action['speaker'] != last_partial['speaker']:
+                    last_partial['speaker'] = action['speaker']
+                    await ws.send_json({"kind": "partial", **last_partial, "hint": action.get('hint')})
                 return
             key = action['at'], action['end']
             if key not in cache:
@@ -99,7 +110,16 @@ async def relay(ws, directory, authorized, *, playback=None):
             text = cache[key]
             if len(cache) > 4:
                 del cache[next(iter(cache))]
-            if action['final']:
+            if action['final'] and not preview:
+                if action['speaker'] is None and action['end'] - action['at'] >= 2:
+                    try:
+                        vector = await asyncio.to_thread(local_models.signature, directory, action['pcm'], cancelled=cancelled)
+                        action['speaker'] = tracker.confirm(vector, action['at'], action['end'])
+                        if action['speaker'] is not None:
+                            previous_speaker = action['speaker']
+                    except gemini.Problem:
+                        pass
+                close_tail = last_partial is None or last_partial['at'] == action['at']
                 if text.strip():
                     turns = [{k: action[k] for k in ('at', 'end', 'speaker')}]
                     turns[0]['text'] = text.strip()
@@ -107,14 +127,16 @@ async def relay(ws, directory, authorized, *, playback=None):
                     if not committed:
                         raise gemini.Problem("即時轉錄已停止。")
                     count, updated = committed
-                    last_partial = None
+                    if close_tail:
+                        last_partial = None
                     await ws.send_json({"kind": "turns", "turns": turns, "count": count, "updated": updated})
-                await ws.send_json({"kind": "partial", "text": ""})
+                if close_tail:
+                    await ws.send_json({"kind": "partial", "text": ""})
             else:
                 last_partial = {"at": action['at'], "end": action['end'],
-                                "speaker": action['speaker'], "text": text}
+                                "speaker": action['speaker'], "hint": action.get('hint'), "text": text}
                 await ws.send_json({"kind": "partial", "text": text, "speaker": action['speaker'],
-                                    "at": action['at'], "end": action['end']})
+                                    "hint": action.get('hint'), "at": action['at'], "end": action['end']})
 
         while True:
             pcm = await queue.get()
@@ -125,16 +147,28 @@ async def relay(ws, directory, authorized, *, playback=None):
                 raise gemini.Problem("即時轉錄已停止。")
             start = (position - len(context)) / 32000
             boundary = position / 32000
-            result = await asyncio.to_thread(local_models.live_speakers, directory, context + pcm,
-                prefix=len(context) / 32000, cancelled=cancelled, recognition=False)
+            anchors = [[max(0., a-start), min(boundary-start, b-start)] for a, b, key in tracker.history
+                       if min(boundary, b) - max(start, a) >= .35]
+            known = []
+            if boundary - last_deep < REFINE_SECONDS:
+                known = anchors
+            else:
+                last_deep = boundary
+            window_pcm = context + pcm
+            result = await asyncio.to_thread(local_models.live_speakers, directory, window_pcm,
+                prefix=len(context) / 32000, cancelled=cancelled, recognition='head', known=known,
+                anchors=anchors, shown=last_partial['at']-start if last_partial else None)
             if cancelled():
                 raise gemini.Problem("即時轉錄已停止。")
-            local = [{"at": a, "end": b, "speaker": v['speaker'], "text": ""}
+            local = [{"at": a, "end": b, "speaker": v['speaker'], "local_speaker": v['speaker'], "text": ""}
                      for v in result['voices'] for a, b in v['spans']]
             turns = tracker.apply({**result, "turns": local}, start, boundary)
             vectors = [unit(v['embedding']) for v in result['voices'] for _ in v['spans']]
             for turn, vector in zip(turns, vectors):
                 turn['vector'] = vector
+                turn['hint'] = tracker.hint(vector, previous_speaker) if turn['speaker'] is None else None
+                if turn['speaker'] is not None:
+                    previous_speaker = turn['speaker']
             if result['speaker_error'] and not turns:
                 from array import array
                 samples = array('h', pcm)
@@ -146,6 +180,25 @@ async def relay(ws, directory, authorized, *, playback=None):
             captions.resolve(tracker.resolved)
             actions = captions.append(pcm, turns, lambda key, row: row['vector'] is not None and
                                       tracker.score(key, row['vector']) < .48)
+            labels = {row['local_speaker']: row for row in turns if 'local_speaker' in row}
+            for quick in result['turns']:
+                row = labels.get(quick['speaker'])
+                if not row:
+                    continue
+                at, end = round(start + quick['at'], 3), round(start + quick['end'], 3)
+                if last_partial and abs(at - last_partial['at']) < .65:
+                    continue
+                if captions.draft and row['speaker'] is not None and row['speaker'] == captions.draft['speaker'] and captions.draft['at'] < at - .65:
+                    continue
+                hint = row.get('hint')
+                if row['speaker'] is None and captions.draft and captions.draft['speaker'] is not None:
+                    hint = len(tracker.profiles) if len(tracker.profiles) < 32 else hint
+                cache[at, end] = quick['text']
+                await caption({'at': at, 'end': end, 'speaker': row['speaker'], 'hint': hint,
+                               'pcm': window_pcm[round(quick['at'] * RATE) * 2:round(quick['end'] * RATE) * 2],
+                               'final': False}, preview=True)
+            if actions and last_partial and actions[-1]['at'] != last_partial['at']:
+                await caption(actions[-1], preview=True)
             for action in actions:
                 await caption(action)
             if tracker.resolved:
@@ -160,8 +213,8 @@ async def relay(ws, directory, authorized, *, playback=None):
 
     jobs = []
     try:
-        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 3,
-                            "speaker_seconds": 3, "stream_speakers": True, "sentence_stream": True})
+        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 1,
+                            "speaker_seconds": 1, "stream_speakers": True, "sentence_stream": True, "adaptive_stream": True})
         jobs = [asyncio.create_task(function()) for function in (warm, upload, recognize)]
         done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)
         for job in done:

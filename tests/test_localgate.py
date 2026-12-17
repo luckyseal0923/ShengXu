@@ -10,6 +10,37 @@ from server import audio_slice, gemini, localgate, local_runner, voice_model
 
 
 class LocalGateClient(unittest.TestCase):
+    def test_scan_returns_new_voice_text_with_features_in_one_worker_round_trip(self):
+        calls = []
+        def audio(route, model, data, **params):
+            calls.append(route)
+            if route == 'diarizations':
+                return {'streaming': True, 'exclusive_segments': [
+                    {'start': 0., 'end': 1., 'speaker': 'A'}, {'start': 1.1, 'end': 2., 'speaker': 'B'}]}
+            if route == 'speaker-embeddings':
+                return {'embedding': [0., 1.]}
+            with wave.open(io.BytesIO(data)) as wav:
+                self.assertAlmostEqual(wav.getnframes()/16000, .9)
+            return {'text': '乙先出字'}
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'audio.wav'
+            p.write_bytes(localgate.wav(bytes(2*32000)))
+            with patch.object(localgate, 'audio', side_effect=audio):
+                result = local_runner.stream(p, 'test', 1., 'head', [], [[0., 1.]], 0.)
+        self.assertEqual(result['turns'][0]['text'], '乙先出字')
+        self.assertEqual(calls.count('transcriptions'), 1)
+        self.assertEqual(calls.count('speaker-embeddings'), 1)
+
+    def test_scan_reuses_known_overlap_without_repeating_asr_or_voice_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)/'audio.wav'
+            p.write_bytes(localgate.wav(bytes(2*32000)))
+            with patch.object(localgate, 'audio', return_value={'streaming': True, 'exclusive_segments': [
+                    {'start': 0., 'end': 2., 'speaker': 'A'}]}) as call:
+                result = local_runner.stream(p, 'test', 1., 'head', [[0., 1.]], [[0., 1.]], 0.)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(result['turns'], [])
+        self.assertIsNone(result['voices'][0]['embedding'])
     def test_live_window_emits_only_new_audio_and_excludes_overlap_from_voice_samples(self):
         def audio(route, model, data, **params):
             if route == "diarizations":

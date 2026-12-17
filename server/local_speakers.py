@@ -48,6 +48,32 @@ class Tracker:
         ranked = sorted((cosine(sample, vector) for sample in samples), reverse=True)
         return sum(ranked[:2]) / min(2, len(ranked))
 
+    def hint(self, vector, previous=None):
+        """A display-only guess. Never enroll or train from an early hint."""
+        if vector and self.profiles:
+            ranked = sorted(((self.score(key, vector), key) for key in self.profiles), reverse=True)
+            if ranked[0][0] >= .48 and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= .10):
+                return ranked[0][1]
+        if vector is None and previous in self.profiles:
+            return previous
+        return len(self.profiles) if len(self.profiles) < 32 else None
+
+    def confirm(self, values, start, end):
+        vector = unit(values)
+        if vector is None or end - start < 2:
+            return None
+        ranked = sorted(((self.score(key, vector), key) for key in self.profiles), reverse=True)
+        key = None
+        if ranked and ranked[0][0] >= .64 and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= .10):
+            key = ranked[0][1]
+        elif (not ranked or ranked[0][0] < .48) and len(self.profiles) < 32:
+            key = len(self.profiles)
+            self.profiles[key] = [vector]
+        if key is not None:
+            self.resolved.append((start, end, key))
+            self.history.append((start, end, key))
+        return key
+
     def apply(self, result, offset, boundary):
         self.resolved = []
         mapping = {}

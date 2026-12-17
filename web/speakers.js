@@ -119,7 +119,7 @@ function buildDirectory() {
   if (currentSpeech.live_draft?.speaker != null && !currentSpeech.final) {
     const key=voiceKey(currentSpeech.live_draft);
     providers.add(key);
-    used.add(key);
+    if (!currentSpeech.live_draft.tentative) used.add(key);
   }
   for (const key of providers) {
     waiting.delete(key);
@@ -145,7 +145,8 @@ function buildDirectory() {
     if (!code) return Infinity;
     return /^\d+$/.test(code) ? Number(code) : code.charCodeAt(0)-64;
   }
-  const available=new Set([...providers,...roles].sort((a,b)=>rank(a)-rank(b)));
+  const guess=currentSpeech.live_draft?.tentative ? voiceKey(currentSpeech.live_draft) : "";
+  const available=new Set([...providers,...roles].filter(key=>key!==guess || used.has(key)).sort((a,b)=>rank(a)-rank(b)));
   directory={scope,codes,used,available,waiting,checks};
 }
 function personName(key) {

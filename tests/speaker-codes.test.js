@@ -63,6 +63,17 @@ test("a growing local caption reserves its speaker code until the sentence commi
   append(9);
   assert.deepEqual(labels(),["A"]);
 });
+test('tentative speaker guesses do not add a confirmed participant',()=>{
+  const {speech,state,labels,run}=setup([]);
+  speech.live_draft={speaker:9,tentative:true};
+  state.renderTurns();
+  assert.deepEqual(labels(),[]);
+  assert.equal(run('directory.used.size'),0);
+  assert.match(state.voiceName('v9'),/發言者 A/);
+  speech.live_draft.tentative=false;
+  state.renderTurns();
+  assert.deepEqual(labels(),['A']);
+});
 test("wait before numbering, high similarity reuses B, different speaker gets C, undo keeps C stable",()=>{
   const {run,state,speech,sent,append,labels,line}=setup();
   append(0);

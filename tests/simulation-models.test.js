@@ -7,7 +7,7 @@ function setup() {
   const $=id=>fields[id]??={};
   const ctx={$,signedIn:true,signingIn:false,busy:()=>false,speechReady:false,minutesReady:false,
     localModelSettings:{configured:true,summary:true,summary_model:"qwen3:14b",message:"已就緒"},
-    updateSoundOption(){}};
+    updateSoundOption(){},localWarmState(){},isLocalWarming(){return false}};
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/local-models.js"),"utf8"),ctx);
   vm.runInContext(src.slice(0,src.indexOf("function resetSimClock")),ctx);

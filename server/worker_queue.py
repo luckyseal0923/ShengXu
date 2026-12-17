@@ -20,6 +20,23 @@ BOOT = uuid.uuid4().hex
 PRESENCE = 45
 LEASE = 75
 ID = r"[0-9a-f]{32}"
+_last_archive_clean = {}
+
+
+def archive_root():
+    path = root() / '.finished'
+    path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def clean_archive(now):
+    path = archive_root()
+    if now - _last_archive_clean.get(path, 0) < 3600:
+        return
+    _last_archive_clean[path] = now
+    for old in path.iterdir():
+        if re.fullmatch(ID, old.name) and old.is_dir() and now - old.stat().st_mtime > 86400:
+            shutil.rmtree(old)
 
 
 def enabled():
@@ -66,10 +83,12 @@ def readiness(asr, summary):
     configured = bool(online and diarization and has_asr)
     notes = bool(online and info.get("summary_ready") and info.get("summary_model") == summary)
     streaming_ready = bool(info.get("streaming_ready")) if choices else bool(info.get("realtime") and info.get("stream_speakers") and info.get("sentence_stream"))
+    streaming_ready = streaming_ready and bool(info.get("adaptive_stream"))
     streaming = bool(configured and streaming_ready)
     return {"configured": configured, "summary": notes, "transport": "worker", "online": online,
             "realtime": streaming, "stream_speakers": streaming,
             "sentence_stream": streaming,
+            "adaptive_stream": streaming,
             "asr_models": choices if online else [], "diarization_ready": bool(online and diarization),
             "streaming_ready": bool(online and streaming_ready),
             "asr_model": asr, "summary_model": summary,
@@ -83,6 +102,8 @@ def _job(key):
     if not re.fullmatch(ID, key):
         raise HTTPException(404, "找不到工作。")
     path = root() / key
+    if not path.is_dir():
+        path = archive_root() / key
     meta = _read(path / "job.json")
     if not meta:
         raise HTTPException(404, "找不到工作。")
@@ -107,6 +128,7 @@ def heartbeat(info):
         saved["realtime"] = bool(info.get("realtime"))
         saved["stream_speakers"] = bool(info.get("stream_speakers"))
         saved["sentence_stream"] = bool(info.get("sentence_stream"))
+        saved["adaptive_stream"] = bool(info.get("adaptive_stream"))
         saved["asr_models"] = info.get("asr_models", [])
         saved["diarization_ready"] = bool(info.get("diarization_ready"))
         saved["streaming_ready"] = bool(info.get("streaming_ready"))
@@ -163,12 +185,13 @@ def _claim(worker):
             elif meta.get("status") not in ("queued", "working") and now - meta.get("updated", now) > 86400:
                 shutil.rmtree(path)
         if not candidates:
+            clean_archive(now)
             return None
         _, _, path, meta = min(candidates, key=lambda row: row[:2])
         meta.update(status="working", worker=worker, lease=secrets.token_urlsafe(32), until=now + LEASE)
         _write(path / "job.json", meta)
         payload = _read(path / "input.json", {})
-        if meta["kind"] in ("transcribe", "recognize", "live", "voices"):
+        if meta["kind"] in ("transcribe", "recognize", "live", "voices", "scan", "signature"):
             audio = path / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
             payload["size"] = audio.stat().st_size
         return {"id": path.name, "kind": meta["kind"], "lease": meta["lease"], "payload": payload}
@@ -189,7 +212,7 @@ def _directory(meta):
 def audio(key, worker, lease):
     with _lock:
         job, meta = _working(key, worker, lease)
-        if meta["kind"] not in ("transcribe", "recognize", "live", "voices"):
+        if meta["kind"] not in ("transcribe", "recognize", "live", "voices", "scan", "signature"):
             raise HTTPException(409, "這項工作沒有音檔。")
         path = job / "audio.original" if meta.get("audio") else _directory(meta) / "recording.original"
         if not path.is_file():
@@ -206,11 +229,18 @@ def complete(key, worker, lease, result):
             if (not isinstance(result, dict) or set(result) != {"text"}
                     or not isinstance(result["text"], str) or len(result["text"]) > 16000):
                 raise HTTPException(422, "即時辨識文字格式無效。")
-        elif meta["kind"] in ("live", "voices"):
+        elif meta["kind"] in ("live", "voices", "scan"):
             result = validate_live(result)
         elif meta["kind"] == "warmup":
             if not isinstance(result, dict) or result != {"ready": True}:
                 raise HTTPException(422, "模型預備尚未完成。")
+        elif meta["kind"] == "signature":
+            import math
+            v = result.get('embedding') if isinstance(result, dict) else None
+            if (not isinstance(result, dict) or set(result) != {'embedding'} or v is not None and (
+                    not isinstance(v, list) or not 2 <= len(v) <= 4096 or
+                    any(type(x) is not float or not math.isfinite(x) for x in v))):
+                raise HTTPException(422, "聲音特徵格式無效。")
         else:
             payload = _read(path / "input.json")
             try:
@@ -291,12 +321,14 @@ def cancel(directory):
 
 def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=None):
     """Wait in the existing background pool; web requests continue normally."""
-    name = str(directory.resolve().relative_to(data_root()))
+    name = str(directory.resolve().relative_to(data_root())) if directory is not None else ""
     with _lock:
-        meta = _read(directory / "meeting.json", {})
+        if directory is None and (kind != "warmup" or audio is not None):
+            raise gemini.Problem("地端工作缺少會議位置。")
+        meta = _read(directory / "meeting.json", {}) if directory is not None else {"model_provider": "local", "state": "complete"}
         if meta.get("model_provider") != "local":
             raise gemini.Problem("只有選擇地端模型的會議可交給 Mac mini。")
-        if kind in ("transcribe", "recognize", "live", "voices", "warmup") and meta.get("state") not in ("simulating", "recording", "complete"):
+        if kind in ("transcribe", "recognize", "live", "voices", "scan", "warmup", "signature") and meta.get("state") not in ("simulating", "recording", "complete"):
             raise gemini.Problem("地端工作已停止。")
         if cancelled and cancelled():
             raise gemini.Problem("地端工作已停止。")
@@ -331,9 +363,12 @@ def dispatch(directory, kind, payload, *, audio=None, priority=20, cancelled=Non
                         (state == "working" and now > meta["until"]) or now - meta["created"] > 7500):
                     _terminal(path, meta, "failed", "Mac mini 連線中斷或工作逾時，請恢復連線後重試；原始資料已保留。")
                     raise gemini.Problem(meta["message"])
-            time.sleep(.1 if kind in ("live", "voices", "recognize", "warmup") else .5)
+            time.sleep(.03 if kind in ("live", "voices", "scan", "recognize", "warmup", "signature") else .5)
     finally:
         with _lock:
             meta = _read(path / "job.json")
             if meta["status"] in ("queued", "working"):
                 _terminal(path, meta, "failed", "地端工作已中斷，請重試。")
+            # Keep terminal leases for late retries without scanning every
+            # completed packet when the next live packet needs a worker.
+            path.rename(archive_root() / key)

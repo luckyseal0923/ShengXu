@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+FAST_KINDS = ("live", "voices", "scan", "recognize", "warmup", "signature")
+
 
 class Stopped(Exception):
     pass
@@ -46,6 +48,7 @@ class Worker:
         self.http.trust_env = False
         self.http.headers["Authorization"] = "Bearer " + config["token"]
         self.current = None
+        self.fast = None
         self.last_beat = 0
         self.last_ok = time.monotonic()
         self.stopping = False
@@ -98,6 +101,7 @@ class Worker:
                 "streaming_ready": ready.get("streaming_ready", False),
                 "stream_speakers": ready.get("stream_speakers", False)}
         info["sentence_stream"] = ready.get("sentence_stream", False)
+        info["adaptive_stream"] = ready.get("streaming_ready", False)
         if self.current:
             info.update(job=self.current["id"], lease=self.current["lease"])
         try:
@@ -133,6 +137,8 @@ class Worker:
         env = {key: value for key, value in os.environ.items() if key in (
             "PATH", "LANG", "SYSTEMROOT", "TEMP", "TMP", "SHENGXU_LOCALGATE_URL", "SHENGXU_LOCALGATE_KEY",
             "SHENGXU_LOCAL_ASR_MODEL", "SHENGXU_LOCAL_SUMMARY_MODEL")}
+        if job["kind"] in FAST_KINDS:
+            return self.execute_fast(directory, env)
         proc = subprocess.Popen([sys.executable, "-m", "server.local_worker", "--execute", str(directory)],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
@@ -154,13 +160,54 @@ class Worker:
                     os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
 
+    def stop_fast(self):
+        proc, self.fast = self.fast, None
+        if proc is None:
+            return
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        proc.stdin.close()
+        proc.stdout.close()
+
+    def fast_reply(self):
+        import select
+        deadline = time.monotonic() + 220
+        while self.fast.poll() is None and time.monotonic() < deadline:
+            self.beat()
+            ready, _, _ = select.select([self.fast.stdout], [], [], .05)
+            if ready:
+                return self.fast.stdout.readline().strip()
+        raise ValueError("地端即時用戶端未完成工作。")
+
+    def execute_fast(self, directory, env):
+        try:
+            if self.fast is None or self.fast.poll() is not None:
+                self.stop_fast()
+                self.fast = subprocess.Popen([sys.executable, "-m", "server.local_worker", "--serve"],
+                    env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+                if self.fast_reply() != b"ready":
+                    raise ValueError("即時用戶端未啟動。")
+            self.fast.stdin.write(json.dumps({"directory": str(directory)}).encode() + b"\n")
+            self.fast.stdin.flush()
+            if self.fast_reply() != b"done":
+                raise ValueError("即時用戶端未完成工作。")
+            return json.loads((directory / "result.json").read_text("utf8"))
+        except BaseException:
+            self.stop_fast()
+            raise
+
     def perform(self, job):
         self.current = job
         try:
             with tempfile.TemporaryDirectory(dir=self.work, prefix="job-") as tmp:
                 directory = Path(tmp)
-                self.beat(force=True)
-                if job["kind"] in ("transcribe", "recognize", "live", "voices"):
+                self.beat(force=job["kind"] not in FAST_KINDS)
+                if job["kind"] in ("transcribe", "recognize", "live", "voices", "scan", "signature"):
                     self.download(job, directory)
                 result = self.execute(job, directory)
                 body = {"worker": self.config["worker"], "lease": job["lease"], "result": result}
@@ -218,12 +265,22 @@ def execute(directory):
             if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not 0 < audio.getnframes() <= 30 * 16000:
                 raise ValueError("Invalid live audio")
             result = {"text": recognize(audio.readframes(audio.getnframes()), payload["asr_model"])}
-    elif job["kind"] in ("live", "voices"):
+    elif job["kind"] in ("live", "voices", "scan"):
         from server.local_runner import stream
-        result = stream(directory / "recording.original", payload["asr_model"], payload["prefix"], job["kind"] == "live")
+        result = stream(directory / "recording.original", payload["asr_model"], payload["prefix"],
+            'head' if job['kind'] == 'scan' else job["kind"] == "live", payload.get("known"),
+            payload.get('anchors'), payload.get('shown'))
     elif job["kind"] == "warmup":
         os.environ["SHENGXU_LOCAL_ASR_MODEL"] = payload["asr_model"]
         result = local_models.warmup(directory)
+    elif job["kind"] == "signature":
+        import wave
+        from server import localgate
+        with wave.open(str(directory / "recording.original"), 'rb') as audio:
+            if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000) or not 0 < audio.getnframes() <= 8 * 16000:
+                raise ValueError('Invalid voice audio')
+            result = {'embedding': localgate.audio('speaker-embeddings', localgate.CAMPPLUS,
+                       localgate.wav(audio.readframes(audio.getnframes())), minimum=.7).get('embedding')}
     elif job["kind"] == "summarize":
         os.environ["SHENGXU_LOCAL_SUMMARY_MODEL"] = payload["summary_model"]
         result = local_models.summarize(payload["turns"], payload["final"], payload.get("previous"))
@@ -236,7 +293,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config")
     parser.add_argument("--execute")
+    parser.add_argument("--serve", action="store_true")
     args = parser.parse_args()
+    if args.serve:
+        print("ready", flush=True)
+        for line in sys.stdin:
+            try:
+                execute(Path(json.loads(line)["directory"]))
+                print("done", flush=True)
+            except Exception:
+                print("failed", flush=True)
+        return
     if args.execute:
         try:
             execute(Path(args.execute))
@@ -251,6 +318,7 @@ def main():
         try:
             worker.run()
         finally:
+            worker.stop_fast()
             worker.http.close()
             worker._file_lock.close()
     else:

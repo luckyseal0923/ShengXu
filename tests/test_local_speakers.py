@@ -9,6 +9,14 @@ def result(vector, label=0, seconds=4.):
 
 
 class OnlineSpeakers(unittest.TestCase):
+    def test_tentative_hints_do_not_train_or_allocate_confirmed_speakers(self):
+        tracker = Tracker()
+        self.assertEqual(tracker.hint([1., 0.]), 0)
+        self.assertFalse(tracker.profiles)
+        self.assertIsNone(tracker.confirm([1., 0.], 0., 1.))
+        self.assertEqual(tracker.confirm([1., 0.], 0., 3.), 0)
+        self.assertEqual(tracker.hint([.99, .01]), 0)
+        self.assertEqual(len(tracker.profiles), 1)
     def test_multiple_short_voice_examples_resolve_one_sentence_without_double_counting(self):
         row = {'at': 0., 'end': 4.}
         self.assertEqual(match_span(row, [(0., 1.8, 3), (2.2, 4., 3)]), 3)

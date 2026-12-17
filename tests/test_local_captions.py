@@ -8,6 +8,11 @@ def span(a, b, key=0):
 
 
 class Sentences(unittest.TestCase):
+    def test_new_voice_revises_uncommitted_boundary_without_losing_its_first_word(self):
+        c = Captions()
+        c.append(bytes(3 * 32000), [span(0., 3.)], lambda *_: False)
+        actions = c.append(bytes(32000), [span(2.7, 4., 1)], lambda *_: False)
+        self.assertEqual((actions[0]['end'], actions[1]['at']), (2.7, 2.7))
     def test_transport_boundaries_and_short_pauses_keep_a_growing_sentence(self):
         c = Captions()
         first = c.append(bytes(3 * 32000), [span(.3, 2.9)], lambda *_: False)

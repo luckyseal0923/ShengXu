@@ -68,9 +68,11 @@ function showPartial() {
   const local = capture?.meeting.model_provider === "local" && currentSpeech && !currentSpeech.final;
   let label = "辨識中";
   if (local) {
-    currentSpeech.live_draft = tail ? {speaker:capture.tailSpeaker} : null;
+    currentSpeech.live_draft = tail ? {speaker:capture.tailSpeaker ?? capture.tailHint,
+      tentative:capture.tailSpeaker == null && capture.tailHint != null} : null;
     buildDirectory();
-    if (tail) label = voiceName(voiceKey(currentSpeech.live_draft)) + " · 辨識中";
+    if (tail) label = voiceName(voiceKey(currentSpeech.live_draft)) +
+      (capture.tailSpeaker == null && capture.tailHint != null ? "（暫定）" : "") + " · 辨識中";
   }
   $("partial").hidden = !tail;
   $("partial").textContent = tail ? label + "　" + tail : "";
@@ -79,6 +81,7 @@ function showPartial() {
 function receivePartial(c, data) {
   c.tail = data.text;
   c.tailSpeaker = data.speaker;
+  c.tailHint = data.hint;
   showPartial();
 }
 

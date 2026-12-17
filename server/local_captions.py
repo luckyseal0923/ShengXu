@@ -19,7 +19,7 @@ class Captions:
         b = min(self.position, row['end'] + .04)
         lo, hi = round((a - self.base) * 16000) * 2, round((b - self.base) * 16000) * 2
         return {'at': row['at'], 'end': row['end'], 'speaker': row['speaker'],
-                'pcm': bytes(self.audio[lo:hi]), 'final': final}
+                'hint': row.get('hint'), 'pcm': bytes(self.audio[lo:hi]), 'final': final}
 
     def finish(self):
         if not self.draft:
@@ -43,15 +43,19 @@ class Captions:
                 span['speaker'] is not None and row['speaker'] != span['speaker'] or
                 span['speaker'] is None and different(row['speaker'], span))
             if row and (span['at'] - row['end'] >= PAUSE or switch or span['end'] - row['at'] >= MAX_SECONDS):
+                if switch and row['at'] < span['at'] < row['end']:
+                    row['end'] = span['at']
                 output.append(self.finish())
                 row = None
             if row is None:
                 self.draft = {k: span[k] for k in ('at', 'end', 'speaker')}
+                self.draft['hint'] = span.get('hint')
                 self.draft['at'] = max(self.closed, self.base, self.draft['at'])
             else:
                 row['end'] = max(row['end'], span['end'])
                 if row['speaker'] is None:
                     row['speaker'] = span['speaker']
+                    row['hint'] = span.get('hint')
         if self.draft:
             if self.position - self.draft['end'] >= PAUSE:
                 output.append(self.finish())

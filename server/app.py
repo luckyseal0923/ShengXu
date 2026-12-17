@@ -50,6 +50,7 @@ class WorkerHeartbeat(WorkerIdentity):
     realtime: bool = False
     stream_speakers: bool = False
     sentence_stream: bool = False
+    adaptive_stream: bool = False
     asr_models: list[WorkerASRModel] = Field(default_factory=list, max_length=20)
     diarization_ready: bool = False
     streaming_ready: bool = False
@@ -616,6 +617,19 @@ def transcription_settings(request: Incoming):
     owner = auth(request)
     return {"configured": transcription.configured(), "gemini": gemini.configured(),
             "voice_match":voice_model.configured(), "local": local_models.settings()}
+
+
+@app.post("/api/local-models/warmup")
+def local_model_warmup(request: Incoming,
+                       asr_model: str | None = Query(default=None, min_length=1, max_length=160)):
+    auth(request)
+    ready = local_models.settings(asr_model)
+    if not ready.get("realtime"):
+        raise HTTPException(503, ready["message"])
+    try:
+        return local_models.prewarm(ready.get('asr_model') or local_models.asr_model())
+    except (gemini.Problem, TimeoutError):
+        raise HTTPException(503, "地端模型暖機未完成，請確認工作站或稍後重試。") from None
 
 
 @app.get("/api/meetings/{meeting}/transcription")

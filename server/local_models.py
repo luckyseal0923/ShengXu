@@ -16,6 +16,8 @@ _guard = threading.Lock()
 _active = set()
 _cancelled = set()
 _processes = {}
+_warm_ready_at = {}
+_prewarming = {}
 
 
 class Problem(gemini.Problem):
@@ -59,6 +61,7 @@ def settings(selected=None):
             "asr_models": choices, "diarization_ready": diarization, "streaming_ready": streaming_ready,
             "realtime": streaming, "stream_speakers": streaming,
             "sentence_stream": streaming,
+            "adaptive_stream": streaming,
             "asr_model": selected, "summary_model": summary_model(),
             "message": "LocalGate 地端模型已就緒。" if streaming else
                        "地端文字模型已就緒，請更新 LocalGate 並確認即時講者模型權限。" if ready else
@@ -178,7 +181,7 @@ def live_chunk(d, pcm, *, speakers=False, cancelled=None):
         return _traditional([{"text": recognize(pcm, asr_model(d))}])[0]["text"]
 
 
-def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True):
+def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True, known=None, anchors=None, shown=None):
     """One bounded window: text and voice evidence, using LocalGate only."""
     if (not pcm or len(pcm) % 2 or len(pcm) > 8 * 32000
             or not 0 <= prefix < len(pcm) / 32000):
@@ -189,23 +192,60 @@ def live_speakers(d, pcm, *, prefix=0., cancelled=None, recognition=True):
         audio = Path(temp) / "audio.wav"
         audio.write_bytes(localgate.wav(pcm))
         if worker_queue.enabled():
-            result = worker_queue.dispatch(d, "live" if recognition else "voices", {"asr_model": asr_model(d), "prefix": prefix},
+            result = worker_queue.dispatch(d, "scan" if recognition == 'head' else "live" if recognition else "voices",
+                                           {"asr_model": asr_model(d), "prefix": prefix, "known": known or [],
+                                            "anchors": anchors or [], "shown": shown},
                                            audio=audio, priority=0, cancelled=cancelled)
         else:
             from server.local_runner import stream
-            result = stream(audio, asr_model(d), prefix, recognition)
+            result = stream(audio, asr_model(d), prefix, recognition, known, anchors, shown)
         result["turns"] = _traditional(result["turns"])
         return result
 
 
-def warmup(d, *, cancelled=None):
+def warmup(d, *, cancelled=None, model=None):
+    model = asr_model(d) if model is None else model
     if worker_queue.enabled():
-        return worker_queue.dispatch(d, "warmup", {"asr_model": asr_model(d)}, priority=-10, cancelled=cancelled)
+        return worker_queue.dispatch(d, "warmup", {"asr_model": model}, priority=-10, cancelled=cancelled)
     from concurrent.futures import ThreadPoolExecutor
     def warm(model):
         return localgate.call("POST", "/v1/audio/warmup", params={"model": model}, timeout=35)
     with ThreadPoolExecutor(max_workers=3) as pool:
-        return {"ready": all(row.get("ready") for row in pool.map(warm, [asr_model(d), localgate.PYANNOTE, localgate.CAMPPLUS]))}
+        return {"ready": all(row.get("ready") for row in pool.map(warm, [model, localgate.PYANNOTE, localgate.CAMPPLUS]))}
+
+
+def prewarm(model=None):
+    """Deduplicated model-only warmup; it contains no meeting or audio data."""
+    model = asr_model() if model is None else model
+    with _guard:
+        if model in _warm_ready_at and time.monotonic() - _warm_ready_at[model] < 90:
+            return {"ready": True}
+        if model not in _prewarming:
+            _prewarming[model] = _pool.submit(warmup, None, model=model)
+        pending = _prewarming[model]
+    try:
+        result = pending.result(timeout=60)
+        if result != {"ready": True}:
+            raise Problem("模型暖機未完成，請稍後重試。")
+        with _guard:
+            _warm_ready_at[model] = time.monotonic()
+        return result
+    finally:
+        with _guard:
+            if pending.done() and _prewarming.get(model) is pending:
+                del _prewarming[model]
+
+
+def signature(d, pcm, *, cancelled=None):
+    """Confirm one completed, single-speaker utterance, at most eight seconds."""
+    pcm = pcm[:8 * 32000]
+    if worker_queue.enabled():
+        with tempfile.TemporaryDirectory(dir=d, prefix=".local-voice-") as temp:
+            path = Path(temp) / 'audio.wav'
+            path.write_bytes(localgate.wav(pcm))
+            return worker_queue.dispatch(d, 'signature', {}, audio=path, priority=1,
+                                         cancelled=cancelled)['embedding']
+    return localgate.audio('speaker-embeddings', localgate.CAMPPLUS, localgate.wav(pcm), minimum=.7).get('embedding')
 
 
 def transcribe(d):
