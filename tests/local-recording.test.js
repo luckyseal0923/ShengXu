@@ -9,6 +9,7 @@ function setup() {
     localModelSettings:{configured:true,summary:true,realtime:true,message:"Mac 已連線"},controls(){}};
   $("liveLocal").checked=true;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/local-models.js"),"utf8"),ctx);
   vm.runInContext(source.slice(source.indexOf("function localRecording()"),source.indexOf("function resetSpeech()")),ctx);
   return {ctx,$};
 }

@@ -14,6 +14,22 @@ from server.local_runner import clip_ranges, recognize
 
 
 class LocalModels(unittest.TestCase):
+    def test_saved_asr_applies_to_direct_chunks_warmup_and_full_transcription(self):
+        selected = "MediaTek-Research/Breeze-ASR-25"
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SHENGXU_LOCAL_TRANSPORT="direct"):
+            directory = Path(tmp)
+            (directory/"meeting.json").write_text(json.dumps({"asr_model":selected}))
+            self.assertEqual(local_models.asr_model(directory),selected)
+            with patch("server.local_runner.recognize",return_value="測試") as recognize:
+                self.assertEqual(local_models.live_chunk(directory,bytes(32000)),"測試")
+                self.assertEqual(recognize.call_args.args[1],selected)
+            with patch.object(localgate,"call",return_value={"ready":True}) as call:
+                self.assertTrue(local_models.warmup(directory)["ready"])
+                self.assertIn(selected,{c.kwargs["params"]["model"] for c in call.call_args_list})
+            with patch.object(local_models,"_run",return_value=b'[]') as run:
+                self.assertEqual(local_models._infer(directory,directory/"audio.wav"),[])
+                self.assertEqual(run.call_args.args[1][-1],selected)
+
     def test_readiness_requires_asr_and_diarization_grants(self):
         with patch.object(localgate, "catalog") as models:
             models.return_value = {local_models.asr_model(): {}, local_models.summary_model(): {}}

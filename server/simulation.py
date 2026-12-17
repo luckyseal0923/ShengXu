@@ -21,6 +21,7 @@ class Options(BaseModel):
     summarize: bool = False
     voice_match: bool = False
     plan: marks.Plan | None = None
+    asr_model: str | None = Field(default=None, min_length=1, max_length=160)
 
 
 class Progress(BaseModel):
@@ -35,7 +36,7 @@ def prepare(source, original, d, options):
     if local != (options.mode in ("local", "local_stream")):
         raise HTTPException(422, "模型與模擬方式不符，請重新選擇。")
     if local:
-        settings = local_models.settings()
+        settings = local_models.settings(options.asr_model)
         if not settings["configured"]:
             raise HTTPException(503, settings["message"])
         if options.mode == "local_stream" and settings.get("realtime") is False:
@@ -63,6 +64,8 @@ def prepare(source, original, d, options):
                "created_at": time.time(), "mime": original["mime"], "size": (source/"recording.original").stat().st_size,
                "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match and not local,
                "auto_minutes": options.summarize, "position": 0, "checkpoint": 0}
+    if local:
+        meeting["asr_model"] = options.asr_model if options.asr_model is not None else local_models.asr_model()
     d.mkdir()
     try:
         # Immutable recording, same data volume. Never create another Drive upload.

@@ -43,6 +43,8 @@ function updateSimControls() {
   const saved = simSource();
   const canReplay = !!reusable(saved);
   const local = localSimulation();
+  const ready = localAsrState("simAsr");
+  updateAsrSelect("simAsr",local,blocked);
   const worker = localModelSettings.transport === "worker";
   $("simCloud").disabled = $("simLocal").disabled = blocked;
   $("simReloadModels").disabled = blocked;
@@ -51,11 +53,11 @@ function updateSimControls() {
   $("simGemini").disabled = blocked || !(local ? localModelSettings.summary : minutesReady);
   $("simReplay").disabled = blocked || !canReplay;
   $("simStream").disabled = blocked || !speechReady;
-  const valid = local ? localModelSettings.configured && localModelSettings.realtime!==false && !!(simPicked || saved) :
+  const valid = local ? ready.configured && ready.realtime!==false && !!(simPicked || saved) :
     $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
   $("simBegin").disabled = blocked || !valid;
   $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
-  $("simModelStatus").textContent = local ? (localModelSettings.message || "正在讀取地端模型狀態…") +
+  $("simModelStatus").textContent = local ? (ready.message || "正在讀取地端模型狀態…") +
     " 播放時同步顯示文字與講者，同一講者沿用編號，結束後校正全稿。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
@@ -99,6 +101,7 @@ $("simSource").onchange = e=>chooseSaved(e.target.value);
 $("simPick").onclick = ()=>$("simFile").click();
 $("simStream").onchange = $("simReplay").onchange = updateSimControls;
 $("simCloud").onchange = $("simLocal").onchange = modelChoiceChanged;
+$("simAsr").onchange = updateSimControls;
 $("simReloadModels").onclick = () => { if (!busy() && signedIn) void speechSettings(); };
 $("simFile").onchange = () => {
   const file = $("simFile").files[0];
@@ -430,7 +433,8 @@ $("simBegin").onclick = async () => {
     run.source = file ? await importPractice(run,file) : saved.id;
     simCheck(run);
     simMessage("正在建立獨立的模擬紀錄…");
-    const result = await simPost(simPath(run.source),{mode,provider,summarize,plan,voice_match:match},run.abort.signal);
+    const result = await simPost(simPath(run.source),{mode,provider,summarize,plan,voice_match:match,
+      asr_model:provider === "local" ? selectedLocalAsr("simAsr") : undefined},run.abort.signal);
     simCheck(run);
     resetPrePlan();
     run.meeting = result.meeting;

@@ -34,6 +34,14 @@ class WorkerIdentity(BaseModel):
     worker: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class WorkerASRModel(BaseModel):
+    id: str = Field(min_length=1, max_length=160)
+    label: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=500)
+    use_cases: list[str] = Field(default_factory=list, max_length=10)
+    output_note: str = Field(default="", max_length=500)
+
+
 class WorkerHeartbeat(WorkerIdentity):
     asr_ready: bool
     summary_ready: bool
@@ -42,6 +50,9 @@ class WorkerHeartbeat(WorkerIdentity):
     realtime: bool = False
     stream_speakers: bool = False
     sentence_stream: bool = False
+    asr_models: list[WorkerASRModel] = Field(default_factory=list, max_length=20)
+    diarization_ready: bool = False
+    streaming_ready: bool = False
     job: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     lease: str = Field(default="", max_length=100)
 
@@ -380,13 +391,14 @@ def terms():
 
 @app.post("/api/meetings")
 def create(request: Incoming, transcribe: bool = False, summarize: bool = False, stream: bool = False,
-           plan: marks.Plan | None = None, match: bool = False, provider: Literal["cloud", "local"] = "cloud"):
+           plan: marks.Plan | None = None, match: bool = False, provider: Literal["cloud", "local"] = "cloud",
+           asr_model: str | None = Query(default=None, min_length=1, max_length=160)):
     owner = auth(request)
     if summarize and not transcribe:
         raise HTTPException(400, "自動摘要需要同時啟用轉錄。")
     local = provider == "local"
     if local and transcribe:
-        settings = local_models.settings()
+        settings = local_models.settings(asr_model)
         if not settings["configured"]:
             raise HTTPException(503, settings["message"])
         if stream and settings.get("realtime") is False:
@@ -405,6 +417,8 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
          "auto_minutes": summarize, "stream": transcribe and stream, "model_provider": provider,
          "voice_match": not local and match and transcribe and stream}
+    if local:
+        m["asr_model"] = asr_model if asr_model is not None else local_models.asr_model()
     label = recording_names.request_label(request)
     if label:
         m["drive_label"] = label
@@ -610,6 +624,8 @@ def transcript(meeting: str, request: Incoming):
     d = folder(meeting, owner)
     data = transcription.status(d)
     data["model_provider"] = local_models.provider(d)
+    if data["model_provider"] == "local":
+        data["asr_model"] = local_models.asr_model(d)
     data["marks"] = marks.read(d)
     data.update(speakers.project(data, data["marks"]))
     data.update(speaker_names.resolve(speaker_names.read(d),data,data["marks"]))
@@ -722,7 +738,7 @@ def start_transcription(meeting: str, request: Incoming, summarize: bool = False
     if local and read(d).get("mode") == "local":
         raise HTTPException(409, "地端模擬使用獨立準備的逐字稿，請重新建立模擬來重試。")
     if local:
-        settings = local_models.settings()
+        settings = local_models.settings(local_models.asr_model(d))
         if not settings["configured"] or (summarize and not settings["summary"]):
             raise HTTPException(503, "地端轉錄或摘要模型尚未就緒。")
     if not local and summarize and not gemini.configured():
@@ -829,7 +845,7 @@ async def stream_audio(meeting: str, ws: WebSocket):
             return
         d = folder(meeting, identity[0])
         local = local_models.provider(d) == "local"
-        ready = await asyncio.to_thread(local_models.settings) if local else {"configured": transcription.configured()}
+        ready = await asyncio.to_thread(local_models.settings, local_models.asr_model(d)) if local else {"configured": transcription.configured()}
         if not ready["configured"]:
             await ws.close(code=1008)
             return

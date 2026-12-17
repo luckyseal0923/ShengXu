@@ -9,6 +9,7 @@ function setup() {
     localModelSettings:{configured:true,summary:true,summary_model:"qwen3:14b",message:"已就緒"},
     updateSoundOption(){}};
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,"../web/local-models.js"),"utf8"),ctx);
   vm.runInContext(src.slice(0,src.indexOf("function resetSimClock")),ctx);
   vm.runInContext('simSources=[{id:"one",state:"complete",filename:"demo.wav",speech:{status:"complete",has_text:true}}]',ctx);
   $("simSource").value="one";
