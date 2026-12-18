@@ -225,8 +225,8 @@ $("uploadFile").onclick = async () => {
     try {
       if (plan) await putPlan(key,plan,0);
       resetPrePlan();
-      fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
-    } catch { fileMessage("音檔已上傳，會議資料未儲存。請從錄音清單開啟該場錄音補填。","error"); }
+      fileMessage("上傳完成，已加入歷史錄音清單。可在清單查看備份狀態。", "success");
+    } catch { fileMessage("音檔已上傳，會議資料未儲存。請從歷史錄音清單開啟該場錄音補填。","error"); }
     try { await refresh(); }
     catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
   } catch (error) {
@@ -387,7 +387,7 @@ async function enter(session) {
   const settings = speechSettings();
   try { await drain(); } catch { message("暫存片段讀取失敗，請確認瀏覽器允許網站儲存資料。"); }
   await settings;
-  if (signedIn) await refresh().catch(e => message("無法讀取錄音清單：" + e.message));
+  if (signedIn) await refresh().catch(e => message("無法讀取歷史錄音清單：" + e.message));
 }
 
 async function restore() {

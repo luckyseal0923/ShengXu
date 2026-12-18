@@ -72,7 +72,7 @@ function updateSimControls() {
       local ? "邊播放邊以地端模型辨識文字與講者；同一講者沿用編號，會後再核對整場。" :
       canReplay ? "可直接重播，原始逐字稿和標記不會更動。" :
       saved?.speech?.status === "working" ? "整場轉錄中，完成後將自動選擇省額度重播。" :
-      saved?.speech?.status === "failed" ? "整場轉錄失敗，可從錄音清單重試整場轉錄。" :
+      saved?.speech?.status === "failed" ? "整場轉錄失敗，可從歷史錄音清單重試整場轉錄。" :
       "尚無完整逐字稿。首次可用真實串流，完成整場轉錄後就能省額度重播。";
   }
 }
@@ -353,7 +353,7 @@ async function finishRun(action) {
     if (m.state === "complete" || reusable(simSource())) $("simReplay").checked = true;
     else $("simStream").checked = true;
     updateSimControls();
-    if (!simSource()) return simMessage("模擬結果已儲存。請重新整理錄音清單。");
+    if (!simSource()) return simMessage("模擬結果已儲存。請重新整理歷史錄音清單。");
     simMessage(m.state==="stopped" ? "已保留目前的模擬進度與標記，沒有送出整場核對。" :
       m.model_provider === "local" ? "播放結束，正在地端核對完整音檔、文字與講者。暫稿及這次標記已保存。" :
       wasReplay ? "已完成省額度重播。這次沒有呼叫 Deepgram。" :

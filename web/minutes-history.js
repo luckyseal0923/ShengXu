@@ -103,9 +103,9 @@ function renderMinutes(result, meeting) {
   if (saving) return minutesProgress("處理中","錄音已結束，正在儲存並合併錄音。");
   if (!final) {
     const status = currentSpeech?.status;
-    if (status==="failed") return minutesProgress("處理失敗",(currentSpeech.message || "轉錄失敗。")+" 請至錄音清單重試轉錄。");
+    if (status==="failed") return minutesProgress("處理失敗",(currentSpeech.message || "轉錄失敗。")+" 請至歷史錄音清單重試轉錄。");
     if (status==="working") return minutesProgress("轉錄中","正在核對整場逐字稿與講者，完成後會自動更新。");
-    return minutesProgress("待轉錄","錄音已結束，整場轉錄尚未完成。可至錄音清單查看進度或啟動轉錄。");
+    return minutesProgress("待轉錄","錄音已結束，整場轉錄尚未完成。可至歷史錄音清單查看進度或啟動轉錄。");
   }
   if (!currentSpeech.turns.length) return minutesProgress("無可用文字","轉錄完成，未辨識到語音，無法產生會議紀錄。");
   if (pending || working) scheduleMinutesSync(pending ? 350 : 5500);
