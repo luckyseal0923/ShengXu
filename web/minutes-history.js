@@ -14,7 +14,8 @@ function clearMinutes() {
   detailedMinutes = false;
   $("historyDialog").close();
   $("historyContent").replaceChildren();
-  $("minutesChanges").open = $("minutesHistory").open = false;
+  $("minutesChanges").open = false;
+  $("minutesHistory").open = matchMedia("(min-width:1080px)").matches;
   $("historyList").replaceChildren();
   $("changesBody").replaceChildren();
   $("revisionReason").value = $("revisionReason").defaultValue = "";
@@ -315,7 +316,12 @@ function renderHistory(versions) {
   for (const meta of [...versions].reverse()) {
     const row = element("article","","history-row");
     const desc = element("div","");
-    desc.append(element("strong",versionInfo(meta)),element("p",meta.reason));
+    desc.append(element("strong",versionTitle(meta)),
+      element("p",minutesDate(meta.created)+" · "+meta.author,"history-meta"));
+    if (meta.approvedAt) {
+      desc.append(element("p",minutesDate(meta.approvedAt)+" · "+meta.approvedBy+" 定稿","history-meta"));
+    }
+    desc.append(element("p",meta.reason));
     const controls = element("div","","history-tools");
     controls.append(smallButton("檢視",()=>openHistory(meta.number,"view")));
     if (meta.number>1) controls.append(smallButton("與前版比較",()=>openHistory(meta.number,"compare")));

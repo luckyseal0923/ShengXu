@@ -257,6 +257,20 @@ footer a {font-size:14px;color:#376157}
 #notesPanel[data-stage="待更新"] #minutesStage,#notesPanel[data-stage="待更新"] #notesState {background:#fff4d9;color:#815011}
 #notesPanel[data-stage="處理失敗"] #minutesStage,#notesPanel[data-stage="處理失敗"] #notesState {background:#fff0ea;color:#923a20}
 #notesPanel :is(#notesState,#minutesChanges,#minutesHistory) {border-radius:12px;background:#f2f7f4;padding:12px 15px;margin:12px 0;line-height:1.65}
+#minutesMain,.history-row > div {min-width:0}
+#minutesHistory > .hint {font-size:13px;margin:10px 0 0}
+#minutesHistory .history-meta {font-size:13px;color:#496860;line-height:1.6}
+@media(min-width:1080px) {
+  #notesPanel:has(> #minutesHistory:not([hidden])) {
+    display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,25vw,380px);gap:18px;align-items:start
+  }
+  #notesPanel > #minutesHistory {
+    position:sticky;top:12px;margin:0;border:1px solid #dce9e2;
+    max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto
+  }
+  #minutesHistory .history-row {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-bottom:4px}
+  #minutesHistory .history-tools button {flex:1 0 auto;padding-inline:9px}
+}
 #notesPanel summary,#historyDialog summary {cursor:pointer;font-weight:650;color:#1c5e50}
 #revisionControls {max-width:72ch;margin:14px 0}
 #revisionControls label {display:block;font-weight:650}
