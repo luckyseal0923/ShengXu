@@ -1154,13 +1154,14 @@ let detailedMinutes = false;
 function summaryAvailable() {
   return currentSpeech?.model_provider === "local" ? localModelSettings.summary : minutesReady;
 }
-function renderMinutesBody(notes, ready) {
+function renderMinutesBody(notes, ready, revision=null) {
   const full = ready && detailedMinutes;
+  const turns = revision ? revision.source?.turns : currentSpeech.turns;
   const edition = full ? "詳細版" : "摘要版";
   $("minutesFormat").hidden = !ready;
   $("minutesBrief").setAttribute("aria-pressed", String(!full));
   $("minutesFull").setAttribute("aria-pressed", String(full));
-  $("minutesHint").textContent = full
+  $("minutesHint").textContent = revision && !turns ? "此版本僅保留紀錄及引用段落編號。" : full
     ? "包含討論脈絡與理由，可展開原文核對。下載檔保留時間，不附原文。"
     : "快速掌握決議、待辦和待確認事項。選詳細版可看討論過程。";
   $("downloadNotes").textContent = "下載" + edition + " TXT";
@@ -1198,7 +1199,7 @@ function renderMinutesBody(notes, ready) {
         li.append(task);
       }
       const times = [];
-      const evidence = full ? document.createElement("details") : null;
+      const evidence = full && !revision ? document.createElement("details") : null;
       if (evidence) {
         evidence.className = "evidence";
         const label = document.createElement("summary");
@@ -1206,13 +1207,21 @@ function renderMinutesBody(notes, ready) {
         evidence.append(label);
       }
       for (const ref of item.refs) {
-        const turn = currentSpeech.turns[ref - 1];
-        if (!turn) continue;
+        const turn = turns?.[ref - 1];
+        if (!turn) {
+          if (revision) {
+            const label = "第 "+ref+" 段";
+            times.push(label);
+            li.append("　"+label);
+          }
+          continue;
+        }
         const time = displayClock(turn.at);
         times.push(time);
+        const original = revision?.source?.voices?.[ref-1]?.map(part=>part.text).join("") || turn.text;
         if (evidence) {
           const quote = document.createElement("p");
-          quote.textContent = time + "　" + turn.text;
+          quote.textContent = time + "　" + original;
           evidence.append(quote);
         }
         const jump = document.createElement("button");
@@ -1220,6 +1229,17 @@ function renderMinutesBody(notes, ready) {
         jump.className = "small source-time";
         jump.textContent = time;
         jump.setAttribute("aria-label", "核對 " + time + " 的原始發言");
+        if (revision) {
+          const quote = element("span",time+"　"+original,"archived-quote");
+          quote.hidden = true;
+          jump.setAttribute("aria-expanded","false");
+          jump.onclick = () => {
+            quote.hidden = !quote.hidden;
+            jump.setAttribute("aria-expanded",String(!quote.hidden));
+          };
+          li.append(jump,quote);
+          continue;
+        }
         jump.onclick = () => {
           const target = $("turn-" + ref);
           if (!target) return;
@@ -1239,7 +1259,8 @@ function renderMinutesBody(notes, ready) {
   section("待辦事項", notes.actions, "尚未確認有待辦事項。");
   section("下次追蹤", notes.followups || []);
   section("待確認事項", notes.questions);
-  if (ready) lines.splice(1,0,$("minutesVersion").textContent,
+  if (revision) lines.splice(1,0,versionInfo(revision.meta),"修訂原因　"+revision.meta.reason);
+  else if (ready) lines.splice(1,0,$("minutesVersion").textContent,
     $("minutesStage").textContent + " · " + (currentSpeech.minutes.history?.at(-1)?.reason || ""));
   notesDownload = lines.join("\n");
   $("downloadNotes").hidden = !ready;
@@ -1248,12 +1269,12 @@ function renderMinutesBody(notes, ready) {
 function chooseMinutesFormat(full) {
   if (!currentSpeech?.final || !currentSpeech.minutes?.notes || $("minutesFormat").hidden) return;
   detailedMinutes = full;
-  renderMinutesBody(currentSpeech.minutes.notes, true);
+  renderMinutesBody(viewedRevision?.notes || currentSpeech.minutes.notes, true, viewedRevision);
 }
 $("minutesBrief").onclick = () => chooseMinutesFormat(false);
 $("minutesFull").onclick = () => chooseMinutesFormat(true);
 
 $("downloadNotes").onclick = () => {
   if (!notesDownload || !signedIn || !currentSpeech?.final) return;
-  downloadMinutesText(notesDownload,currentSpeech.minutes.history.at(-1),detailedMinutes ? "詳細版" : "摘要版");
+  downloadMinutesText(notesDownload,viewedRevision?.meta || currentSpeech.minutes.history.at(-1),detailedMinutes ? "詳細版" : "摘要版");
 };

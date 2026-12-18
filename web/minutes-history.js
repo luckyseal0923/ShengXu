@@ -1,6 +1,8 @@
 "use strict";
 
 let savingMeeting = "", minutesTimer, minutesRequest = 0, historyRequest = 0;
+// A selected snapshot is read-only. Never replace the active transcript or its edit token.
+let viewedRevision = null;
 const minutesPath = id => "/api/meetings/" + id + "/minutes";
 const minutesDate = time => time ? new Date(time*1000).toLocaleString("zh-TW") : "時間未記錄";
 const versionTitle = meta => "第 " + meta.number + " 版 · " + (meta.approvedAt ? "已定稿" : "未定稿");
@@ -16,6 +18,11 @@ function clearMinutes() {
   clearTimeout(minutesTimer);
   minutesRequest++;
   historyRequest++;
+  viewedRevision = null;
+  $("historyStatus").textContent = "";
+  $("versionSource").open = false;
+  $("versionSourceText").textContent = "";
+  $("latestMinutes").hidden = $("versionSource").hidden = true;
   detailedMinutes = false;
   $("historyDialog").close();
   $("historyContent").replaceChildren();
@@ -77,6 +84,10 @@ function renderMinutes(result, meeting) {
   const notes = (final || preview) && result?.notes;
   const working = result?.status==="working", failed = result?.status==="failed";
   const meta = final && result?.history?.at(-1);
+  if (!meta || !notes || !result.history.some(v=>v.number===viewedRevision?.meta.number)) viewedRevision = null;
+  const historical = viewedRevision && viewedRevision.meta.number !== meta.number;
+  $("latestMinutes").hidden = !historical;
+  $("versionSource").hidden = !viewedRevision;
   const pending = final && !!currentSpeech.turns.length && !!result && inputsChanged(result);
   const stale = !!meta && (pending || result.stale);
   $("notesPanel").hidden = preview && !notes;
@@ -109,6 +120,15 @@ function renderMinutes(result, meeting) {
   }
   if (!currentSpeech.turns.length) return minutesProgress("無可用文字","轉錄完成，未辨識到語音，無法產生會議紀錄。");
   if (pending || working) scheduleMinutesSync(pending ? 350 : 5500);
+  if (historical) {
+    const selected = viewedRevision.meta;
+    $("minutesVersion").textContent = versionInfo(selected);
+    $("notesProvider").textContent = selected.model || (selected.provider==="local" ? "地端 Ollama" : "歷史版本");
+    minutesProgress("歷史版本","此版僅供查閱。請回到最新版再進行修訂或定稿。");
+    renderHistory(result.history);
+    renderSelectedMinutes();
+    return;
+  }
   const available = summaryAvailable();
   const canMake = available && !working && !pending && (!notes || stale || failed);
   $("makeNotes").hidden = !canMake;
@@ -139,8 +159,40 @@ function renderMinutes(result, meeting) {
     input.dataset.base = String(meta?.number);
   }
   if (meta) renderHistory(result.history);
-  renderMinutesBody(notes,true);
+  if (viewedRevision) {
+    viewedRevision.meta = meta;
+    renderSelectedMinutes();
+  } else {
+    renderMinutesBody(notes,true);
+  }
 }
+
+function renderSelectedMinutes() {
+  const {meta, source, notes} = viewedRevision;
+  $("notesTitle").textContent = "會議紀錄 · 第 "+meta.number+" 版";
+  const plan = source?.plan;
+  $("notesMeeting").textContent = [meta.topic || plan?.topic, plan?.attendees ? "出席 "+plan.attendees+" 人" : "",
+    source ? "" : "此版未保存當時的逐字稿，請以原始錄音核對。"].filter(Boolean).join(" · ");
+  $("versionSource").hidden = !source;
+  renderMinutesBody(notes,true,viewedRevision);
+}
+
+function selectRevision(entry) {
+  historyRequest++;
+  viewedRevision = entry;
+  $("historyStatus").textContent = "";
+  $("versionSource").open = false;
+  $("versionSourceText").textContent = "";
+  versionToggle.setAttribute("aria-expanded","false");
+  renderMinutes(currentSpeech.minutes);
+  $("notesTitle").focus({preventScroll:true});
+  $("notesPanel").scrollIntoView({block:"start"});
+}
+$("latestMinutes").onclick=()=>selectRevision(null);
+$("versionSource").ontoggle=()=>{
+  if ($("versionSource").open && viewedRevision?.source)
+    $("versionSourceText").textContent=archivedSource(viewedRevision.source);
+};
 
 function renderChanges(container, changes) {
   container.replaceChildren();
@@ -159,7 +211,8 @@ async function submitMinutes(approve) {
   const id = speechId, generation = epoch;
   const valid = () => speechId===id && generation===epoch && signedIn;
   const result = currentSpeech?.minutes, meta = result?.history?.at(-1);
-  if (!valid() || !currentSpeech?.final || $(approve?"approveMinutes":"makeNotes").hidden) return;
+  if (!valid() || !currentSpeech?.final || (viewedRevision && viewedRevision.meta.number!==meta?.number) ||
+      $(approve?"approveMinutes":"makeNotes").hidden) return;
   const msg = text => { if (valid()) $("notesState").textContent=text; };
   if (inlinePending.size || inlineDraft || editTag || voiceMode || voiceBusy ||
       [...pendingMarks.values()].some(m=>m.id===id) ||
@@ -180,6 +233,9 @@ async function submitMinutes(approve) {
       (local ? "由地端 Ollama 整理逐字稿、會議資料與標記。開始產生會議紀錄？" :
       "確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。");
   if (!confirm(notice)) return;
+  historyRequest++;
+  $("historyStatus").textContent="";
+  const submittedRevision = viewedRevision;
   $("approveMinutes").disabled = $("makeNotes").disabled = true;
   try {
     const body = approve ? {token:result.token,number:meta.number} : {token:result.token,reason:meta?reason:""};
@@ -187,6 +243,11 @@ async function submitMinutes(approve) {
       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
     })).json();
     if (!valid()) return;
+    if (!approve && submittedRevision && viewedRevision===submittedRevision) {
+      viewedRevision=null;
+      $("versionSource").open=false;
+      $("versionSourceText").textContent="";
+    }
     currentSpeech.minutes=latest;
     renderMinutes(latest);
     $("notesPanel").scrollIntoView({block:"start"});
@@ -287,30 +348,21 @@ async function openHistory(number,action) {
   const seq = ++historyRequest, id = speechId, generation = epoch;
   const valid = () => seq===historyRequest && id===speechId && generation===epoch && signedIn;
   const load = async n => (await api(minutesPath(id)+"/versions/"+n)).json();
-  const dialog = $("historyDialog"), content = $("historyContent");
+  $("historyStatus").textContent = "正在讀取第 "+number+" 版…";
   try {
     const [entry,previous] = await Promise.all([load(number),action==="compare" ? load(number-1) : null]);
     if (!valid()) return;
+    $("historyStatus").textContent = "";
+    if (action==="view") return selectRevision(entry);
     if (action==="download") return downloadMinutesText(archivedText(entry),entry.meta,"詳細版");
-    $("historyHeading").textContent = previous ? "比較第 "+(number-1)+" 版與第 "+number+" 版" : versionTitle(entry.meta);
-    content.replaceChildren();
-    if (previous) {
-      content.append(element("p","修訂原因　"+entry.meta.reason));
-      compareHistory(content,previous,entry);
-    } else {
-      content.append(element("div",archivedText(entry),"history-text"));
-      const source = element("details","");
-      source.append(element("summary","當時的逐字稿與會議資料"));
-      source.ontoggle=()=>{
-        if (source.open && source.childElementCount===1)
-          source.append(element("div",archivedSource(entry.source),"history-text"));
-      };
-      content.append(source);
-    }
+    const dialog = $("historyDialog"), content = $("historyContent");
+    $("historyHeading").textContent="比較第 "+(number-1)+" 版與第 "+number+" 版";
+    content.replaceChildren(element("p","修訂原因　"+entry.meta.reason));
+    compareHistory(content,previous,entry);
     dialog.showModal();
     dialog.scrollTop=0;
   } catch (err) {
-    if (valid()) $("notesState").textContent="無法讀取歷史版本。"+err.message;
+    if (valid()) $("historyStatus").textContent="無法讀取歷史版本。"+err.message;
   }
 }
 $("closeHistory").onclick=()=>$("historyDialog").close();
@@ -321,17 +373,25 @@ function renderHistory(versions) {
   $("historyTitle").textContent="修訂歷程 · "+versions.length+" 版";
   const list = $("historyList");
   list.replaceChildren();
+  const latest = versions.at(-1).number;
+  const selected = viewedRevision?.meta.number ?? latest;
   for (const meta of [...versions].reverse()) {
-    const row = element("article","","history-row");
-    const desc = element("div","");
-    desc.append(element("strong",versionTitle(meta)),
-      element("p",minutesDate(meta.created)+" · "+meta.author,"history-meta"));
+    const active = selected===meta.number;
+    const row = element("article","",active ? "history-row selected" : "history-row");
+    const view = ()=>openHistory(meta.number,"view");
+    const desc = element("button","","history-select");
+    desc.type = "button";
+    desc.onclick = view;
+    desc.setAttribute("aria-current",String(active));
+    desc.setAttribute("aria-controls","minutesMain");
+    desc.append(element("strong",versionTitle(meta)+(active ? " · 檢視中" : meta.number===latest ? " · 最新版" : "")),
+      element("span",minutesDate(meta.created)+" · "+meta.author,"history-meta"));
     if (meta.approvedAt) {
-      desc.append(element("p",minutesDate(meta.approvedAt)+" · "+meta.approvedBy+" 定稿","history-meta"));
+      desc.append(element("span",minutesDate(meta.approvedAt)+" · "+meta.approvedBy+" 定稿","history-meta"));
     }
-    desc.append(element("p",meta.reason));
+    desc.append(element("span",meta.reason));
     const controls = element("div","","history-tools");
-    controls.append(smallButton("檢視",()=>openHistory(meta.number,"view")));
+    controls.append(smallButton("檢視",view));
     if (meta.number>1) controls.append(smallButton("與前版比較",()=>openHistory(meta.number,"compare")));
     controls.append(smallButton("下載",()=>openHistory(meta.number,"download")));
     row.append(desc,controls);
