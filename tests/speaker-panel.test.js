@@ -25,7 +25,7 @@ function setup() {
   const run=src=>vm.runInContext(src,ctx);
   run(fs.readFileSync(path.join(__dirname,"../web/speaker-panel.js"),"utf8"));
   run("refreshPersonLabels=()=>{}");
-  return {run,speech,requests,timers};
+  return {run,speech,requests,timers,fields};
 }
 
 test("representative clip prioritizes samples and skips split or pending turns",()=>{
@@ -85,4 +85,43 @@ test("failed Save stays open and allows retry",async()=>{
   await run("api=original;savePeopleButton.onclick()");
   assert.equal(speech.aliases.v0,"主持人");
   assert.equal(run("peopleOpen"),false);
+});
+
+
+test("name keyboard Done consumes Enter and saves without activating other controls",async()=>{
+  const {run,requests}=setup();
+  const input=run('const p=createPerson("v0");people.set("v0",p);p.input');
+  assert.equal(input.enterKeyHint,"done");
+  let prevented=false,stopped=false;
+  input.blur=()=>input.onblur();
+  input.value="陳老師";input.oninput();
+  input.onkeydown({key:"Enter",preventDefault(){prevented=true},stopPropagation(){stopped=true}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(prevented,true);assert.equal(stopped,true);
+  assert.equal(requests.length,1);assert.equal(requests[0].name,"陳老師");
+});
+
+test("IME confirmation Enter does not blur or save an unfinished Chinese name",()=>{
+  const {run,requests}=setup();
+  const input=run('const p=createPerson("v0");people.set("v0",p);p.input');
+  let blurred=0,prevented=0;
+  input.blur=()=>blurred++;
+  const enter={key:"Enter",preventDefault(){prevented++},stopPropagation(){}};
+  input.oncompositionstart();input.value="ㄔ";input.oninput();
+  input.onkeydown({...enter,isComposing:true});
+  input.onkeydown(enter);
+  input.oncompositionend();
+  input.onkeydown({...enter,keyCode:229});
+  assert.equal(blurred,0);assert.equal(prevented,0);assert.equal(requests.length,0);
+});
+
+test("native name form submission is contained and only saves speaker names",async()=>{
+  const {run,requests,fields}=setup();
+  const input=run('const p=createPerson("v0");people.set("v0",p);p.input');
+  input.value="李主任";input.oninput();
+  let prevented=false,stopped=false;
+  fields.speakerNameForm.onsubmit({preventDefault(){prevented=true},stopPropagation(){stopped=true}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(prevented,true);assert.equal(stopped,true);
+  assert.equal(requests.length,1);assert.equal(requests[0].url,"/api/meetings/one/speaker-name");
 });

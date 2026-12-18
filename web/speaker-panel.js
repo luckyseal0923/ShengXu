@@ -166,11 +166,17 @@ function retryPeople() {
 $("retryNames").onclick=retryPeople;
 window.addEventListener("online",retryPeople);
 window.addEventListener("pagehide",()=>{for (const p of people.values()) void savePerson(p);});
+// A phone keyboard's Done/Go action belongs to this form, never the recorder.
+$("speakerNameForm").onsubmit=event=>{
+  event.preventDefault();
+  event.stopPropagation();
+  for (const p of people.values()) void savePerson(p);
+};
 function createPerson(key,role) {
   const card=element("div","","person-card");
   const chip=element("span","","person-code");
   const input=document.createElement("input");
-  Object.assign(input,{maxLength:40,placeholder:"姓名或職稱",autocomplete:"off",type:"text"});
+  Object.assign(input,{maxLength:40,placeholder:"姓名或職稱",autocomplete:"off",type:"text",inputMode:"text",enterKeyHint:"done"});
   const info=element("span","","person-info");
   const listen=smallButton("▶ 回聽",()=>{
     if (p.index!=null) void playTurnAudio(currentSpeech.turns[p.index],p.index);
@@ -190,7 +196,10 @@ function createPerson(key,role) {
   input.oninput=changed;
   input.onblur=()=>void savePerson(p);
   input.onkeydown=e=>{
-    if (e.key==="Enter" && !e.isComposing && !p.composing) input.blur();
+    if (e.key!=="Enter" || e.isComposing || p.composing || e.keyCode===229) return;
+    e.preventDefault();
+    e.stopPropagation();
+    input.blur();
   };
   card.append(chip,input,info,listen);
   peopleList.append(card);

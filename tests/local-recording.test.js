@@ -77,3 +77,57 @@ test('switching ASR models warms the selected model and preserves separate readi
   assert.equal(ctx.localWarmState('liveAsr').ready,true);
   assert.equal(ctx.localWarmState('simAsr').ready,true);
 });
+
+function stopSetup() {
+  const fields={},calls=[];
+  const $=id=>fields[id]??={disabled:false,open:false,events:{},addEventListener(kind,fn){this.events[kind]=fn},
+    hasAttribute(){return this.open},setAttribute(){this.open=true},removeAttribute(){this.open=false},focus(){},
+    showModal(){this.open=true},close(){this.open=false;this.events.close?.()}};
+  const recorder={state:'recording',stop(){calls.push('stop');this.state='inactive'}};
+  const ctx={$,recorder,withRecordingProtection(){calls.push('release')},message(){calls.push('saving')}};
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(source.indexOf('let stopRequest='),source.indexOf('$("retry").onclick=')),ctx);
+  return {$,recorder,calls,ctx};
+}
+test('the end confirmation and cancel leave recording and wake protection active',()=>{
+  const {$,recorder,calls}=stopSetup();
+  $('stop').onclick({preventDefault(){}});
+  assert.equal($('stopRecordingDialog').open,true);assert.equal(recorder.state,'recording');
+  assert.deepEqual(calls,[]);
+  $('keepRecording').onclick();
+  assert.equal($('stopRecordingDialog').open,false);assert.equal(recorder.state,'recording');
+  assert.equal($('stop').disabled,false);assert.deepEqual(calls,[]);
+});
+test('only explicitly confirming recording end stops and releases protection once',()=>{
+  const {$,recorder,calls}=stopSetup();
+  $('stop').onclick({preventDefault(){}});
+  $('confirmStopRecording').onclick({preventDefault(){}});
+  $('confirmStopRecording').onclick({preventDefault(){}});
+  assert.equal(recorder.state,'inactive');assert.equal($('stop').disabled,true);
+  assert.equal($('stopRecordingDialog').open,false);
+  assert.deepEqual(calls,['release','stop','saving']);
+});
+test('an OS stop or a different recording invalidates an open end confirmation',()=>{
+  for (const change of ['inactive','replaced']) {
+    const {$,recorder,calls,ctx}=stopSetup();
+    $('stop').onclick({preventDefault(){}});
+    if (change==='inactive') recorder.state='inactive';else ctx.recorder={state:'recording',stop(){throw Error('new recording')}};
+    $('confirmStopRecording').onclick({preventDefault(){}});
+    assert.deepEqual(calls,[]);assert.equal($('stopRecordingDialog').open,false);
+  }
+});
+test('Escape or cancel cannot leave an actionable recording end request',()=>{
+  const {$,recorder,calls}=stopSetup();
+  $('stop').onclick({preventDefault(){}});
+  $('stopRecordingDialog').events.cancel();$('stopRecordingDialog').close();
+  $('confirmStopRecording').onclick({preventDefault(){}});
+  assert.equal(recorder.state,'recording');assert.deepEqual(calls,[]);
+});
+test('a browser without native dialog methods can cancel without ending recording',()=>{
+  const {$,recorder,calls}=stopSetup();
+  delete $('stopRecordingDialog').showModal;delete $('stopRecordingDialog').close;
+  $('stop').onclick({preventDefault(){}});
+  assert.equal($('stopRecordingDialog').open,true);
+  $('keepRecording').onclick();
+  assert.equal($('stopRecordingDialog').open,false);assert.equal(recorder.state,'recording');assert.deepEqual(calls,[]);
+});

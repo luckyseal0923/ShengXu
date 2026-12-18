@@ -267,6 +267,7 @@ function resetLogin(text = "") {
   soundReady=false;
   clearSimulation();
   resetPrePlan();
+  closeStopRecording();
   withRecordingProtection("stop");
   withRecordingQuality("stop");
   stopStreaming();
@@ -621,6 +622,7 @@ $("start").onclick = async () => {
   };
   current.onerror=e=>message("錄音發生錯誤，請檢查麥克風。"+(e.error?.message||"未知原因"));
   current.onstop=async()=>{
+    closeStopRecording();
     withRecordingProtection("stop");
     withRecordingQuality("stop");
     stopStreaming();
@@ -661,7 +663,38 @@ $("start").onclick = async () => {
   } catch(e){withRecordingProtection("stop");withRecordingQuality("stop");if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
-$("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;withRecordingProtection("stop");recorder.stop();message("正在儲存最後片段…") }};
+let stopRequest=null;
+function closeStopRecording() {
+  stopRequest=null;
+  const dialog=$("stopRecordingDialog");
+  if (!dialog.hasAttribute("open")) return;
+  if (typeof dialog.close==="function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+$("stop").onclick=event=>{
+  event?.preventDefault();
+  const current=recorder;
+  if (!current || current.state==="inactive") return;
+  stopRequest=current;
+  const dialog=$("stopRecordingDialog");
+  if (dialog.hasAttribute("open")) return;
+  // A page dialog leaves PCM delivery and uploads running while the user decides.
+  if (typeof dialog.showModal==="function") dialog.showModal();
+  else {dialog.setAttribute("open","");$("keepRecording").focus();}
+};
+$("keepRecording").onclick=closeStopRecording;
+$("stopRecordingDialog").addEventListener("cancel",()=>{stopRequest=null;});
+$("stopRecordingDialog").addEventListener("close",()=>{stopRequest=null;});
+$("confirmStopRecording").onclick=event=>{
+  event?.preventDefault();
+  const current=stopRequest;
+  closeStopRecording();
+  if (!current || recorder!==current || current.state==="inactive") return;
+  $("stop").disabled=true;
+  withRecordingProtection("stop");
+  current.stop();
+  message("正在儲存最後片段…");
+};
 $("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>message(e.message))};window.addEventListener("online",()=>drain());
 function meetingRow(m) {
   const row = document.createElement("div");

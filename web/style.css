@@ -335,6 +335,14 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 @media (pointer:coarse) {.turn-listen {min-height:44px}}
 
 /* The side rail is outside the scrolling transcript. Its inputs survive new turns. */
+#stopRecordingDialog {width:min(430px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;
+  padding:24px;border:1px solid #c5dcd0;border-radius:18px;color:#203d3a;background:#fff;box-shadow:0 12px 48px #153d3040}
+#stopRecordingDialog:not([open]) {display:none}
+#stopRecordingDialog[open] {display:block;position:fixed;inset:0;margin:auto;z-index:30}
+#stopRecordingDialog::backdrop {background:#123c3559}
+#stopRecordingDialog p {font-size:15px;line-height:1.7;margin:0 0 20px}
+#stopRecordingDialog .row {flex-wrap:wrap}
+#stopRecordingDialog button {min-height:44px}
 #speechPanel {display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
 #transcriptColumn,.voice-stack {min-width:0}
 #speakerRail {position:sticky;top:16px;z-index:3}
@@ -347,6 +355,7 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 .people-help,.name-footer {font-size:13px;color:#49665e;line-height:1.55;padding:8px 14px 12px}
 .name-footer {border-top:1px solid #dce9e2;padding-block:11px}
 #unmappedNames {margin:6px 0 0;color:#8c4719;max-height:12vh;overflow:auto}
+#speakerNameForm {display:flex;flex-direction:column;min-height:0;margin:0}
 #nameFields {display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;
   padding:0 12px 12px;gap:9px;scroll-padding:12px;min-height:0}
 .person-card {display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:7px 8px;
@@ -384,7 +393,7 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
   #batchTools,#voiceEditor,#markStatus {scroll-margin-top:76px}
   #speechPanel:has(#speakerRail.avoid-tags:not([hidden])) #transcriptColumn > .top:first-child .badge {visibility:hidden}
   #speakerRail {position:fixed;top:auto;bottom:max(12px,env(safe-area-inset-bottom));right:12px;width:min(430px,calc(100% - 24px));z-index:10}
-  #speakerRail:not(.in-view) {visibility:hidden}
+  #speakerRail.folded:not(.in-view) {visibility:hidden}
   #speakerRail.folded {width:auto}
   #speakerRail:not(.folded), #speakerRail.folded.avoid-tags {top:max(12px,env(safe-area-inset-top));bottom:auto}
   #speakerNames {max-height:min(62dvh,540px);width:min(100%,430px);margin-left:auto;

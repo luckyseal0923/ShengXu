@@ -182,7 +182,7 @@ test('a hidden page skips analysis and a stale reply after resume does not updat
 test('a quality component exception cannot interrupt real recording start or stop handlers',async()=>{
   const app=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
   const source=app.slice(app.indexOf('function withRecordingQuality('),app.indexOf('$("stop").onclick='));
-  const fields={},calls=[],$=id=>fields[id]??={hidden:false,checked:false};
+  const fields={},calls=[],$=id=>fields[id]??={hidden:false,checked:false,hasAttribute:()=>false};
   const track={stop(){calls.push('microphone stopped')}},stream={getTracks:()=>[track]};
   let current;
   class Recorder {
