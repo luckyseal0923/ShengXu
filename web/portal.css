@@ -37,9 +37,6 @@ body[data-screen="register"] .entry-brand {display:flex;margin:0 0 22px}
 #register .registration {column-gap:20px}
 #register .hint {margin-top:12px;line-height:1.75}
 #register .row button {font-size:15px;min-height:45px}
-#driveNaming {margin:10px 0;overflow-wrap:anywhere}
-#driveLabel {font-size:16px}
-#driveNaming .hint {color:#41655b}
 .portal-link {margin-left:auto;color:#175842;text-decoration:none;font-size:14px; font-weight:650;display:inline-flex;align-items:center;gap:8px;background:white;border:1px solid #c8ded4;padding:10px 16px;border-radius:10px}
 .portal-link:hover {background:#e7f3ed}
 #pendingCount:not(:empty) {font-size:12px;background:#f9e9c8;color:#765119;border-radius:12px;padding:2px 8px}

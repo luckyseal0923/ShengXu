@@ -13,18 +13,33 @@ function setup() {
   vm.runInContext(source.slice(source.indexOf("function localRecording()"),source.indexOf("function resetSpeech()")),ctx);
   return {ctx,$};
 }
-test("local recording works without cloud keys and checks its own optional summary",()=>{
+test("local recording automatically offers a summary when available and allows transcription without it",()=>{
   const {ctx,$}=setup();
   assert.equal(ctx.recordingReady(),true);
   ctx.updateLiveControls(false);
-  assert.equal($("liveSummaryOption").hidden,false);
-  assert.match($("smartSummary").textContent,/文字與暫定講者/);
+  assert.match($("smartSummary").textContent,/會後自動.*摘要/);
+  assert.match($("liveModelDescription").textContent,/Qwen3-ASR.*Pyannote.*CAM\+\+.*Ollama/);
   ctx.localModelSettings.summary=false;
   assert.equal(ctx.recordingReady(),true);
-  $("liveSummary").checked=true;
-  assert.equal(ctx.recordingReady(),false);
-  $("liveLocal").onchange();
-  assert.equal($("liveSummary").checked,false);
+  ctx.updateLiveControls(false);
+  assert.match($("smartSummary").textContent,/尚未就緒.*手動/);
+  assert.equal($("retrySettings").hidden,false);
+  const home=fs.readFileSync(path.join(__dirname,"../web/index.html"),"utf8");
+  assert.doesNotMatch(home,/id="(liveSummary|liveSummaryOption|driveNaming|driveLabel|useTopic|backupExample)"/);
+  assert.doesNotMatch(source,/liveSummary|X-ShengXu-Drive-Label|driveLabel|driveNaming/);
+  assert.match(home,/id="simGemini"/);
+});
+test("local subtitle follows the selected speech and summary models",()=>{
+  const {ctx,$}=setup();
+  Object.assign(ctx.localModelSettings,{summary_model:"qwen3:14b",diarization_ready:true,streaming_ready:true,
+    asr_models:[{id:"model-a",label:"Taiwan Tongues ASR CE"},{id:"model-b",label:"Qwen3-ASR"}]});
+  $("liveAsr").value="model-a";
+  ctx.updateLiveControls(false);
+  assert.match($("liveModelDescription").textContent,/Taiwan Tongues ASR CE.*qwen3:14b/);
+  $("liveAsr").value="model-b";
+  ctx.updateLiveControls(false);
+  assert.match($("liveModelDescription").textContent,/Qwen3-ASR/);
+  assert.doesNotMatch($("liveModelDescription").textContent,/Taiwan Tongues/);
 });
 test("an outdated worker cannot start local live; cloud still requires both services",()=>{
   const {ctx,$}=setup();

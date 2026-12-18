@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-03"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-05"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-06"><link rel="stylesheet" href="/static/portal.css?v=SX-261219-06"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-06"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -152,15 +152,11 @@
   </div>
   <div id="setupColumn">
   <details class="voice-plan" id="prePlan">
-    <summary>會議前資料設定<span class="plan-note">選填，可上傳 PDF、Word 或 PowerPoint。</span></summary>
+    <summary>會前資料與文件上傳<span class="plan-optional">選填</span>
+      <span class="plan-note">填寫主題、議程或上傳文件，有助於 AI 在轉錄後整理會議摘要、決議與待辦事項。</span>
+      <span class="plan-formats">支援 PDF、Word 和 PowerPoint</span>
+    </summary>
     <div id="preFields"></div>
-  </details>
-  <details class="voice-plan" id="driveNaming" hidden>
-    <summary>自訂雲端檔名（選填）</summary>
-    <label>檔名簡稱<input id="driveLabel" maxlength="32" autocomplete="off" placeholder="例如 教學小組例會" aria-describedby="backupExample"></label>
-    <button type="button" id="useTopic" class="small">帶入會議主題</button>
-    <p class="hint" id="backupExample"></p>
-    <p class="hint">採用臺灣的錄音開始或上傳完成時間。留空時省略簡稱。設定檔名不會啟用備份。請勿填入個資。</p>
   </details>
   <div id="soundSetup">
     <strong>本場聲音比對</strong> <span class="badge" id="soundBadge">自動啟用</span>
@@ -176,13 +172,12 @@
         <span><strong>雲端即時逐字稿</strong><small>Deepgram 語音辨識，Gemini 整理摘要。</small></span>
       </label>
       <label><input type="radio" name="liveProvider" id="liveLocal" value="local">
-        <span><strong>地端即時逐字稿</strong><small>新發言先出文字與暫定講者，持續補完整句，結束後校正全稿。</small></span>
+        <span><strong>地端即時逐字稿</strong><small id="liveModelDescription">地端語音辨識，Pyannote 與 CAM++ 區分講者，Ollama 整理摘要。</small></span>
       </label>
     </fieldset>
     <div id="liveAsrField" hidden><label for="liveAsr">地端語音辨識模型</label>
       <select id="liveAsr" aria-describedby="liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
       <p id="liveAsrHint" class="hint"></p></div>
-    <label id="liveSummaryOption" class="remember" hidden><input id="liveSummary" type="checkbox"><span>會後用地端 Ollama 整理摘要</span></label>
     <div class="record-clock"><div id="timer">00:00</div></div>
     <div id="recordingProtection" class="recording-protection" aria-label="錄音防休眠" hidden>
       <div class="protection-heading"><span id="screenWakeStatus" role="status">正在啟用錄音時螢幕常亮…</span><button type="button" class="small" id="checkRecording">重新檢查</button></div>
@@ -505,10 +500,10 @@
   <p id="stopRecordingHint">目前仍持續錄音。確定結束後會儲存原音，並接續會後處理。</p>
   <div class="row"><button type="button" id="keepRecording" autofocus>繼續錄音</button><button type="button" id="confirmStopRecording" class="stop">確定結束</button></div>
 </dialog>
-<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-05</span>
+<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-06</span>
     <nav aria-label="網站資訊">
       <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-03"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-03"></script><script src="/static/speakers.js?v=SX-261219-03"></script><script src="/static/inline.js?v=SX-261219-03"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=SX-261219-03"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/minutes-history.js?v=SX-261219-05"></script><script src="/static/simulation.js?v=SX-261219-01"></script></body></html>
+</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-06"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-03"></script><script src="/static/speakers.js?v=SX-261219-06"></script><script src="/static/inline.js?v=SX-261219-03"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=SX-261219-03"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=SX-261219-06"></script><script src="/static/minutes-history.js?v=SX-261219-05"></script><script src="/static/simulation.js?v=SX-261219-01"></script></body></html>

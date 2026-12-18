@@ -182,7 +182,7 @@ test('a hidden page skips analysis and a stale reply after resume does not updat
 test('a quality component exception cannot interrupt real recording start or stop handlers',async()=>{
   const app=fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
   const source=app.slice(app.indexOf('function withRecordingQuality('),app.indexOf('$("stop").onclick='));
-  const fields={},calls=[],$=id=>fields[id]??={hidden:false,checked:false,hasAttribute:()=>false};
+  const fields={},calls=[],$=id=>fields[id]??={hidden:false,checked:false,scrollIntoView(){},hasAttribute:()=>false};
   const track={stop(){calls.push('microphone stopped')}},stream={getTracks:()=>[track]};
   let current;
   class Recorder {
@@ -196,9 +196,14 @@ test('a quality component exception cannot interrupt real recording start or sto
     confirm:()=>true,controls(){},openAudio:()=>audio,ensureLocalWarm:async()=>true,
     window:{isSecureContext:true,MediaRecorder:Recorder,addEventListener(){},removeEventListener(){}},
     navigator:{mediaDevices:{getUserMedia:async()=>stream}},MediaRecorder:Recorder,
-    meetingNote:{dirty:()=>false},api:async()=>({json:async()=>({id:'one'})}),nameHeader:()=>({}),selectedLocalAsr:()=> 'asr',
-    resetPrePlan(){},resetDriveLabel(){},dbPromise:Promise.resolve(),put:async()=>{},drain:async()=>{},refresh:async()=>{},
-    speechId:'one',stopStreaming(){calls.push('stream stopped')},clock(){},setInterval:()=>1,clearInterval(){},message(){},
+    meetingNote:{dirty:()=>false},localModelSettings:{summary:true},selectedLocalAsr:()=> 'asr',
+    api:async(url,options)=>{
+      assert.match(url,/summarize=true.*provider=local/);
+      assert.equal(options.headers["X-ShengXu-Drive-Label"],undefined);
+      return {json:async()=>({id:'one'})};
+    },
+    resetPrePlan(){},dbPromise:Promise.resolve(),put:async()=>{},drain:async()=>{},refresh:async()=>{},
+    speechId:'one',queueMicrotask,currentSpeech:null,savingMeeting:'',renderMinutes(){},stopStreaming(){calls.push('stream stopped')},clock(){},setInterval:()=>1,clearInterval(){},message(){},
     warnWhileRecording(){},watchSpeech:async()=>{},startStreaming:async()=>{calls.push('stream started')},
     recordingQuality:{start(){calls.push('quality start');throw Error('quality failed')},stop(){throw Error('quality failed')}}});
   vm.runInContext(source,ctx);

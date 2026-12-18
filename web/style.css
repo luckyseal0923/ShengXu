@@ -218,9 +218,6 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 .voice-selects label,.voice-selects input {flex:1;min-width:110px;margin:4px 0}
 .voice-selects select,.voice-selects input,.voice-plan textarea {font-size:16px;max-width:100%}
 .voice-selects select {width:100%;border-radius:9px;border:1px solid #c8ddd5;background:white;color:#234841;padding:9px;margin-top:5px}
-.plan-note {display:inline-block;margin-left:12px;padding:5px 10px;border-radius:8px;
-  color:#a33129;background:#fff1ed;font-size:14px;line-height:1.5;font-weight:650;vertical-align:middle}
-@media(max-width:650px) {.plan-note {display:block;margin:7px 0 0}}
 #preFields,#currentFields {padding:0 0 8px}
 .meeting-basics,.meeting-refs {display:grid;gap:12px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .meeting-basics {grid-template-columns:minmax(120px,22%) minmax(0,1fr)}

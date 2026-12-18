@@ -7,7 +7,7 @@ const src=fs.readFileSync(path.join(__dirname,"../web/app.js"),"utf8");
 function minutesView() {
   const ids={}, jumps=[], files=[], requests=[];
   function el(tag) {
-    return {tag, children:[], append(...items){this.children.push(...items)},
+    return {tag, dataset:{},value:"",close(){},focus(){},children:[], append(...items){this.children.push(...items)},
       setAttribute(k,v){this[k]=v}, replaceChildren(){this.children=[]},
       scrollIntoView(){}, click(){if(tag==="a") files.push(this.download); else return this.onclick()}};
   }
@@ -15,13 +15,17 @@ function minutesView() {
   const notes={overview:"討論場地", discussion:[{text:"場地選項與取捨",refs:[1]}],
     decisions:[{text:"採用三樓",refs:[1]}], actions:[{text:"借場地",owner:"教學組",due:"待確認",refs:[1]}],
     followups:[{text:"追蹤人數",refs:[1]}],questions:[{text:"講師未定",refs:[1]}]};
-  const speech={final:true,turns:[{at:7,text:"<原始發言>"}],minutes:{status:"complete",notes}};
+  const revision={checkedVersion:0,checkedAlias:0,checkedAttendees:null,token:"test"};
+  const speech={final:true,turns:[{at:7,text:"<原始發言>"}],minutes:{...revision,status:"complete",notes,history:[{number:1}]}};
   const ctx={$,currentSpeech:speech,markData:{version:0},minutesReady:true,signedIn:true,
     planOf:()=>({topic:"測試"}),document:{createElement:el},speechId:"m",epoch:1,meetingNote:{dirty:()=>false},
+    element:(tag,text)=>Object.assign(el(tag),{textContent:text}),smallButton:()=>el("button"),
+    inlinePending:new Set(),inlineDraft:null,editTag:"",voiceMode:"",voiceBusy:false,pendingMarks:new Map(),people:new Map(),clearTimeout,
     displayClock:()=>"00:00:07",library:{jump:id=>jumps.push(id)},confirm:()=>false,
-    api:async url=>{requests.push(url);return {json:async()=>({status:"working"})}},refresh:async()=>{},
+    api:async url=>{requests.push(url);return {json:async()=>({...revision,status:"working"})}},refresh:async()=>{},
     URL:{createObjectURL:()=>"blob:demo"},setTimeout(){},Blob};
   vm.runInNewContext(src.slice(src.indexOf('let notesDownload =')),ctx);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../web/minutes-history.js"),"utf8"),ctx);
   const draw=()=>ctx.renderMinutes(speech.minutes);
   draw();
   return {ctx,$,jumps,files,requests,speech,draw,txt:()=>vm.runInNewContext("notesDownload",ctx)};
@@ -29,7 +33,7 @@ function minutesView() {
 
 test("both editions preserve decisions, actions, unresolved items and timestamps without another request",()=>{
   const {ctx,$,jumps,files,requests,draw,txt}=minutesView();
-  assert.equal($("speechNotes").textContent,"產生會議紀錄");
+  assert.equal($("minutesStage").textContent,"待確認");
   assert.match(txt(),/會議紀錄 · 摘要版/);
   assert.doesNotMatch(txt(),/場地選項/);
   $("downloadNotes").click();
@@ -45,10 +49,9 @@ test("both editions preserve decisions, actions, unresolved items and timestamps
       $("downloadNotes").click();
     } else assert.doesNotMatch(JSON.stringify($("notesBody").children),/<原始發言>|場地選項/);
   }
-  $("speechNotes").click();
-  assert.deepEqual(jumps,["notesPanel"]);
+  assert.equal($("approveMinutes").hidden,false);
   assert.deepEqual(requests,[]);
-  assert.deepEqual(files,["會議紀錄-摘要版-m.txt","會議紀錄-詳細版-m.txt"]);
+  assert.deepEqual(files,["會議紀錄-第1版-未定稿-摘要版-m.txt","會議紀錄-第1版-未定稿-詳細版-m.txt"]);
   $("minutesFull").click();
   ctx.clearMinutes();
   assert.equal(txt(),"");
@@ -72,13 +75,14 @@ test("stale, failed and new minutes only submit with consent",async()=>{
   const {ctx,$,speech,draw,requests}=minutesView();
   speech.minutes.stale=true;
   draw();
-  assert.equal($("speechNotes").textContent,"更新會議紀錄");
-  $("speechNotes").click();
-  speech.minutes={status:"failed",message:"請重試",notes:speech.minutes.notes};
+  assert.equal($("minutesStage").textContent,"待更新");
+  await $("makeNotes").click();
+  assert.deepEqual(requests,[]);
+  speech.minutes={...speech.minutes,stale:false,status:"failed",message:"請重試"};
   draw();
   assert.equal($("makeNotes").hidden,false);
-  assert.equal($("speechNotes").textContent,"重新產生會議紀錄");
-  speech.minutes={status:"idle"};
+  assert.equal($("makeNotes").textContent,"重新產生會議紀錄");
+  speech.minutes={status:"idle",checkedVersion:0,checkedAlias:0,checkedAttendees:null,token:"test"};
   draw();
   assert.equal($("minutesFormat").hidden,true);
   await $("makeNotes").click();
@@ -86,13 +90,13 @@ test("stale, failed and new minutes only submit with consent",async()=>{
   ctx.confirm=()=>true;
   await $("makeNotes").click();
   assert.deepEqual(requests,["/api/meetings/m/minutes"]);
-  assert.equal($("speechNotes").textContent,"查看整理進度");
+  assert.equal($("minutesStage").textContent,"處理中");
 });
 
 test("local minutes stay on local readiness and disclose Ollama in the consent",async()=>{
   const {ctx,$,speech,draw,requests}=minutesView();
   speech.model_provider="local";
-  speech.minutes={status:"idle"};
+  speech.minutes={status:"idle",checkedVersion:0,checkedAlias:0,checkedAttendees:null,token:"test"};
   ctx.minutesReady=false;
   ctx.localModelSettings={summary:true};
   draw();
@@ -106,7 +110,7 @@ test("local minutes stay on local readiness and disclose Ollama in the consent",
   assert.deepEqual(requests,["/api/meetings/m/minutes"]);
   ctx.localModelSettings.summary=false;
   ctx.minutesReady=true;
-  speech.minutes={status:"idle"};
+  speech.minutes={status:"idle",checkedVersion:0,checkedAlias:0,checkedAttendees:null,token:"test"};
   draw();
   assert.equal($("makeNotes").hidden,true);
 });

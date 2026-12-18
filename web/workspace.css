@@ -29,7 +29,15 @@ footer a {font-size:14px;color:#376157}
 #setupColumn :is(#prePlan,#currentPlan) {grid-row:2}
 #setupColumn .voice-plan {margin:0}
 #setupColumn summary {font-size:15px;line-height:1.5;padding:6px 0}
-#setupColumn .plan-note {font-size:13px;color:#953823;margin:4px 0 0;padding:3px 7px;display:block;width:fit-content}
+#setupColumn #prePlan {padding:0;border:1px solid #cbe1d8;border-radius:12px;background:#f4f9f6}
+#prePlan > summary {padding:14px 16px;color:#184f44;font-size:16px;font-weight:700;border-radius:12px}
+#prePlan > summary:hover {background:#eaf4ee}
+#prePlan .plan-optional {display:inline-block;margin-left:8px;padding:1px 8px;border-radius:12px;background:#dceee5;font-size:13px;font-weight:500;vertical-align:middle}
+#prePlan .plan-note,#prePlan .plan-formats {display:block;font-size:14px;line-height:1.6;margin-top:6px;color:#31564d;font-weight:400}
+#prePlan .plan-formats {font-size:13px;color:#48685f;margin-top:3px}
+#setupColumn #preFields {padding:10px 14px 14px;background:white;border-top:1px solid #dce9e2;border-radius:0 0 12px 12px}
+#liveModelDescription {overflow-wrap:anywhere}
+#liveAsr {width:100%;min-width:0;max-width:100%;margin-top:5px;padding:9px 10px;border:1px solid #c8ddd5;border-radius:9px;background:white;color:#234841;font-size:16px}
 #setupColumn #soundSetup {margin:0}
 #setupColumn #soundInfo {font-size:14px}
 #setupColumn #myStorage {margin:0}

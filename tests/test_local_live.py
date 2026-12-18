@@ -54,6 +54,25 @@ class LocalLive(unittest.TestCase):
         for _ in range(seconds * 2):
             ws.send_bytes(bytes(16000))
 
+    def test_local_summary_waits_for_full_transcript_even_after_stream_disconnect(self):
+        response = self.client.post("/api/meetings?provider=local&transcribe=true&summarize=true")
+        response.raise_for_status()
+        meeting = response.json()
+        folder = self.root / meeting["id"]
+        meeting["parts"] = {"0": {}}
+        def sample(*args):
+            return 32000, [{"at": 0, "end": 1, "text": "會議開始", "speaker": 0}]
+        with patch.object(transcription, "transcribe", side_effect=sample), \
+                patch.object(transcription.minutes, "enqueue") as summarize:
+            transcription.enqueue(folder, meeting)
+            transcription._local_pool.submit(lambda: None).result(timeout=5)
+            self.assertEqual(transcription.status(folder)["status"], "preview")
+            summarize.assert_not_called()
+            transcription.enqueue(folder, {**meeting, "state": "complete"})
+            transcription._local_pool.submit(lambda: None).result(timeout=5)
+            summarize.assert_called_once()
+            self.assertTrue(summarize.call_args.args[1]["final"])
+
     def test_model_warmup_requires_login_and_creates_no_meeting(self):
         before = {p.name for p in self.root.iterdir()}
         with patch.object(local_models, 'prewarm', return_value={'ready': True}) as warm:

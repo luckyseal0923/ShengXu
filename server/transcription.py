@@ -245,7 +245,9 @@ def enqueue(d, meeting, *, retry=False):
             count += 1
         if not count:
             return
-    summarize = bool(meeting.get("auto_minutes"))
+    # Local recording reserves the worker for recognition until the full
+    # transcript is ready, even when streaming falls back to batch chunks.
+    summarize = bool(meeting.get("auto_minutes")) and not (count and meeting.get("model_provider") == "local")
     with _guard:
         data = load(d)
         if count and d in _streams:

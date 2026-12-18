@@ -16,7 +16,7 @@ function planFields(prefix) {
   field(pair,"Topic","會議（錄音）主題",{type:"text",maxLength:120,placeholder:"例如 教學小組工作會議"});
   field(refs,"Agenda","本次議程",{rows:4,maxLength:8000,placeholder:"貼上本次要討論的議題，可每行一項"});
   field(refs,"Previous","上次會議紀錄",{rows:4,maxLength:8000,placeholder:"貼上上次決議、未完成的待辦或追蹤事項"});
-  box.append(pair,refs,element("p","議程方便核對討論重點，上次紀錄有助追蹤待辦。兩欄可擇一或都填，各限 8,000 字。選用 Gemini 摘要時會一併傳送主題與參考文字，請先移除個資與機密。出席人數不影響講者辨識。","hint"));
+  box.append(pair,refs,element("p","議程與上次紀錄各限 8,000 字。AI 會參考已填內容整理本次討論並追蹤待辦。雲端摘要使用 Gemini，地端摘要使用 Ollama。請先移除個資與機密。","hint"));
 }
 planFields("pre");
 planFields("current");

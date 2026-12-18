@@ -35,42 +35,7 @@ function busy() {
   return !!(timer || starting || sending || simulationRun);
 }
 
-function resetDriveLabel() {
-  $("driveLabel").value = "";
-  $("driveNaming").open = false;
-}
-function previewDriveName() {
-  const label = $("driveLabel").value.normalize("NFC").replace(/[\\/:*?"<>|_\p{Cc}\p{Cf}]+/gu, " ")
-    .replace(/\s+/g," ").replace(/^[ .-]+|[ .-]+$/g,"");
-  const fileMode = !$("filePanel").hidden;
-  const ext = fileMode && selected ? selected.file.name.split(".").pop().toLowerCase() : "m4a";
-  const parts = ["2026-12-17","09-30",label,fileMode ? "上傳錄音" : "即時錄音","A3F621"];
-  $("backupExample").textContent = "檔名範例　" + parts.filter(Boolean).join("_") + "." + ext;
-}
-function namingControls() {
-  $("driveNaming").hidden = !signedIn || !$("simPanel").hidden;
-  $("driveLabel").disabled = $("useTopic").disabled = busy() || signingIn;
-  if (!$("driveNaming").hidden) previewDriveName();
-}
-$("driveLabel").oninput = previewDriveName;
-$("useTopic").onclick = () => {
-  const topic = $("preTopic").value.trim();
-  if (!topic) {
-    $("prePlan").open = true;
-    $("preTopic").focus();
-    return;
-  }
-  $("driveLabel").value = Array.from(topic).slice(0,32).join("");
-  previewDriveName();
-  $("driveLabel").focus();
-};
-function nameHeader() {
-  const label = $("driveLabel").value.trim();
-  return label ? {"X-ShengXu-Drive-Label":encodeURIComponent(label)} : {};
-}
-
 function updateModes() {
-  namingControls();
   $("simMode").disabled = $("libraryMode").disabled = busy();
   syncResult();
   $("liveMode").disabled = !!sending || !!simulationRun || starting;
@@ -134,10 +99,8 @@ async function switchMode(mode) {
   if (change !== workspaceRevision || busy() || !signedIn) return false;
   stopTurnAudio(false);
   if (mode !== "file") $("preview").pause();
-  if (mode !== workspaceMode && mode !== "library" && workspaceMode !== "library") resetDriveLabel();
   workspaceMeetings.library = null;
   displayMode(mode);
-  namingControls();
   updateSoundOption();
   if (mode === "library") {
     // Rebuild actions that were disabled when the last list arrived during recording.
@@ -167,7 +130,6 @@ function clearFile() {
   preview.load();
   if (selected) {
     URL.revokeObjectURL(selected.url);
-    resetDriveLabel();
   }
   selected = null;
   $("audioFile").value = "";
@@ -247,7 +209,7 @@ $("uploadFile").onclick = async () => {
       const path = `/api/uploads/${key}?offset=${job.offset}&size=${file.size}`;
       const r = await api(path, {
         method:"PUT", signal:controller.signal,
-        headers:{...(end === file.size ? nameHeader() : {}), "X-ShengXu-Filename":encodeURIComponent(file.name), "Content-Type":"application/octet-stream"},
+        headers:{"X-ShengXu-Filename":encodeURIComponent(file.name), "Content-Type":"application/octet-stream"},
         body:file.slice(job.offset, end)
       });
       const result = await r.json();
@@ -336,7 +298,6 @@ function resetLogin(text = "") {
   signedIn = remembered = persistent = false;
   accountOwner=accountUsername="";
   resetAccounts();
-  resetDriveLabel();
   $("username").value="";
   clearTimeout(expiryTimer);
   saveTab("");
@@ -640,11 +601,11 @@ $("start").onclick = async () => {
   if (!signedIn || signingIn || busy() || $("livePanel").hidden || !recordingReady()) return;
   const plan = preflightPlan();
   if (plan === false) return;
-  const local=localRecording(), summarize=!local || $("liveSummary").checked;
+  const local=localRecording(), summarize=!local || !!localModelSettings.summary;
   const match=!local && soundRequested();
   const notices = [
     local ? "錄音會保存在聲緒，音訊分段交由地端 Mac 同步辨識文字與講者，並以本場聲音特徵維持講者編號；結束後傳送完整音檔校正全稿。" +
-      (summarize ? "逐字稿、會議資料與標記也會交由地端 Ollama 整理摘要。" : "") :
+      (summarize ? "會後由地端 Ollama 依逐字稿、會議資料、筆記及標記自動整理摘要。" : "地端摘要模型尚未就緒，這次只錄音和轉錄，不會改用雲端摘要。") :
       "音訊會送至 Deepgram 即時轉錄，會後再轉錄整場。有本場術語時會一併傳送篩選後的詞，術語提示另計費。逐字稿、會議筆記、標記、校正、備註及已填的主題、議程、上次紀錄、文件文字與術語會送至 Google Gemini 整理摘要。兩項服務都會使用額度。"
   ];
   if (match) notices.push(soundNotice, "聲音比對會暫存最近 3 分鐘的音訊。");
@@ -658,9 +619,8 @@ $("start").onclick = async () => {
   try{if(local && !await ensureLocalWarm())throw Error("地端模型暖機未完成，請稍後重試");if(!window.isSecureContext)throw Error("麥克風需要 HTTPS 安全連線");if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error("瀏覽器不支援錄音");stream=await navigator.mediaDevices.getUserMedia({audio:true});
   if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存上一場會議的筆記。");
   if (generation !== epoch) throw Error("登入狀態已變更");
-  const m = await (await api(`/api/meetings?transcribe=true&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}&provider=${local ? "local" : "cloud"}${local ? "&asr_model="+encodeURIComponent(selectedLocalAsr("liveAsr")) : ""}`, {method:"POST",headers:{...nameHeader(),"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
+  const m = await (await api(`/api/meetings?transcribe=true&summarize=${summarize}&stream=${!!audio}&match=${match && !!audio}&provider=${local ? "local" : "cloud"}${local ? "&asr_model="+encodeURIComponent(selectedLocalAsr("liveAsr")) : ""}`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(plan)})).json();
   resetPrePlan();
-  resetDriveLabel();
 
   const recordingQueue=dbPromise;
   const id=m.id;
@@ -940,28 +900,32 @@ function ensureLocalWarm(field='liveAsr') {
 }
 function recordingReady() {
   const ready=localAsrState("liveAsr");
-  return localRecording() ? ready.configured && ready.realtime!==false && localWarmState("liveAsr")?.ready!==false && (!$("liveSummary").checked || ready.summary) : speechReady && minutesReady;
+  return localRecording() ? ready.configured && ready.realtime!==false && localWarmState("liveAsr")?.ready!==false : speechReady && minutesReady;
 }
 function updateLiveControls(blocked) {
   const local=localRecording();
   const ready=localAsrState("liveAsr");
   updateAsrSelect("liveAsr",local,blocked);
   $("liveCloud").disabled=$("liveLocal").disabled=!signedIn || blocked || signingIn;
-  $("liveSummaryOption").hidden=!local;
-  $("liveSummary").disabled=!signedIn || blocked || !localModelSettings.summary;
-  $("smartSummary").textContent=local ? "新發言先出文字與暫定講者，持續說話時補完整句；停頓或換人後收段，會後校正全稿。" : "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
-  $("smartNotice").textContent=local ? "音訊交由地端模型處理。請保持 Mac 工作站及網路連線；顯示速度取決於模型與工作佇列。" :
+  const asr=localModelSettings.asr_models?.find(model=>model.id===selectedLocalAsr("liveAsr"));
+  const modelName=asr?.label || (selectedLocalAsr("liveAsr")===DEFAULT_LOCAL_ASR ? "Qwen3-ASR 1.7B" : "地端模型");
+  const ollama=ready.summary_model ? "Ollama（"+ready.summary_model+"）" : "Ollama";
+  $("liveModelDescription").textContent=modelName+" 辨識語音，Pyannote 與 CAM++ 區分講者，"+ollama+" 整理摘要。";
+  $("smartSummary").textContent=local ?
+    (ready.summary ? "會後自動校正逐字稿並整理摘要。" : ready.configured ?
+      "地端摘要模型尚未就緒，可先錄音和轉錄，稍後再手動產生摘要。" : "地端錄音與轉錄使用 Mac 工作站。") :
+    "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
+  $("smartNotice").textContent=local ? "請保持 Mac 工作站與網路連線。地端模式不會自動切換至雲端模型。" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
   if (local) $("smartStatus").textContent=isLocalWarming("liveAsr") ? "正在暖機地端模型，完成後即可開始錄音…" : localWarmState("liveAsr")?.message || (ready.configured && ready.realtime===false ? (ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : ready.message || "正在讀取地端模型狀態…");
   else {
     const missing=[!speechReady && "Deepgram 轉錄",!minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent=missing.length ? "智慧錄音暫時無法開始，請聯絡管理者設定"+missing.join("及")+"。" : "";
   }
-  $("retrySettings").hidden=!!recordingReady();
+  $("retrySettings").hidden=!!recordingReady() && (!local || !!ready.summary || blocked);
 }
 $("liveAsr").onchange=()=>{ if(localRecording()) void ensureLocalWarm(); controls(); };
-$("liveCloud").onchange=$("liveLocal").onchange=()=>{ $("liveSummary").checked=false; if(localRecording()) void ensureLocalWarm(); controls(); };
-$("liveSummary").onchange=controls;
+$("liveCloud").onchange=$("liveLocal").onchange=()=>{ if(localRecording()) void ensureLocalWarm(); controls(); };
 
 function resetSpeech() {
   meetingNote.reset();

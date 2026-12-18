@@ -22,7 +22,7 @@ test("library filters source, title, date, and issues before paging",()=>{
 function uploader(options={}) {
   const log=[], messages=[], removed=[];
   const queue={};
-  const c={epoch:1, signedIn:true, dbPromise:queue, draining:false, drainTask:null,
+  const c={epoch:1, signedIn:true, speechId:"",savingMeeting:"",dbPromise:queue, draining:false, drainTask:null,
     async all(store,q){assert.equal(q,queue);return store==="parts"?
       [{id:"A",key:"A1",index:1},{id:"B",key:"B0",index:0},{id:"A",key:"A0",index:0}].filter(p=>!removed.includes(p.key)):
       [{id:"A",finished:true},{id:"B",finished:true}]},

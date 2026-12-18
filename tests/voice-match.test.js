@@ -44,7 +44,7 @@ test("matching follows eligible modes without a second checkbox",()=>{
   const home=fs.readFileSync(path.join(__dirname,"../web/index.html"),"utf8");
   assert.doesNotMatch(home,/id="(soundOpt|autoSpeech|autoMinutes)"/);
   assert.match(home,/id="soundStop"/);
-  assert.match(home,/<summary>會議前資料設定.*選填/);
+  assert.match(home,/<summary>會前資料與文件上傳.*選填[\s\S]*?AI 在轉錄後整理會議摘要[\s\S]*?PDF、Word 和 PowerPoint[\s\S]*?<\/summary>/);
 });
 
 test("local simulation uses Pyannote without the separate CAM++ matching option",()=>{
