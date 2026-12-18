@@ -4,6 +4,8 @@ import json
 import threading
 import time
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from server import gemini, marks, speakers, local_models, minute_history as history
 
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="minutes")
@@ -88,7 +90,62 @@ def get_version(d, number):
         return entry
 
 
-def manual(d, author, token, reason="", *, approve=None):
+class EditedPoint(BaseModel):
+    model_config = ConfigDict(strict=True, str_strip_whitespace=True, extra="forbid")
+    text: str = Field(min_length=1, max_length=8000)
+    original: int | None = Field(default=None, ge=0)
+
+
+class EditedTask(EditedPoint):
+    owner: str = Field(max_length=300)
+    due: str = Field(max_length=300)
+
+
+class EditedNotes(BaseModel):
+    model_config = ConfigDict(strict=True, str_strip_whitespace=True, extra="forbid")
+    overview: str = Field(min_length=1, max_length=24000)
+    discussion: list[EditedPoint] = Field(max_length=200)
+    decisions: list[EditedPoint] = Field(max_length=200)
+    actions: list[EditedTask] = Field(max_length=200)
+    followups: list[EditedPoint] = Field(max_length=200)
+    questions: list[EditedPoint] = Field(max_length=200)
+
+
+def _edited_notes(base, source, edit):
+    # Only inherit evidence from the same archived item and unchanged source.
+    same_source = base["source"] == source
+    notes = edit.model_dump()
+    if len(json.dumps(notes, ensure_ascii=False)) > 250000:
+        raise ValueError("會議紀錄過長，請縮短後再儲存。")
+    changed = notes["overview"] != base["notes"]["overview"]
+    for key in ("discussion", "decisions", "actions", "followups", "questions"):
+        old = base["notes"].get(key, [])
+        rows = notes[key]
+        used = set()
+        changed |= len(rows) != len(old)
+        for position, row in enumerate(rows):
+            index = row.pop("original")
+            original = None
+            if index is not None:
+                if index >= len(old) or index in used:
+                    raise ValueError("原始項目與所選版本不符。")
+                used.add(index)
+                original = old[index]
+            if key == "actions":
+                row["owner"] = row["owner"] or "待確認"
+                row["due"] = row["due"] or "待確認"
+            unchanged = original is not None and all(original.get(k) == v for k, v in row.items())
+            changed |= not unchanged or index != position
+            if unchanged and same_source:
+                rows[position] = original
+            else:
+                row["refs"] = []
+    if not changed:
+        raise ValueError("內容尚未修改，無需另存版本。")
+    return notes
+
+
+def manual(d, author, token, reason="", *, approve=None, edit=None):
     from server import speaker_names, transcription
     # Follow the speaker editor's lock order. Hold the input stable until the
     # exact revision shown to the reviewer has been approved or queued.
@@ -108,7 +165,16 @@ def manual(d, author, token, reason="", *, approve=None):
         versions = data.get("history", [])
         if (token or versions or approve is not None) and token != state["token"]:
             raise ValueError("會議內容或版本已變更，請重新核對。")
-        if approve is not None:
+        if edit is not None:
+            base = history.version(d, data, edit.number)
+            notes = _edited_notes(base, source, edit.notes)
+            reason = f"手動修訂第 {edit.number} 版" + (" · " + reason.strip() if reason.strip() else "")
+            data = {"status": "complete", "final": True, "provider": "manual", "model": "人工編輯",
+                    "updated": time.time(), "version": feedback["version"], "count": len(speech["turns"]),
+                    "notes": notes, "history": versions}
+            history.archive(d, data, source, author, reason)
+            _save(d, data)
+        elif approve is not None:
             if (not versions or approve != len(versions) or state["stale"]
                     or data["status"] != "complete" or versions[-1].get("approvedAt")):
                 raise ValueError("目前無法定稿，請確認版本及逐字稿是否已更新。")

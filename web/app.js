@@ -97,6 +97,7 @@ async function switchMode(mode) {
     return false;
   }
   if (change !== workspaceRevision || busy() || !signedIn) return false;
+  if (!leaveMinutesEdit()) return false;
   stopTurnAudio(false);
   if (mode !== "file") $("preview").pause();
   workspaceMeetings.library = null;
@@ -487,6 +488,7 @@ $("upgrade").ontoggle = () => {
 };
 
 $("logout").onclick = async () => {
+  if (!leaveMinutesEdit()) return;
   $("logout").disabled = true;
   try {
     if (meetingNote.dirty() && !await meetingNote.flush() &&
@@ -1075,6 +1077,7 @@ async function watchSpeech(m, scroll, source = null) {
       return;
     }
     if (request !== speechRequest || !signedIn || change !== workspaceRevision) return;
+    if (!leaveMinutesEdit()) return;
     meetingNote.reset();
     clearPeople();
     clearMinutes();
@@ -1249,7 +1252,7 @@ function renderMinutesBody(notes, ready, revision=null) {
         li.append(jump);
       }
       if (evidence && times.length) li.append(evidence);
-      lines.push("- " + item.text + " [" + times.join("、") + "]" + (action ? "\n  " + action : ""));
+      lines.push("- " + item.text + (times.length ? " [" + times.join("、") + "]" : "") + (action ? "\n  " + action : ""));
       list.append(li);
     }
     body.append(list);

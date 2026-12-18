@@ -341,3 +341,32 @@ footer a {font-size:14px;color:#376157}
 .revision-old,.revision-new {border-radius:9px;padding:10px 12px}
 .revision-old {color:#863e26;background:#fff1ec}
 .revision-new {color:#155b48;background:#e7f5ed}
+#notesPanel[data-editing="true"] :is(#minutesFormat,#notesBody,#downloadNotes,#latestMinutes,#makeNotes,#revisionControls,#approveMinutes,#notesState) {display:none!important}
+#editMinutes {width:auto;min-height:44px;padding:9px 16px;font-size:15px}
+#notesBody .overview,#notesBody li {white-space:pre-wrap;overflow-wrap:anywhere}
+#minutesEditor {max-width:84ch;margin:16px 0 0;color:#214740}
+#minutesEditor h3 {font-size:18px;margin:0 0 6px}
+#minutesEditor .hint {font-size:14px;color:#40645d;margin:4px 0}
+#minutesEditor #editSourceNotice {background:#fff4db;color:#80430c;padding:10px;border-radius:8px}
+#editMinutesFields {padding:0;border:0;margin:16px 0;min-width:0}
+#editMinutesFields h4 {margin:0;font-size:16px}
+#editMinutesFields :is(textarea,input) {display:block;width:100%;min-width:0;padding:10px 12px;margin:6px 0 0;border:1px solid #b5cdc1;border-radius:10px;color:#203d3a;background:white;font-size:16px;line-height:1.6;font-weight:400}
+#editMinutesFields textarea {resize:vertical;min-height:72px;scroll-margin-bottom:100px}
+#editMinutesFields label {display:block;margin:0;font-size:14px;font-weight:600;min-width:0}
+.edit-section {margin:16px 0 0;border-top:1px solid #d7e7df;padding:14px 0 0}
+.edit-section:last-of-type {margin-bottom:22px}
+.edit-heading,.edit-actions {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.edit-item {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;margin:8px 0}
+#minutesEditor .small {min-height:38px;padding:8px 12px;width:auto;font-size:14px}
+.edit-item button.small {color:#904433;background:#fff3ed;margin-top:6px}
+.edit-task {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:6px}
+.edit-actions {position:sticky;bottom:0;z-index:2;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid #d7e7df;background:#fff;padding:12px 0 max(12px,env(safe-area-inset-bottom))}
+#editMinutesStatus {margin:0 auto 0 0;flex:1 1 160px;color:#924016;overflow-wrap:anywhere;font-size:14px}
+#editMinutesStatus:empty {display:none}
+#saveMinutesEdit {width:auto;min-height:44px;padding:10px 16px}
+@media(max-width:620px) {
+  #minutesHint {order:3}
+  #minutesEditor .edit-task {grid-column:1/-1}
+  #minutesEditor .edit-item {gap:6px}
+  #minutesEditor #editMinutesStatus {flex-basis:100%}
+}

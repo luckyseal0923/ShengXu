@@ -3,6 +3,7 @@
 let savingMeeting = "", minutesTimer, minutesRequest = 0, historyRequest = 0;
 // A selected snapshot is read-only. Never replace the active transcript or its edit token.
 let viewedRevision = null;
+let minutesEdit = null;
 const minutesPath = id => "/api/meetings/" + id + "/minutes";
 const minutesDate = time => time ? new Date(time*1000).toLocaleString("zh-TW") : "時間未記錄";
 const versionTitle = meta => "第 " + meta.number + " 版 · " + (meta.approvedAt ? "已定稿" : "未定稿");
@@ -15,6 +16,7 @@ versionToggle.onclick = () => {
 };
 
 function clearMinutes() {
+  closeMinutesEditor();
   clearTimeout(minutesTimer);
   minutesRequest++;
   historyRequest++;
@@ -93,7 +95,9 @@ function renderMinutes(result, meeting) {
   $("notesPanel").hidden = preview && !notes;
   $("notesPanel").dataset.hasNotes = String(!!notes);
   $("notesTitle").textContent = preview ? "會中暫定重點" : "會議紀錄";
-  $("notesProvider").textContent = currentSpeech?.model_provider==="local" ? "地端 Ollama" : "Gemini";
+  $("notesProvider").textContent = meta?.provider==="manual" ? "人工編輯" :
+    currentSpeech?.model_provider==="local" ? "地端 Ollama" : "Gemini";
+  $("editMinutes").hidden = !meta || !notes || working || pending || !result.token;
   $("notesProvider").hidden = !notes && !(final && working);
   $("notesMeeting").textContent = (meta?.topic || planOf().topic || $("speechTitle").textContent) +
     (planOf().attendees && !stale ? " · 出席 "+planOf().attendees+" 人" : "");
@@ -124,7 +128,7 @@ function renderMinutes(result, meeting) {
     const selected = viewedRevision.meta;
     $("minutesVersion").textContent = versionInfo(selected);
     $("notesProvider").textContent = selected.model || (selected.provider==="local" ? "地端 Ollama" : "歷史版本");
-    minutesProgress("歷史版本","此版僅供查閱。請回到最新版再進行修訂或定稿。");
+    minutesProgress("歷史版本","編輯後可另存新版。只有最新版可以定稿。");
     renderHistory(result.history);
     renderSelectedMinutes();
     return;
@@ -178,6 +182,7 @@ function renderSelectedMinutes() {
 }
 
 function selectRevision(entry) {
+  if (!leaveMinutesEdit()) return;
   historyRequest++;
   viewedRevision = entry;
   $("historyStatus").textContent = "";
@@ -208,6 +213,7 @@ function renderChanges(container, changes) {
 }
 
 async function submitMinutes(approve) {
+  if (minutesEdit) return;
   const id = speechId, generation = epoch;
   const valid = () => speechId===id && generation===epoch && signedIn;
   const result = currentSpeech?.minutes, meta = result?.history?.at(-1);
@@ -262,6 +268,180 @@ async function submitMinutes(approve) {
 $("approveMinutes").onclick=()=>submitMinutes(true);
 $("makeNotes").onclick=()=>submitMinutes(false);
 
+const editableSections = [
+  ["discussion","討論過程與理由"], ["decisions","明確決議"], ["actions","待辦事項"],
+  ["followups","下次追蹤"], ["questions","待確認事項"]
+];
+
+function warnMinutesEdit(event) {
+  if (!minutesEdit?.dirty && !minutesEdit?.saving) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+function closeMinutesEditor() {
+  if (!minutesEdit) return;
+  minutesEdit = null;
+  window.removeEventListener("beforeunload",warnMinutesEdit);
+  $("notesPanel").dataset.editing = "false";
+  $("minutesEditor").hidden = true;
+  $("editMinutesFields").replaceChildren();
+  $("editMinutesStatus").textContent = "";
+  $("editMinutesFields").disabled = $("saveMinutesEdit").disabled = $("cancelMinutesEdit").disabled = false;
+}
+
+function leaveMinutesEdit() {
+  if (!minutesEdit) return true;
+  if (minutesEdit.saving || (minutesEdit.dirty && !confirm("會議紀錄尚未儲存，確定要捨棄修改嗎？"))) return false;
+  closeMinutesEditor();
+  return true;
+}
+
+function minutesField(label, value, limit, rows=0) {
+  const field = element(rows ? "textarea" : "input","");
+  field.setAttribute("aria-label",label);
+  field.maxLength = limit;
+  field.value = value || "";
+  if (rows) {
+    field.rows = rows;
+    field.required = true;
+  }
+  return field;
+}
+
+function minutesSection(key, title, items) {
+  const section = element("section","","edit-section");
+  const list = element("div","");
+  const add = smallButton("＋ 新增",()=>appendRow({},null));
+  add.setAttribute("aria-label","新增"+title);
+  const heading = element("div","","edit-heading");
+  heading.append(element("h4",title),add);
+  section.append(heading,list);
+  function appendRow(item,index) {
+    const row = element("div","","edit-item");
+    if (index!==null) row.dataset.original = String(index);
+    const field = minutesField(title,item.text,8000,2);
+    field.placeholder = "輸入"+title;
+    const remove = smallButton("移除",()=>{
+      row.remove();
+      minutesEdit.dirty = true;
+      add.disabled = list.children.length>=200;
+    });
+    remove.setAttribute("aria-label","移除這筆"+title);
+    row.append(field,remove);
+    if (key==="actions") {
+      const details = element("div","","edit-task");
+      for (const [name,label] of [["owner","負責人"],["due","期限"]]) {
+        const wrap = element("label",label);
+        const input = minutesField(label,item[name],300);
+        input.placeholder = "待確認";
+        input.dataset.task = name;
+        wrap.append(input);
+        details.append(wrap);
+      }
+      row.append(details);
+    }
+    list.append(row);
+    add.disabled = list.children.length>=200;
+    if (index===null) {
+      minutesEdit.dirty = true;
+      field.focus();
+    }
+  }
+  items.forEach(appendRow);
+  $("editMinutesFields").append(section);
+  return list;
+}
+
+$("editMinutes").onclick = () => {
+  const result = currentSpeech?.minutes;
+  const meta = viewedRevision?.meta || result?.history?.at(-1);
+  if (!meta || minutesEdit || $("editMinutes").hidden || $("approveMinutes").disabled || $("makeNotes").disabled) return;
+  const notes = viewedRevision?.notes || result.notes;
+  historyRequest++;
+  $("historyStatus").textContent = "";
+  versionToggle.setAttribute("aria-expanded","false");
+  const fields = $("editMinutesFields");
+  const overview = minutesField("會議摘要",notes.overview,24000,5);
+  const reason = minutesField("修訂原因","",160);
+  reason.placeholder = "選填，請勿填入個資";
+  minutesEdit = {id:speechId,number:meta.number,token:result.token,overview,reason,lists:{},dirty:false,saving:false};
+  $("editMinutesTitle").textContent = "編輯第 "+meta.number+" 版";
+  $("editSourceNotice").hidden = !result.stale && !meta.legacy && meta.number===result.history.at(-1).number;
+  fields.replaceChildren(element("h4","會議摘要"),overview);
+  for (const [key,title] of editableSections)
+    minutesEdit.lists[key] = minutesSection(key,title,notes[key] || []);
+  const label = element("label","修訂原因");
+  label.append(reason);
+  fields.append(label);
+  $("notesPanel").dataset.editing = "true";
+  $("minutesEditor").hidden = false;
+  window.addEventListener("beforeunload",warnMinutesEdit);
+  overview.focus({preventScroll:true});
+  $("notesPanel").scrollIntoView({block:"start"});
+};
+$("minutesEditor").oninput = () => {
+  if (minutesEdit) minutesEdit.dirty = true;
+  $("editMinutesStatus").textContent = "";
+};
+$("cancelMinutesEdit").onclick = () => {
+  if (leaveMinutesEdit()) $("editMinutes").focus();
+};
+$("minutesEditor").onsubmit = async event => {
+  event.preventDefault();
+  const draft = minutesEdit;
+  if (!draft || draft.saving || draft.id!==speechId || !signedIn) return;
+  const status = $("editMinutesStatus");
+  if (!draft.dirty) {
+    status.textContent = "尚未修改內容。";
+    return;
+  }
+  const current = currentSpeech?.minutes;
+  if (current?.token && current.token!==draft.token) {
+    const latest = current.history?.at(-1);
+    if (!latest || current.status==="working" || inputsChanged(current)) {
+      status.textContent = "資料正在更新，請稍後再儲存。";
+      return;
+    }
+    if (!confirm("編輯期間，會議資料或紀錄已更新至第 "+latest.number+" 版。\n仍要以第 "+draft.number+
+        " 版的編輯內容另存新版嗎？不會合併其他人的修改，原版仍保留。逐字稿或會議資料有變更時，舊引用將不沿用。")) return;
+    draft.token = current.token;
+  }
+  const notes = {overview:draft.overview.value.trim()};
+  for (const [key,list] of Object.entries(draft.lists)) {
+    notes[key] = Array.from(list.children,row=>{
+      const item = {text:row.querySelector("textarea").value.trim()};
+      if (row.dataset.original!==undefined) item.original = Number(row.dataset.original);
+      for (const input of row.querySelectorAll("[data-task]")) item[input.dataset.task] = input.value.trim();
+      return item;
+    });
+  }
+  const empty = [...$("editMinutesFields").querySelectorAll("textarea")].find(field=>!field.value.trim());
+  if (empty) {
+    status.textContent = "請填寫內容或移除空白項目。";
+    empty.focus();
+    return;
+  }
+  const body = {token:draft.token,number:draft.number,reason:draft.reason.value.trim(),notes};
+  draft.saving = $("editMinutesFields").disabled = $("saveMinutesEdit").disabled = $("cancelMinutesEdit").disabled = true;
+  status.textContent = "正在儲存…";
+  try {
+    const latest = await (await api(minutesPath(draft.id)+"/edit",{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+    })).json();
+    if (draft!==minutesEdit || draft.id!==speechId) return;
+    closeMinutesEditor();
+    currentSpeech.minutes = latest;
+    selectRevision(null);
+    void refresh().catch(()=>{ if (draft.id===speechId) scheduleMinutesSync(); });
+  } catch (error) {
+    if (draft!==minutesEdit) return;
+    draft.saving = $("editMinutesFields").disabled = $("saveMinutesEdit").disabled = $("cancelMinutesEdit").disabled = false;
+    status.textContent = error.status===422 ? "請檢查欄位內容與長度。" : error.message;
+    if (error.status===409) scheduleMinutesSync();
+  }
+};
+
 function downloadMinutesText(text,meta,edition) {
   const url = URL.createObjectURL(new Blob(["\uFEFF",text],{type:"text/plain;charset=utf-8"}));
   const link = document.createElement("a");
@@ -288,7 +468,8 @@ function historySections(entry) {
 
 function archivedText(entry) {
   const {meta} = entry;
-  const lines = [meta.topic || "會議紀錄",versionInfo(meta),"修訂原因　"+meta.reason,"模型　"+(meta.model || "未記錄")];
+  const lines = [meta.topic || "會議紀錄",versionInfo(meta),"修訂原因　"+meta.reason,
+    meta.provider==="manual" ? "來源　人工編輯" : "模型　"+(meta.model || "未記錄")];
   for (const [title,items] of historySections(entry)) {
     if (items.length) lines.push("",title,...items.map(text=>"• "+text));
   }
@@ -384,14 +565,13 @@ function renderHistory(versions) {
     desc.onclick = view;
     desc.setAttribute("aria-current",String(active));
     desc.setAttribute("aria-controls","minutesMain");
-    desc.append(element("strong",versionTitle(meta)+(active ? " · 檢視中" : meta.number===latest ? " · 最新版" : "")),
+    desc.append(element("strong",versionTitle(meta)+(active ? " · 目前顯示" : meta.number===latest ? " · 最新版" : "")),
       element("span",minutesDate(meta.created)+" · "+meta.author,"history-meta"));
     if (meta.approvedAt) {
       desc.append(element("span",minutesDate(meta.approvedAt)+" · "+meta.approvedBy+" 定稿","history-meta"));
     }
     desc.append(element("span",meta.reason));
     const controls = element("div","","history-tools");
-    controls.append(smallButton("檢視",view));
     if (meta.number>1) controls.append(smallButton("與前版比較",()=>openHistory(meta.number,"compare")));
     controls.append(smallButton("下載",()=>openHistory(meta.number,"download")));
     row.append(desc,controls);

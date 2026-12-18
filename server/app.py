@@ -780,6 +780,21 @@ class Approval(BaseModel):
     number: int = Field(ge=1)
 
 
+class MinutesEdit(Approval):
+    reason: str = Field(default="", max_length=160, pattern=r"^[^\r\n]*$")
+    notes: minutes.EditedNotes
+
+
+@app.post("/api/meetings/{meeting}/minutes/edit", status_code=201)
+def edit_minutes(meeting: str, body: MinutesEdit, request: Incoming):
+    owner = auth(request)
+    d = folder(meeting, owner)
+    try:
+        return minutes.manual(d, sessions.account_name(owner) or owner, body.token, body.reason, edit=body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @app.get("/api/meetings/{meeting}/minutes")
 def minutes_status(meeting: str, request: Incoming):
     d = folder(meeting, auth(request))
