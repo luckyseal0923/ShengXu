@@ -3,9 +3,14 @@
 let savingMeeting = "", minutesTimer, minutesRequest = 0, historyRequest = 0;
 const minutesPath = id => "/api/meetings/" + id + "/minutes";
 const minutesDate = time => time ? new Date(time*1000).toLocaleString("zh-TW") : "時間未記錄";
-const versionTitle = meta => "第 " + meta.number + " 版 · " + (meta.approvedAt ? "已定稿" : "待確認");
+const versionTitle = meta => "第 " + meta.number + " 版 · " + (meta.approvedAt ? "已定稿" : "未定稿");
 const versionInfo = (meta,withStatus=true) => [withStatus ? versionTitle(meta) : "第 "+meta.number+" 版", minutesDate(meta.created), meta.author,
   meta.approvedAt ? meta.approvedBy+" 於 "+minutesDate(meta.approvedAt)+" 定稿" : ""].filter(Boolean).join(" · ");
+
+const versionToggle = $("versionToggle");
+versionToggle.onclick = () => {
+  versionToggle.setAttribute("aria-expanded", String(versionToggle.getAttribute("aria-expanded") !== "true"));
+};
 
 function clearMinutes() {
   clearTimeout(minutesTimer);
@@ -15,7 +20,8 @@ function clearMinutes() {
   $("historyDialog").close();
   $("historyContent").replaceChildren();
   $("minutesChanges").open = false;
-  $("minutesHistory").open = matchMedia("(min-width:1080px)").matches;
+  $("minutesHistory").open = false;
+  versionToggle.setAttribute("aria-expanded","false");
   $("historyList").replaceChildren();
   $("changesBody").replaceChildren();
   $("revisionReason").value = $("revisionReason").defaultValue = "";
@@ -27,6 +33,7 @@ function clearMinutes() {
 
 function minutesProgress(stage, message) {
   $("minutesStage").textContent = stage;
+  $("versionStatus").textContent = stage;
   $("notesState").textContent = message;
   $("notesPanel").dataset.stage = stage;
 }
@@ -73,6 +80,7 @@ function renderMinutes(result, meeting) {
   const pending = final && !!currentSpeech.turns.length && !!result && inputsChanged(result);
   const stale = !!meta && (pending || result.stale);
   $("notesPanel").hidden = preview && !notes;
+  $("notesPanel").dataset.hasNotes = String(!!notes);
   $("notesTitle").textContent = preview ? "會中暫定重點" : "會議紀錄";
   $("notesProvider").textContent = currentSpeech?.model_provider==="local" ? "地端 Ollama" : "Gemini";
   $("notesProvider").hidden = !notes && !(final && working);
@@ -107,10 +115,10 @@ function renderMinutes(result, meeting) {
   $("makeNotes").textContent = notes || failed ? "重新產生會議紀錄" : "產生會議紀錄";
   $("approveMinutes").hidden = !meta || !!meta.approvedAt || stale || working || failed;
   const unavailable = available ? "" : " 摘要服務尚未就緒。";
-  if (working) minutesProgress("處理中","整場轉錄已完成，正在產生會議紀錄。"+(notes?" 下方保留前一版。":""));
+  if (working) minutesProgress("處理中","整場轉錄已完成，正在產生會議紀錄。"+(notes?" 目前顯示前一版。":""));
   else if (pending) minutesProgress("待核對","正在比對最新修改…");
   else if (failed) minutesProgress("處理失敗",result.message+(notes?" 前一版已保留。":" 逐字稿已保留。")+unavailable);
-  else if (stale) minutesProgress("待更新","逐字稿已修改，請確認修改內容，再次產生新的會議紀錄。下方保留原版本。"+unavailable);
+  else if (stale) minutesProgress("待更新","目前版本尚未納入最新修改。請核對變更後重新產生紀錄，原版會保留。"+unavailable);
   else if (!notes) minutesProgress("轉錄完成",available?"可使用本次逐字稿產生會議紀錄。":"逐字稿已備妥。"+unavailable);
   else if (meta?.approvedAt) minutesProgress("已定稿","已保留定稿。後續修訂會另存新版本。");
   else minutesProgress("待確認","請核對決議、待辦與引用的發言，確認後再定稿。");
