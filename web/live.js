@@ -302,11 +302,13 @@ function reportMark(text) {
 // Each new turn follows the live edge, even if a previous tag changed row height.
 // Defer while writing, then catch up without waiting for another speaker.
 let followFrame = 0, followPending = false, firstTurn = true;
+let reviewingMark = false;
 const feed = $("turns");
 function liveFeed() {
   return currentSpeech && !currentSpeech.final && capture?.running && capture.meeting.id===speechId;
 }
 function resetFollow() {
+  reviewingMark=false;
   cancelAnimationFrame(followFrame);
   followFrame=0;
   followPending=false;
@@ -318,19 +320,20 @@ function atLiveEdge() {
   return feed.scrollHeight-feed.clientHeight-feed.scrollTop<=4;
 }
 function updateFollowButton() {
-  $("followLive").hidden=!liveFeed() || atLiveEdge();
+  $("followLive").hidden=!liveFeed() || (!reviewingMark && atLiveEdge());
 }
 function follow() {
+  reviewingMark=false;
   followPending=false;
   feed.scrollTop=feed.scrollHeight;
   $("followLive").hidden=true;
 }
 function resumeFollow() {
-  if (!followPending || followFrame) return;
+  if (reviewingMark || !followPending || followFrame) return;
   followFrame=requestAnimationFrame(()=>{
     followFrame=0;
     if (!liveFeed()) return resetFollow();
-    if (inlineDraft || editTag || voiceMode || turnPlayback || picks.size >= 2) return updateFollowButton();
+    if (reviewingMark || inlineDraft || editTag || voiceMode || turnPlayback || picks.size >= 2) return updateFollowButton();
     const rect=feed.getBoundingClientRect();
     const show=firstTurn || (rect.bottom>0 && rect.top<innerHeight);
     firstTurn=false;
@@ -433,33 +436,108 @@ function renderTurns(append = false) {
   }
 }
 
+// Match against the current transcript again after final transcription changes the rows.
+function jumpToMark(span) {
+  const index = currentSpeech?.turns.findIndex(t => overlaps(t,span)) ?? -1;
+  const target = index < 0 ? null : feed.children[index];
+  if (!target) return;
+  reviewingMark = !!liveFeed();
+  if (compactPeople.matches) $("markList").open = false;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"center",inline:"nearest"});
+  updateFollowButton();
+}
+
+function markExcerpt(text) {
+  const clean = text.trim().replace(/\s+/gu," ");
+  const chars = Array.from(clean);
+  if (chars.length <= 40) return clean;
+  const first = chars.slice(0,39).join("");
+  const sentence = first.match(/^.{8,}?[。！？!?]/u);
+  return (sentence?.[0] || first) + "…";
+}
+
+function markCard(m, index) {
+  const turns = currentSpeech.turns;
+  const refs = m.spans.map(span => turns.findIndex(t => overlaps(t,span)));
+  const primary = refs.findIndex(ref => ref >= 0);
+  const span = m.spans[Math.max(0,primary)];
+  const missing = refs.includes(-1) || (m.edits ? currentSpeech.review?.includes(m.id) :
+    m.tag === "校正" && turns.filter(t=>overlaps(t,span)).length !== 1);
+  const time = displayClock(span.start);
+  const note = m.edits ? voiceMarkName(m).replace(m.tag+" · ","") : m.note?.trim();
+  let source = note || "";
+  if (!source && primary >= 0) {
+    // A quick mark can cover several short utterances. Keep their original order.
+    for (let i=refs[primary]; i<turns.length && turns[i].at<span.end && source.length<80; i++) {
+      if (overlaps(turns[i],span)) source += (source ? " " : "") + turns[i].text;
+    }
+  }
+  const excerpt = markExcerpt(source);
+  const warning = missing ? (currentSpeech.final ? "時間未能精確對應，請覆核" : "等待完整比對") : "";
+  // Preserve focus, scroll and expanded details when new live turns arrive.
+  const stamp = JSON.stringify([m.id, m.spans, refs, m.tag, note, excerpt, warning, turns[refs[primary]]?.at]);
+  const old = $("markRows").children[index];
+  if (old?.markStamp === stamp) return {row:old, missing};
+
+  const row = element("div","","marked-item");
+  row.markStamp = stamp;
+  row.setAttribute("role","listitem");
+  const jump = smallButton("",()=>jumpToMark(span));
+  jump.className = "mark-jump";
+  jump.disabled = primary < 0;
+  const heading = element("span","","mark-heading");
+  const chip = element("span",m.tag,"mark-chip");
+  chip.dataset.tag = m.tag;
+  heading.append(chip,element("time",time));
+  jump.append(heading,element("span",excerpt || (currentSpeech.final ? "未找到對應發言" : "等待逐字稿")));
+  jump.title = displayClock(span.start)+"–"+displayClock(span.end);
+  if (primary >= 0) jump.title += "　前往發言 "+displayClock(turns[refs[primary]].at);
+  row.append(jump);
+  if (warning) row.append(element("span",warning,"mark-warn"));
+
+  if (note && note !== excerpt) {
+    const full = element("details","");
+    full.append(element("summary","查看完整內容"),element("p",note));
+    row.append(full);
+  }
+  if (m.spans.length > 1) {
+    const more = element("details","");
+    const times = element("div","","mark-times");
+    m.spans.forEach((part,i)=>{
+      const button = smallButton(displayClock(part.start),()=>jumpToMark(part));
+      button.disabled = refs[i] < 0;
+      button.title = displayClock(part.start)+"–"+displayClock(part.end);
+      times.append(button);
+    });
+    more.append(element("summary","查看全部 "+m.spans.length+" 個時間點"),times);
+    row.append(more);
+  }
+  const remove = smallButton("移除",()=>{
+    if (confirm("移除此筆標記？逐字稿原文會保留。")) void saveChange(speechId,m,true);
+  });
+  remove.className = "mark-remove";
+  remove.setAttribute("aria-label","移除 "+time+" 的「"+m.tag+"」標記");
+  row.append(remove);
+  return {row,missing};
+}
+
 function renderMarkList() {
   const list = $("markRows");
-  list.replaceChildren();
-  $("markList").hidden = !markData.items.length;
+  const items = markData.items;
+  $("markList").hidden = !items.length;
   let review = 0;
-  for (const m of markData.items) {
-    const row = element("div", "", "marked-item");
-    const matching = currentSpeech.turns;
-    const refs = m.spans.map(s=>matching.findIndex(t=>overlaps(t,s)));
-    const missing = m.edits ? currentSpeech.review?.includes(m.id) : refs.includes(-1) || (m.tag === "校正" && matching.filter(t=>overlaps(t,m.spans[0])).length !== 1);
+  items.forEach((m,index)=>{
+    const {row,missing} = markCard(m,index);
     if (missing) review++;
-    row.append(element("strong", markName(m)));
-    if (missing) row.append(element("span", currentSpeech.final ? "時間未能精確對應，請覆核" : "等待完整比對", "mark-warn"));
-    m.spans.forEach((s,i)=>{
-      const jump = smallButton(displayClock(s.start) + "–" + displayClock(s.end), () => {
-        const t = $("turn-" + (refs[i]+1));
-        if (t) { t.focus({preventScroll:true}); t.scrollIntoView({block:"center"}); }
-      });
-      jump.disabled = refs[i] < 0;
-      row.append(jump);
-    });
-    row.append(smallButton("移除", () => {
-      if (confirm("移除此筆標記？逐字稿原文會保留。")) void saveChange(speechId,m,true);
-    }));
-    list.append(row);
-  }
-  $("markCount").textContent = "紀錄者標記 · " + markData.items.length + " 筆" + (review ? "　" + review + " 筆待核對" : "");
+    const old = list.children[index];
+    if (!old) list.append(row);
+    else if (row !== old) old.replaceWith(row);
+  });
+  while (list.childElementCount > items.length) list.lastElementChild.remove();
+  $("markTotal").textContent = items.length+" 筆";
+  $("markReview").hidden = !review;
+  $("markReview").textContent = review ? review+" 筆待核對" : "";
 }
 
 const pendingMarks = new Map();

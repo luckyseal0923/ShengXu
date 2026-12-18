@@ -174,10 +174,6 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #turns .pick[aria-pressed=true]:after {content:"　✓ 已選取"}
 .mark-chip {display:inline-block;padding:3px 8px;margin:3px 4px 3px 9px;border-radius:8px;background:#e8f3ed;color:#205746;font-size:13px;max-width:95%;white-space:pre-wrap}
 #partial {color:#637971;background:#f2f6f4;padding:10px;border-radius:10px;margin:8px 0;font-size:15px}
-#markList {padding:12px 0;border-top:1px solid #dfece6;margin-top:12px}
-#markList summary {cursor:pointer;color:#255b50;font-size:14px;font-weight:650}
-.marked-item {display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-bottom:1px solid #e4ede8;padding:10px 0;font-size:14px}
-.marked-item strong {width:100%}
 .mark-warn {color:#95410c;font-size:13px}
 @media (pointer:coarse){#speechPanel .small,#captureTools .small{min-height:44px}}
 @media (max-width:460px){#speechPanel{padding:14px}.mark-options .small{font-size:13px}#batchTools{padding:6px}#speechActions button{font-size:14px}}

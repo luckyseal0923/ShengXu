@@ -130,22 +130,42 @@ footer a {font-size:14px;color:#376157}
 #termResults p {margin:6px 0;line-height:1.55}
 :is(#termReview,.material-box) button.small {width:auto;margin:4px 6px 4px 0;min-height:38px}
 #termResults button:first-of-type {color:#fff;background:#246951}
-#meetingNotePanel {padding:4px 14px;background:#f2f7f5;border:1px solid #dce9e2;border-radius:12px}
-#meetingNotePanel summary {font-size:16px;padding-block:10px}
+:is(#meetingNotePanel,#markList) {padding:4px 14px;background:#f2f7f5;border:1px solid #dce9e2;border-radius:12px}
+:is(#meetingNotePanel,#markList) > summary {font-size:16px;padding-block:10px}
 #meetingNoteBadge {font-weight:400;font-size:13px;color:#48675e;margin-left:6px}
 #meetingNote {line-height:1.6;min-height:118px;background:white}
 .note-actions {display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .note-actions .hint {margin-right:auto;overflow-wrap:anywhere}
 #meetingNotePanel[data-error] :is(#meetingNoteStatus,#meetingNoteBadge) {color:#a13924}
 #transcriptSide {min-width:0}
-#meetingNotePanel {margin:0 0 10px}
-#meetingNotePanel summary {cursor:pointer}
+#meetingNotePanel,#markList {margin:0 0 10px;flex:none}
+#markTotal {margin-left:5px;padding:3px 8px;background:#deeee7;font-size:13px;font-weight:600}
+#markReview {margin-left:8px;font-weight:500}
+#markRows {max-height:clamp(150px,32dvh,360px);overflow:auto;overscroll-behavior:contain;padding:0 1px 7px}
+.marked-item {position:relative;border-radius:10px;border:1px solid #dce9e2;background:white;overflow-wrap:anywhere}
+.marked-item + .marked-item {margin-top:7px}
+.marked-item .mark-jump {display:block;width:100%;padding:10px 11px;background:transparent;color:#1d453c;text-align:left;font-size:14px;font-weight:500;line-height:1.55;overflow-wrap:anywhere}
+.mark-jump:enabled:hover,.mark-jump:focus-visible {background:#e8f5ef;outline-offset:-2px}
+.mark-jump:disabled {opacity:1;color:#61736e}
+.mark-heading {display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding-right:46px;margin-bottom:5px}
+.mark-heading time {color:#276457;font-variant-numeric:tabular-nums;font-size:13px;font-weight:650}
+.mark-heading .mark-chip {margin:0;font-weight:650}
+.marked-item .mark-remove {position:absolute;right:3px;top:2px;padding:9px 8px;background:transparent;color:#73544b;font-size:13px;font-weight:500}
+.mark-remove:hover {color:#923d28;text-decoration:underline}
+.marked-item .mark-warn {display:block;margin:0 11px 8px}
+#markRows details {border-top:1px solid #edf3ef;padding:0 11px;font-size:14px}
+#markRows summary {font-size:13px;font-weight:550}
+#markRows p {margin:0 0 10px;line-height:1.6;white-space:pre-wrap}
+.mark-times {display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.mark-times button {font-variant-numeric:tabular-nums;font-size:13px}
+#turns .turn-row:focus {background:#fff6dc;outline-color:#ac771e;outline-offset:-2px}
+#turns .turn-row:focus .pick {color:#413214}
+#followLive {margin-top:8px}
 @media(min-width:1080px) {
   #speechPanel:has(#transcriptSide #meetingNotePanel:not([hidden])) {
     grid-template-columns:minmax(0,1fr) clamp(300px,25vw,380px);gap:18px
   }
   #transcriptSide {position:sticky;top:12px;display:flex;flex-direction:column;max-height:min(78dvh,calc(100dvh - 24px));overflow:auto}
-  #meetingNotePanel {flex:none}
   #transcriptSide #speakerRail {position:static;display:flex;min-height:0}
   #transcriptSide #speakerNames {width:100%;min-height:240px}
   #transcriptSide:has(#meetingNotePanel[open]) .people-help {display:none}
@@ -157,7 +177,10 @@ footer a {font-size:14px;color:#376157}
     margin:0;box-shadow:0 4px 20px #163d3a29;background:white;max-width:calc(100vw - 24px)}
   #meetingNotePanel:not(.in-view),#transcriptSide:has(#speakerRail:not([hidden],.folded).in-view) #meetingNotePanel:not([open]) {visibility:hidden}
   #meetingNotePanel:not([open]) {border-radius:24px}
-  #meetingNotePanel summary {min-height:44px}
+  :is(#meetingNotePanel,#markList) > summary {min-height:44px}
+  #markRows {max-height:34dvh}
+  #markRows .mark-remove {min-height:42px;top:0}
+  #markRows summary {padding:11px 0}
   #meetingNotePanel:not([open]):not([data-error]) #meetingNoteBadge {display:none}
   #meetingNotePanel[open] {width:min(520px,calc(100vw - 24px));max-height:min(50dvh,var(--note-height,50dvh));overflow:auto;bottom:max(12px,env(safe-area-inset-bottom),var(--note-bottom,0px))}
   #meetingNotePanel[open] summary {position:sticky;top:0;background:white}

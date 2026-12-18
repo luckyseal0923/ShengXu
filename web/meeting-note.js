@@ -4,6 +4,14 @@
 const meetingNote = (() => {
   const panel = $("meetingNotePanel"), input = $("meetingNote"), save = $("saveMeetingNote");
   const reload = $("reloadMeetingNote"), badge = $("meetingNoteBadge");
+  // On narrow screens the two floating controls already occupy both corners.
+  function placeMarks() {
+    if (compactPeople.matches) $("turns").before($("markList"));
+    else panel.after($("markList"));
+  }
+  compactPeople.addEventListener("change", placeMarks);
+  placeMarks();
+
   let editor = null, timer, composing = false;
   const dirty = () => !!editor && (input.value !== editor.saved || !!editor.writing);
 
