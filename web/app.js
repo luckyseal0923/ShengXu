@@ -278,6 +278,7 @@ function controls() {
 }
 
 function resetLogin(text = "") {
+  $("retry").hidden=true;
   epoch++;
   listVersion++;
   clearTimeout(listTimer);
@@ -571,14 +572,21 @@ async function drain() {
         error="等待完成合併。"+err.message;
       }
     }
+  } catch (err) {
+    error="無法讀取暫存片段，請保留網站資料並確認瀏覽器允許儲存。";
+    throw err;
   } finally {
     draining=false;
     done();
     if (signedIn && generation===epoch) {
+      const retry=$("retry");
+      const recovered=!retry.hidden && !error;
+      retry.hidden=!error;
       if (error && failed.has(speechId) && savingMeeting===speechId)
-        minutesProgress("待上傳",error+" 恢復後按「重試待上傳片段」。");
-      if (error) message(error+" 恢復後按「重試待上傳片段」。");
+        minutesProgress("待上傳",error+" 請在智慧錄音頁重試待上傳片段。");
+      if (error) message(error+" 請在智慧錄音頁重試待上傳片段。");
       else if (completed) message("錄音上傳與合併完成。");
+      else if (recovered) message("待上傳片段已補傳。");
       if (changed) void refresh().catch(()=>{});
     }
   }
@@ -724,7 +732,12 @@ $("confirmStopRecording").onclick=event=>{
   current.stop();
   message("正在儲存最後片段…");
 };
-$("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>message(e.message))};window.addEventListener("online",()=>drain());
+$("retry").onclick=async()=>{
+  const generation=epoch;
+  try { await drain(); } catch { return; }
+  if (signedIn && generation===epoch) await refresh().catch(e=>message(e.message));
+};
+window.addEventListener("online",()=>drain().catch(()=>{}));
 function meetingRow(m) {
   const row = document.createElement("div");
   row.className = "item";

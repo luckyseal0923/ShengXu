@@ -22,7 +22,8 @@ test("library filters source, title, date, and issues before paging",()=>{
 function uploader(options={}) {
   const log=[], messages=[], removed=[];
   const queue={};
-  const c={epoch:1, signedIn:true, speechId:"",savingMeeting:"",dbPromise:queue, draining:false, drainTask:null,
+  const retry={hidden:true};
+  const c={$:id=>{assert.equal(id,"retry");return retry},epoch:1, signedIn:true, speechId:"",savingMeeting:"",dbPromise:queue, draining:false, drainTask:null,
     async all(store,q){assert.equal(q,queue);return store==="parts"?
       [{id:"A",key:"A1",index:1},{id:"B",key:"B0",index:0},{id:"A",key:"A0",index:0}].filter(p=>!removed.includes(p.key)):
       [{id:"A",finished:true},{id:"B",finished:true}]},
@@ -31,11 +32,12 @@ function uploader(options={}) {
     message(t){messages.push(t)},async refresh(){}};
   const src=read("app");
   vm.runInNewContext(src.slice(src.indexOf("async function drain()"),src.indexOf("function warnWhileRecording")),c);
-  return {c,log,messages,removed};
+  return {c,log,messages,removed,retry};
 }
 test("a blocked meeting retains its pending chunks while another finishes",async()=>{
-  const {c,log,messages,removed}=uploader();
+  const {c,log,messages,removed,retry}=uploader();
   await c.drain();
+  assert.equal(retry.hidden,false);
   assert.deepEqual(removed,["B0","B"]);
   assert.ok(log.at(-1).endsWith("/B/finish"));
   assert.equal(log.filter(s=>s.includes("/A/")).length,1);
