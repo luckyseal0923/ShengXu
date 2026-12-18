@@ -60,11 +60,20 @@ async def relay(ws, directory, authorized, *, playback=None):
             await playback(ws, Sink(), directory, authorized)
         else:
             check_at = started
+            probe_at = started
             while True:
                 message = await asyncio.wait_for(ws.receive(), timeout=12)
                 if message["type"] == "websocket.disconnect" or message.get("text") == "stop":
                     break
                 now = time.monotonic()
+                if message.get("text") == "check":
+                    if now < probe_at:
+                        continue
+                    probe_at = now + 1
+                    if not await asyncio.to_thread(authorized):
+                        raise ValueError("Stream stopped")
+                    await ws.send_json({"kind": "health"})
+                    continue
                 if now >= check_at:
                     if not await asyncio.to_thread(authorized):
                         raise ValueError("Stream stopped")
@@ -213,7 +222,7 @@ async def relay(ws, directory, authorized, *, playback=None):
 
     jobs = []
     try:
-        await ws.send_json({"kind": "ready", "provider": "local", "text_seconds": 1,
+        await ws.send_json({"kind": "ready", "provider": "local", "health_check": not playback, "text_seconds": 1,
                             "speaker_seconds": 1, "stream_speakers": True, "sentence_stream": True, "adaptive_stream": True})
         jobs = [asyncio.create_task(function()) for function in (warm, upload, recognize)]
         done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)

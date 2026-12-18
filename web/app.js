@@ -267,6 +267,7 @@ function resetLogin(text = "") {
   soundReady=false;
   clearSimulation();
   resetPrePlan();
+  withRecordingProtection("stop");
   withRecordingQuality("stop");
   stopStreaming();
   pendingMarks.clear();
@@ -570,6 +571,10 @@ function withRecordingQuality(method,...args) {
   try {if(typeof recordingQuality!=="undefined") return recordingQuality[method](...args);} catch {}
 }
 
+function withRecordingProtection(method,...args) {
+  try {if(typeof recordingProtection!=="undefined") return recordingProtection[method](...args);} catch {}
+}
+
 $("start").onclick = async () => {
   if (!signedIn || signingIn || busy() || $("livePanel").hidden || !recordingReady()) return;
   const plan = preflightPlan();
@@ -616,6 +621,7 @@ $("start").onclick = async () => {
   };
   current.onerror=e=>message("錄音發生錯誤，請檢查麥克風。"+(e.error?.message||"未知原因"));
   current.onstop=async()=>{
+    withRecordingProtection("stop");
     withRecordingQuality("stop");
     stopStreaming();
     stream.getTracks().forEach(t=>t.stop());
@@ -651,10 +657,11 @@ $("start").onclick = async () => {
   void watchSpeech(m, false);
   void startStreaming(m, stream, audio);
   withRecordingQuality("start",stream,audio);
-  } catch(e){withRecordingQuality("stop");if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
+  withRecordingProtection("start",current,stream,()=>checkLiveRecording(m.id,stream,current));
+  } catch(e){withRecordingProtection("stop");withRecordingQuality("stop");if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
-$("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;recorder.stop();message("正在儲存最後片段…") }};
+$("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;withRecordingProtection("stop");recorder.stop();message("正在儲存最後片段…") }};
 $("retry").onclick=async()=>{await drain();if(signedIn)await refresh().catch(e=>message(e.message))};window.addEventListener("online",()=>drain());
 function meetingRow(m) {
   const row = document.createElement("div");

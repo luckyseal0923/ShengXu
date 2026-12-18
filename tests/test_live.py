@@ -143,6 +143,28 @@ class Live(unittest.TestCase):
         self.assertEqual(self.mock.call_count,3)
         self.assertEqual(self.mock.call_args.args[2]["marks"],[])
 
+    def test_health_check_is_authorized_and_never_sent_to_the_model(self):
+        provider = Provider()
+        with patch.object(live, 'connect', return_value=provider), patch.object(provider, 'send', wraps=provider.send) as send:
+            with self.client.websocket_connect(self.base+'/live', headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                self.assertTrue(ws.receive_json()['health_check'])
+                ws.send_text('check')
+                self.assertEqual(ws.receive_json(), {'kind': 'health'})
+                send.assert_not_called()
+                ws.send_bytes(bytes(3200))
+                self.assertEqual(ws.receive_json()['text'], '暫時')
+                self.assertEqual(ws.receive_json()['count'], 2)
+                ws.send_text('stop')
+
+    def test_health_check_rejects_a_revoked_session(self):
+        with self.client.websocket_connect(self.base+'/live', headers=self.origin) as ws:
+            ws.send_text(self.tab);ws.receive_json()
+            self.client.delete('/api/session').raise_for_status()
+            ws.send_text('check')
+            with self.assertRaises(WebSocketDisconnect):
+                ws.receive_json()
+
     def test_failure_fallback_and_skip(self):
         self.assertTrue(transcription.claim_stream(self.d))
         transcription.commit_stream(self.d,[dict(at=0,end=1.2,text="已辨識",speaker=0)])

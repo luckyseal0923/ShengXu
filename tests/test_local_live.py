@@ -67,6 +67,25 @@ class LocalLive(unittest.TestCase):
             self.assertEqual(failed.status_code, 503)
             self.assertNotIn('private failure', failed.text)
 
+    def test_health_check_uses_no_inference_and_keeps_the_same_stream(self):
+        with patch.object(local_models, 'live_speakers') as voices:
+            with self.client.websocket_connect(self.base+'/live', headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                self.assertTrue(ws.receive_json()['health_check'])
+                ws.send_text('check')
+                self.assertEqual(ws.receive_json(), {'kind': 'health'})
+                voices.assert_not_called()
+                ws.send_text('stop')
+        self.cloud.assert_not_called()
+
+    def test_health_check_rejects_a_revoked_session(self):
+        with self.client.websocket_connect(self.base+'/live', headers=self.origin) as ws:
+            ws.send_text(self.tab);ws.receive_json()
+            self.client.delete('/api/session').raise_for_status()
+            ws.send_text('check')
+            with self.assertRaises(WebSocketDisconnect):
+                ws.receive_json()
+
     def test_one_second_head_is_tentative_then_confirmed_without_resegmenting(self):
         calls = 0
         def window(directory, pcm, *, prefix=0., cancelled=None, recognition=False, known=None, anchors=None, shown=None):

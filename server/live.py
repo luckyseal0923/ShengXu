@@ -67,7 +67,7 @@ async def _relay(ws, directory, authorized, playback, changed):
                 if terms != active:
                     await configure(terms)
 
-        await ws.send_json({"kind": "ready"})
+        await ws.send_json({"kind": "ready", "health_check": not playback})
         start = time.monotonic()
 
         async def upload():
@@ -75,6 +75,7 @@ async def _relay(ws, directory, authorized, playback, changed):
                 return await playback(ws, upstream, directory, authorized)
             sent = 0
             check_at = start
+            probe_at = start
             while True:
                 msg = await asyncio.wait_for(ws.receive(), timeout=12)
                 if msg["type"] == "websocket.disconnect":
@@ -82,6 +83,15 @@ async def _relay(ws, directory, authorized, playback, changed):
                 if msg.get("text") == "stop":
                     await upstream.send('{"type":"CloseStream"}')
                     return
+                if msg.get("text") == "check":
+                    now = time.monotonic()
+                    if now < probe_at:
+                        continue
+                    probe_at = now + 1
+                    if not await asyncio.to_thread(authorized):
+                        raise ValueError()
+                    await ws.send_json({"kind": "health"})
+                    continue
                 frame = msg.get("bytes")
                 if not frame or len(frame) > 16000 or len(frame) % 2:
                     raise ValueError()

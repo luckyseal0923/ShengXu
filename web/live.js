@@ -41,6 +41,7 @@ function closeRelay(c) {
   showTermStatus();
   resetFollow();
   clearInterval(c.guard);
+  c.health?.finish(false);
   if (c.node) {
     c.node.port.onmessage = null;
     c.node.disconnect();
@@ -99,7 +100,7 @@ function receiveTurns(c, data) {
 }
 
 async function startStreaming(meeting, stream, audio) {
-  const c = capture = {meeting, audio, running:true, tail:"", ready:false};
+  const c = capture = {meeting, audio, running:true, tail:"", ready:false,lastPCM:Date.now()};
   startSoundMatch(meeting);
   $("quickLive").hidden = $("captureTools").hidden = false;
   const local=meeting.model_provider === "local";
@@ -115,9 +116,9 @@ async function startStreaming(meeting, stream, audio) {
   };
   try {
     if (!audio) return fallback();
-    let lastPCM = Date.now();
     c.guard = setInterval(() => {
-      if (Date.now() - lastPCM > 8000) fallback();
+      if(document.visibilityState==="hidden" || Date.now()<c.resumingUntil) return;
+      if (Date.now() - c.lastPCM > 8000) fallback();
     }, 2000);
     await audio.audioWorklet.addModule("/static/pcm.js?v=20261216-live1");
     if (!c.running) return;
@@ -138,10 +139,12 @@ async function startStreaming(meeting, stream, audio) {
       const data = JSON.parse(event.data);
       if (data.kind === "ready") {
         c.ready = true;
+        c.canCheck=data.health_check===true;
         for (const frame of waiting) ws.send(frame);
         waiting.length = 0;
         $("streamStatus").textContent = local ? "地端即時轉錄中 · 文字與講者一起更新，同一講者沿用編號；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
-      } else if (data.kind === "keyterms") receiveTermStatus(c,data);
+      } else if (data.kind === "health") {c.lastHealthy=Date.now();c.health?.finish(true);}
+      else if (data.kind === "keyterms") receiveTermStatus(c,data);
       else if (data.kind === "turns") receiveTurns(c, data);
       else if (data.kind === "refresh") void watchSpeech(c.meeting,false);
       else if (data.kind === "status") $("streamStatus").textContent=data.text;
@@ -152,7 +155,7 @@ async function startStreaming(meeting, stream, audio) {
     c.node.onprocessorerror = fallback;
     c.node.port.onmessage = event => {
       if (!c.running) return;
-      lastPCM = Date.now();
+      c.lastPCM = Date.now();
       if (waiting.length >= 105 || ws.bufferedAmount > 256000) return fallback();
       c.recentAudio.add(event.data);
       if (!c.ready) waiting.push(event.data);
@@ -161,6 +164,55 @@ async function startStreaming(meeting, stream, audio) {
     };
     c.source.connect(c.node).connect(audio.destination);
   } catch { fallback(); }
+}
+
+function checkLiveConnection(c) {
+  if(!c?.running || c.ws?.readyState!==WebSocket.OPEN) return Promise.resolve(false);
+  if(!c.canCheck) return Promise.resolve(null);
+  if(c.lastHealthy && Date.now()-c.lastHealthy<1000) return Promise.resolve(true);
+  if(c.health) return c.health.promise;
+  let finish,timer;
+  const promise=new Promise(resolve=>{finish=ok=>{
+    clearTimeout(timer);if(c.health?.finish===finish) c.health=null;resolve(ok);
+  };});
+  c.health={promise,finish};
+  timer=setTimeout(()=>finish(false),1800);
+  try {c.ws.send("check");} catch {finish(false);}
+  return promise;
+}
+
+async function checkLiveRecording(id,stream,recorder) {
+  const c=capture?.meeting.id===id ? capture : null;
+  const began=Date.now();
+  let resumed=Promise.resolve();
+  if(c?.running) {
+    c.resumingUntil=began+3000;
+    if(c.audio && c.audio.state!=="running" && c.audio.state!=="closed") {
+      try {resumed=Promise.resolve(c.audio.resume()).catch(()=>{});} catch {}
+    }
+  }
+  let timer;
+  await Promise.race([resumed,new Promise(resolve=>{timer=setTimeout(resolve,1200);})]);
+  clearTimeout(timer);
+  while(c?.running && !c.ready && Date.now()-began<800)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  const connected=await checkLiveConnection(c);
+  // Give a resumed worklet a short chance to deliver a real PCM packet.
+  while(c?.running && c.lastPCM<began && Date.now()-began<2200)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  const tracks=stream.getAudioTracks();
+  let input;
+  if(recorder.state==="inactive" || !tracks.length || tracks.every(t=>t.readyState==="ended"))
+    input={text:"麥克風或錄音已中斷，請結束這場後重新開始。",kind:"bad"};
+  else if(recorder.state==="paused" || tracks.every(t=>t.muted || !t.enabled))
+    input={text:"收音暫停或暫無訊號，請檢查麥克風與錄音狀態。",kind:"warn"};
+  else if(c?.running && c.audio?.state==="running" && c.lastPCM>=began)
+    input={text:"收音處理已恢復，持續收到音訊片段。",kind:"good"};
+  else input={text:"麥克風已連接，尚未確認持續音訊；請重新檢查。",kind:"warn"};
+  const connection=connected===true ? {text:"即時連線已收到伺服器回應。",kind:"good"} :
+    connected===null ? {text:"連線已開啟，此版本無法確認伺服器回應。",kind:"warn"} :
+    {text:"即時連線未回應或已中斷，請留意原音保存；會後可再轉錄。",kind:"warn"};
+  return {input,connection};
 }
 
 $("backLive").onclick = async () => {
