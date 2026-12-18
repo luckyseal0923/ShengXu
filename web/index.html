@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-02"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-02"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-03"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-03"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -336,27 +336,9 @@
   <p class="hint" id="sharedStatus" role="status" hidden></p>
 </section>
 <div id="meetingResult" hidden>
-<section class="card" id="notesPanel" tabindex="-1" hidden aria-labelledby="notesTitle">
-  <div class="top"><h2 id="notesTitle">會議紀錄</h2><span class="badge" id="notesProvider">Gemini</span></div>
-  <div class="result-links"><button class="jump-link" data-jump="speechPanel">查看逐字稿 ↓</button></div>
-  <p id="notesMeeting" class="hint"></p>
-  <p id="notesState" role="status" class="hint"></p>
-  <div id="minutesFormat" hidden>
-    <div class="minutes-switch" role="group" aria-label="會議紀錄版本" aria-describedby="minutesHint">
-      <button type="button" id="minutesBrief" aria-controls="notesBody" aria-pressed="true">摘要版</button>
-      <button type="button" id="minutesFull" aria-controls="notesBody" aria-pressed="false">詳細版</button>
-    </div>
-    <p id="minutesHint" class="hint"></p>
-  </div>
-  <div id="notesBody"></div>
-  <div class="row">
-    <button type="button" id="makeNotes" hidden>產生會議紀錄</button>
-    <button type="button" id="downloadNotes" class="small" hidden>下載會議紀錄 TXT</button>
-  </div>
-</section>
 <section class="card" id="speechPanel" tabindex="-1" hidden>
   <div id="transcriptColumn">
-  <div class="top"><h2>繁中逐字稿</h2><span class="badge" id="speechProvider">Deepgram · Nova-3</span></div>
+  <div class="top"><h2>即時逐字稿</h2><span class="badge" id="speechProvider">Deepgram · Nova-3</span></div>
   <p class="hint" id="speechTitle"></p>
   <div class="top speech-status">
     <p class="hint" id="speechState" role="status"></p>
@@ -435,8 +417,7 @@
   <div id="partial" hidden></div>
   <button id="followLive" class="small" type="button" hidden>跳到最新發言 ↓</button>
   <div class="row" id="speechActions" hidden>
-    <button id="downloadText" class="secondary" type="button">下載逐字稿</button>
-    <button id="speechNotes" type="button" aria-controls="notesPanel" hidden>產生會議紀錄</button>
+    <button id="downloadText" hidden class="secondary" type="button">下載逐字稿</button>
   </div>
   </div>
   <div id="transcriptSide">
@@ -480,16 +461,52 @@
   </aside>
   </div>
 </section>
+<section class="card" id="notesPanel" tabindex="-1" hidden aria-labelledby="notesTitle">
+  <div class="top"><h2 id="notesTitle">會議紀錄</h2><span class="badge" id="notesProvider">Gemini</span></div>
+  <div id="minutesSummary"><span id="minutesStage" class="badge"></span><span id="minutesVersion"></span></div>
+  <p id="notesMeeting" class="hint"></p>
+  <p id="notesState" role="status" class="hint"></p>
+  <details id="minutesChanges" hidden>
+    <summary id="changesTitle">查看修改內容</summary>
+    <div id="changesBody"></div>
+  </details>
+  <div id="revisionControls" hidden>
+    <label for="revisionReason">修訂原因 <span class="hint">可修改建議內容，請勿填入個資</span></label>
+    <input id="revisionReason" type="text" maxlength="160" autocomplete="off" required>
+  </div>
+  <button type="button" id="makeNotes" hidden>產生會議紀錄</button>
+  <div id="minutesFormat" hidden>
+    <div class="minutes-switch" role="group" aria-label="會議紀錄顯示方式" aria-describedby="minutesHint">
+      <button type="button" id="minutesBrief" aria-controls="notesBody" aria-pressed="true">摘要版</button>
+      <button type="button" id="minutesFull" aria-controls="notesBody" aria-pressed="false">詳細版</button>
+    </div>
+    <p id="minutesHint" class="hint"></p>
+  </div>
+  <div id="notesBody"></div>
+  <div class="row">
+    <button type="button" id="approveMinutes" hidden>人工定稿</button>
+    <button type="button" id="downloadNotes" class="small" hidden>下載會議紀錄 TXT</button>
+  </div>
+  <details id="minutesHistory" hidden>
+    <summary id="historyTitle">修訂歷程</summary>
+    <p class="hint">每版保留當時的逐字稿、講者、標記、筆記與會議資料。修改或清空目前內容後，歷史版本仍會保留。</p>
+    <div id="historyList"></div>
+  </details>
+</section>
 </div>
+<dialog id="historyDialog" aria-labelledby="historyHeading">
+  <div class="top"><h2 id="historyHeading">修訂歷程</h2><button type="button" class="small" id="closeHistory">關閉</button></div>
+  <div id="historyContent"></div>
+</dialog>
 <dialog id="stopRecordingDialog" aria-labelledby="stopRecordingTitle" aria-describedby="stopRecordingHint">
   <h2 id="stopRecordingTitle">結束本場錄音？</h2>
   <p id="stopRecordingHint">目前仍持續錄音。確定結束後會儲存原音，並接續會後處理。</p>
   <div class="row"><button type="button" id="keepRecording" autofocus>繼續錄音</button><button type="button" id="confirmStopRecording" class="stop">確定結束</button></div>
 </dialog>
-<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-02</span>
+<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-03</span>
     <nav aria-label="網站資訊">
       <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-01"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-02"></script><script src="/static/speakers.js?v=SX-261219-01"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=SX-261218-04"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-02"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=SX-261219-01"></script></body></html>
+</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-03"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-03"></script><script src="/static/speakers.js?v=SX-261219-03"></script><script src="/static/inline.js?v=SX-261219-03"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=SX-261219-03"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/minutes-history.js?v=SX-261219-03"></script><script src="/static/simulation.js?v=SX-261219-01"></script></body></html>

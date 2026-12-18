@@ -411,7 +411,15 @@ function renderTurns(append = false) {
       pick.dataset.index=index;
       pick.setAttribute("aria-pressed",String(picks.has(index)));
       pick.onclick=selectTurn;
-      line.append(title,pick);
+      const head=element("div","","voice-heading");
+      head.append(title);
+      for (const tag of new Set(matches.map(m=>m.tag))) {
+        const chip=element("span",(tag==="重點"?"★ ":"")+tag,"turn-label");
+        chip.dataset.tag=tag;
+        chip.title=matches.filter(m=>m.tag===tag).map(markName).join("\n");
+        head.append(chip);
+      }
+      line.append(head,pick);
       stack.append(line);
     }
     addInline(row,stack,turn,index,opts,matches);
@@ -419,7 +427,8 @@ function renderTurns(append = false) {
     else box.append(row);
   }
   $("quickLive").hidden = capture?.meeting.id !== speechId;
-  $("speechActions").hidden = !turns.length;
+  $("downloadText").hidden = !currentSpeech.final || !turns.length;
+  $("speechActions").hidden = $("downloadText").hidden;
   $("markTools").hidden = !turns.length && !markData.items.length;
   if (!append) updatePick();
   if (caret && inlineDraft?.input.isConnected && document.activeElement!==active) {

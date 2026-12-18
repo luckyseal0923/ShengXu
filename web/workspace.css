@@ -243,3 +243,35 @@ footer a {font-size:14px;color:#376157}
   #meetings .item button,.recording-extra summary {padding:8px;font-size:14px}
   #meetings .item button + button {margin-left:0}
 }
+
+/* Keep applied labels attached to the speaker when the name changes. */
+.voice-heading,#minutesSummary,.history-tools,.history-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#turns .voice-heading .person-link {width:auto;margin-bottom:0}
+.turn-label {font-size:13px;line-height:1.6;font-weight:650;color:#145743;background:#ddf1e8;border-radius:7px;padding:1px 8px}
+.turn-label[data-tag="重點"] {background:#ffefc9;color:#7c4b00}
+.turn-label[data-tag="待決議"] {background:#ffebdd;color:#8e3f14}
+.turn-label[data-tag="下次追蹤"] {background:#e0ecff;color:#224d8b}
+#minutesSummary {margin:12px 0 4px;gap:10px;font-size:14px;color:#355e55}
+#minutesStage {font-weight:700}
+#minutesVersion:empty,#speechState:empty,#notesPanel .row:not(:has(button:not([hidden]))) {display:none}
+#notesPanel[data-stage="待更新"] #minutesStage,#notesPanel[data-stage="待更新"] #notesState {background:#fff4d9;color:#815011}
+#notesPanel[data-stage="處理失敗"] #minutesStage,#notesPanel[data-stage="處理失敗"] #notesState {background:#fff0ea;color:#923a20}
+#notesPanel :is(#notesState,#minutesChanges,#minutesHistory) {border-radius:12px;background:#f2f7f4;padding:12px 15px;margin:12px 0;line-height:1.65}
+#notesPanel summary,#historyDialog summary {cursor:pointer;font-weight:650;color:#1c5e50}
+#revisionControls {max-width:72ch;margin:14px 0}
+#revisionControls label {display:block;font-weight:650}
+#revisionReason {width:100%;margin-top:6px}
+#notesPanel #makeNotes {width:auto;min-height:44px;padding:10px 20px}
+.history-row,.revision-item {padding:12px 0;border-top:1px solid #d4e4dd;margin-top:8px}
+.history-row {justify-content:space-between;gap:12px}
+.history-row p,.revision-item p {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.history-tools button {width:auto;background:#fff;border:1px solid #cedfd6;min-height:38px;padding-inline:13px}
+#historyDialog {width:min(92vw,850px);max-height:85vh;border:none;border-radius:18px;padding:0 22px 20px;color:#173f36}
+#historyDialog::backdrop {background:#102e2866}
+#historyDialog .top {position:sticky;top:0;background:white;padding:16px 0;border-bottom:1px solid #d4e4dd;gap:12px}
+#historyHeading {font-size:19px;margin:0}
+#historyContent {line-height:1.75;overflow-wrap:anywhere}
+.history-text {white-space:pre-wrap;margin:16px 0}
+.revision-old,.revision-new {border-radius:9px;padding:10px 12px}
+.revision-old {color:#863e26;background:#fff1ec}
+.revision-new {color:#155b48;background:#e7f5ed}

@@ -643,6 +643,7 @@ def transcript(meeting: str, request: Incoming):
     data["marks"] = marks.read(d)
     data.update(speakers.project(data, data["marks"]))
     data.update(speaker_names.resolve(speaker_names.read(d),data,data["marks"]))
+    data["meeting_state"] = read(d)["state"]
     data["minutes"] = minutes.status(d, data)
     return data
 
@@ -769,8 +770,43 @@ def start_transcription(meeting: str, request: Incoming, summarize: bool = False
     return transcription.brief(d)
 
 
+class MinutesRequest(BaseModel):
+    token: str = Field(default="", max_length=64)
+    reason: str = Field(default="", max_length=160)
+
+
+class Approval(BaseModel):
+    token: str = Field(min_length=64, max_length=64)
+    number: int = Field(ge=1)
+
+
+@app.get("/api/meetings/{meeting}/minutes")
+def minutes_status(meeting: str, request: Incoming):
+    d = folder(meeting, auth(request))
+    return minutes.status(d, transcription.status(d))
+
+
+@app.get("/api/meetings/{meeting}/minutes/versions/{number}")
+def minutes_version(meeting: str, number: int, request: Incoming):
+    d = folder(meeting, auth(request))
+    try:
+        return minutes.get_version(d, number)
+    except ValueError as exc:
+        raise HTTPException(404, "找不到這個版本。") from exc
+
+
+@app.post("/api/meetings/{meeting}/minutes/approve")
+def approve_minutes(meeting: str, body: Approval, request: Incoming):
+    owner = auth(request)
+    d = folder(meeting, owner)
+    try:
+        return minutes.manual(d, sessions.account_name(owner) or owner, body.token, approve=body.number)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @app.post("/api/meetings/{meeting}/minutes", status_code=202)
-def request_minutes(meeting: str, request: Incoming):
+def request_minutes(meeting: str, request: Incoming, body: MinutesRequest | None = None):
     owner = auth(request)
     d = folder(meeting, owner)
     if local_models.provider(d) == "local":
@@ -778,11 +814,11 @@ def request_minutes(meeting: str, request: Incoming):
             raise HTTPException(503, "地端摘要模型尚未就緒。")
     elif not gemini.configured():
         raise HTTPException(503, "尚未設定 Gemini 金鑰")
-    data = transcription.status(d)
-    if not data["final"] or not data["turns"]:
-        raise HTTPException(409, "請先完成整場轉錄，並確認有可辨識的語音。")
-    minutes.enqueue(d, data)
-    return minutes.status(d, data)
+    body = body or MinutesRequest()
+    try:
+        return minutes.manual(d, sessions.account_name(owner) or owner, body.token, body.reason)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/meetings/{meeting}/marks")

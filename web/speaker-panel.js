@@ -144,6 +144,7 @@ async function writePerson(p,name,key) {
   }
 }
 function refreshPersonLabels() {
+  if (currentSpeech?.final) renderMinutes(currentSpeech.minutes);
   // Keep selection, scroll, open inline editors and ongoing audio intact.
   syncInlineNames(inlineOptions());
   renderPeople();

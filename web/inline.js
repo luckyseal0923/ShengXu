@@ -137,8 +137,8 @@ function addInline(row,pick,t,index,opts,matches) {
   }
   controls.append(tags);
   for (const m of matches) {
-    if (!m.note && exactSingle(m,t)) continue;
-    const chip=element("span",markName(m)+(m.spans.length>1?" · 多段":""),"mark-chip");
+    if (!m.note) continue;
+    const chip=element("span",markName(m),"mark-chip");
     chip.dataset.tag=m.tag;
     content.append(chip);
   }
@@ -218,7 +218,7 @@ function quickTag(index,tag,note="") {
       throw Error($("markStatus").textContent || "標記未儲存。");
     }
     if (draft && draft===inlineDraft) closeInlineNote();
-    return old?"已移除「"+tag+"」":"已標記「"+tag+"」";
+    return old?"已移除「"+tag+"」":"";
   });
 }
 function quickSpeaker(index,n,key) {

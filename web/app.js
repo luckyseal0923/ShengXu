@@ -614,6 +614,8 @@ async function drain() {
     draining=false;
     done();
     if (signedIn && generation===epoch) {
+      if (error && failed.has(speechId) && savingMeeting===speechId)
+        minutesProgress("待上傳",error+" 恢復後按「重試待上傳片段」。");
       if (error) message(error+" 恢復後按「重試待上傳片段」。");
       else if (completed) message("錄音上傳與合併完成。");
       if (changed) void refresh().catch(()=>{});
@@ -686,6 +688,14 @@ $("start").onclick = async () => {
     stopStreaming();
     stream.getTracks().forEach(t=>t.stop());
     clearInterval(timer);
+    // Rendering the result card must never interrupt persistence of the last audio chunk.
+    queueMicrotask(()=>{
+      if (generation!==epoch || id!==speechId) return;
+      savingMeeting=id;
+      $("speechState").textContent="錄音已結束";
+      renderMinutes(currentSpeech?.minutes);
+      $("notesPanel").scrollIntoView({block:"nearest"});
+    });
     try {
       if (speechId === id && meetingNote.dirty()) await meetingNote.flush();
       await writes;
@@ -696,6 +706,7 @@ $("start").onclick = async () => {
       if (generation===epoch) await refresh();
     } catch(e) {
       message("錄音尚未完成，請保留本頁並檢查。"+e.message);
+      if (generation===epoch && speechId===id) minutesProgress("處理失敗","錄音尚未完成，請保留本頁並檢查。"+e.message);
     } finally {
       window.removeEventListener("beforeunload",warnWhileRecording);
       timer=null;
@@ -960,6 +971,7 @@ function resetSpeech() {
   localModelSettings = {configured:false,summary:false};
   localWarmStates.clear();
   localWarmPromises.clear();
+  savingMeeting = "";
   clearMinutes();
   resetMarks();
   resetVoicePanel();
@@ -1022,7 +1034,12 @@ function speechRow(m, row, tools) {
   }
   const notesStatus = m.speech?.minutes?.status;
   if (notesStatus === "working") status.textContent += " · 紀錄整理中";
-  if (notesStatus === "complete") status.textContent += finished && state === "complete" ? " · 會議紀錄已完成" : " · 暫定摘要已更新";
+  if (notesStatus === "complete") {
+    const summary = m.speech.minutes;
+    status.textContent += finished && state === "complete"
+      ? " · 會議紀錄第 "+(summary.number || 1)+" 版"+(summary.approved ? "已定稿" : "待確認")
+      : " · 暫定摘要已更新";
+  }
   if (notesStatus === "failed") status.textContent += " · 紀錄待重試";
   status.className=state==="failed" || notesStatus==="failed" ? "needs-attention" : "transcript-status";
   row.append(status);
@@ -1115,12 +1132,11 @@ async function watchSpeech(m, scroll, source = null) {
     if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
     syncResult();
-    if (scroll && change === workspaceRevision && !busy()) $("speechPanel").before($("notesPanel"));
-    $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
-      (data.status !== "working" && data.message ? data.message : data.final
-        ? (data.turns.length ? "點講者代號可命名，請核對發言內容。" : "未辨識到語音。")
-        : m.state === "complete" && data.status === "working" ? "正在核對整場發言者，完成後自動更新。"
-        : "暫稿的發言者編號僅供參考，會後以整場轉錄為準。");
+    $("speechState").textContent = data.final
+      ? (data.turns.length ? "點講者姓名可編輯，點發言文字可選取多段。" : "未辨識到語音。")
+      : data.meeting_state === "complete" || savingMeeting===speechId
+        ? (data.turns.length ? "會中暫稿" : "")
+        : data.message || "會中暫稿 · 講者將於會後核對。";
     renderTurns();
     if (isStreaming(m.id)) showPartial();
     if (m.source === "simulation") refreshSimulationSpeech(m);
@@ -1141,10 +1157,11 @@ function displayClock(at) {
 
 const speechText = () => currentSpeech.turns.map((t,i) => voiceLines(t,i).map(p=>p.label + "　" + p.text).join("\n")).join("\n");
 $("downloadText").onclick = () => {
+  if (!signedIn || !currentSpeech?.final || !currentSpeech.turns.length) return;
   const url = URL.createObjectURL(new Blob(["\uFEFF", speechText() + exportMarks()], {type:"text/plain;charset=utf-8"}));
   const a = document.createElement("a");
   a.href = url;
-  a.download = (currentSpeech.final ? "逐字稿-" : "暫稿-") + speechId + ".txt";
+  a.download = "逐字稿-" + speechId + ".txt";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
@@ -1154,50 +1171,6 @@ let detailedMinutes = false;
 function summaryAvailable() {
   return currentSpeech?.model_provider === "local" ? localModelSettings.summary : minutesReady;
 }
-function clearMinutes(resetFormat = true) {
-  if (resetFormat) detailedMinutes = false;
-  $("minutesFormat").hidden = true;
-  $("notesPanel").hidden = true;
-  $("speechNotes").hidden = $("makeNotes").hidden = $("downloadNotes").hidden = true;
-  $("notesBody").replaceChildren();
-  $("notesMeeting").textContent = $("notesState").textContent = notesDownload = "";
-}
-
-function renderMinutes(result, meeting) {
-  clearMinutes(false);
-  if (!currentSpeech || !result) return;
-  const ready = currentSpeech.final && currentSpeech.turns.length > 0;
-  const working = result.status === "working";
-  const failed = result.status === "failed";
-  const notes = result.notes;
-  const stale = !!notes && (result.stale || (result.version || 0) !== (markData.summary_version ?? markData.version));
-  if (!ready && !notes && !failed && !working && !meeting?.auto_minutes) return;
-  const local = currentSpeech.model_provider === "local";
-  const available = summaryAvailable();
-  if (!available && !notes && !failed && !working) return;
-  $("notesPanel").hidden = false;
-  $("notesProvider").textContent = local ? "地端 Ollama" : "Gemini";
-  $("notesTitle").textContent = ready ? "會議紀錄" : "會中暫定重點";
-  $("notesMeeting").textContent = (planOf().topic || $("speechTitle").textContent) + (planOf().attendees ? " · 出席 "+planOf().attendees+" 人" : "");
-  $("makeNotes").hidden = !ready || !available || working || (!!notes && !stale && !failed);
-  $("makeNotes").textContent = failed ? "重新產生會議紀錄" : stale ? "更新會議紀錄" : "產生會議紀錄";
-  const action = $("speechNotes");
-  action.hidden = $("makeNotes").hidden && !notes && !working;
-  action.textContent = !$("makeNotes").hidden ? $("makeNotes").textContent
-    : working ? "查看整理進度" : ready ? "產生會議紀錄" : "查看暫定摘要";
-  $("notesState").textContent = working
-    ? (ready ? "正在核對整場逐字稿…" : "更新暫定摘要中…") + (notes ? " 下方保留前一次結果。" : "")
-    : failed ? result.message + (notes ? " 下方保留前一次結果。" : " 逐字稿已保留。")
-    : stale ? (ready ? "筆記、會議資料或標記已變更。下方仍為舊版，請按「更新會議紀錄」。" : "已儲存的變更會納入下一次整理。")
-    : notes ? (ready ? "可直接切換版本。點時間核對原始發言後再使用。" : "依已轉錄內容暫擬，會後將以整場逐字稿重新整理。")
-    : ready ? (local ? "可由地端 Ollama 整理這份逐字稿。" : "可將這份逐字稿送 Google Gemini 整理，無須再次轉錄。")
-    : currentSpeech.final ? "未辨識到語音，沒有送出會議紀錄請求。"
-    : currentSpeech.status === "failed" ? "轉錄尚未完成，請先處理錄音。" : "等候可用的逐字稿。";
-  if (!notes) return;
-
-  renderMinutesBody(notes, ready);
-}
-
 function renderMinutesBody(notes, ready) {
   const full = ready && detailedMinutes;
   const edition = full ? "詳細版" : "摘要版";
@@ -1207,7 +1180,7 @@ function renderMinutesBody(notes, ready) {
   $("minutesHint").textContent = full
     ? "包含討論脈絡與理由，可展開原文核對。下載檔保留時間，不附原文。"
     : "快速掌握決議、待辦和待確認事項。選詳細版可看討論過程。";
-  $("downloadNotes").textContent = ready ? "下載" + edition + " TXT" : "下載暫定重點 TXT";
+  $("downloadNotes").textContent = "下載" + edition + " TXT";
   const body = $("notesBody");
   body.replaceChildren();
   const lines = [$("notesTitle").textContent + (ready ? " · " + edition : ""), $("notesMeeting").textContent, "", notes.overview];
@@ -1283,8 +1256,10 @@ function renderMinutesBody(notes, ready) {
   section("待辦事項", notes.actions, "尚未確認有待辦事項。");
   section("下次追蹤", notes.followups || []);
   section("待確認事項", notes.questions);
+  if (ready) lines.splice(1,0,$("minutesVersion").textContent,
+    $("minutesStage").textContent + " · " + (currentSpeech.minutes.history?.at(-1)?.reason || ""));
   notesDownload = lines.join("\n");
-  $("downloadNotes").hidden = false;
+  $("downloadNotes").hidden = !ready;
 }
 
 function chooseMinutesFormat(full) {
@@ -1295,44 +1270,7 @@ function chooseMinutesFormat(full) {
 $("minutesBrief").onclick = () => chooseMinutesFormat(false);
 $("minutesFull").onclick = () => chooseMinutesFormat(true);
 
-$("speechNotes").onclick = () => {
-  if ($("makeNotes").hidden) {
-    // Reuse the saved Gemini result for both editions, including when offline.
-    if (currentSpeech?.final && currentSpeech.minutes?.notes) chooseMinutesFormat(detailedMinutes);
-    library.jump("notesPanel");
-    return;
-  }
-  $("makeNotes").click();
-};
-
-$("makeNotes").onclick = async () => {
-  if (!signedIn || $("makeNotes").hidden || !currentSpeech?.final || !summaryAvailable()) return;
-  const local = currentSpeech.model_provider === "local";
-  if (!confirm(local ? "由地端 Ollama 整理逐字稿、會議資料與標記。開始產生會議紀錄？" :
-      "確認與會者同意後，將整場逐字稿、會議筆記、會前資料、文件文字、術語、時間對應的標記、校正及備註送 Google Gemini 產生會議紀錄。會使用額度，請勿傳送病人資料或機密內容。")) return;
-  const id = speechId, generation = epoch;
-  $("speechNotes").disabled = $("makeNotes").disabled = true;
-  try {
-    if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("會議筆記尚未儲存，請先重試儲存再產生紀錄。");
-    if (generation !== epoch || speechId !== id) return;
-    $("notesState").textContent = local ? "正在以地端 Ollama 產生會議紀錄…" : "正在請 Gemini 產生會議紀錄…";
-    $("notesPanel").scrollIntoView({block:"start"});
-    const result = await (await api("/api/meetings/" + id + "/minutes", {method:"POST"})).json();
-    if (generation !== epoch || speechId !== id) return;
-    currentSpeech.minutes = result;
-    renderMinutes(result);
-    await refresh();
-  } catch (err) {
-    if (generation === epoch && id === speechId) $("notesState").textContent = err.message;
-  } finally { $("speechNotes").disabled = $("makeNotes").disabled = false; }
-};
-
 $("downloadNotes").onclick = () => {
-  if (!notesDownload || !signedIn) return;
-  const url = URL.createObjectURL(new Blob(["\uFEFF", notesDownload], {type:"text/plain;charset=utf-8"}));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = (currentSpeech.final ? "會議紀錄-" + (detailedMinutes ? "詳細版-" : "摘要版-") : "暫定重點-") + speechId + ".txt";
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  if (!notesDownload || !signedIn || !currentSpeech?.final) return;
+  downloadMinutesText(notesDownload,currentSpeech.minutes.history.at(-1),detailedMinutes ? "詳細版" : "摘要版");
 };
