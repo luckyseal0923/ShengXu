@@ -417,7 +417,7 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
     m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
          "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
          "auto_minutes": summarize, "stream": transcribe and stream, "model_provider": provider,
-         "voice_match": not local and match and transcribe and stream}
+         "voice_match": match and transcribe and stream}
     if local:
         m["asr_model"] = asr_model if asr_model is not None else local_models.asr_model()
     label = recording_names.request_label(request)
@@ -854,7 +854,7 @@ async def match_voices(meeting: str, ws: WebSocket):
         device = marker == "device"
         token = ws.cookies.get(COOKIE) if device else marker
         identity = sessions.identity(token, device)
-        if not identity or not voice_model.configured():
+        if not identity:
             await ws.close(code=1008)
             return
         d = folder(meeting, identity[0])
@@ -867,7 +867,16 @@ async def match_voices(meeting: str, ws: WebSocket):
         if not authorized():
             await ws.close(code=1008)
             return
-        await voice_match.serve(ws,d,read(d).get("source")=="simulation",authorized)
+        local = local_models.provider(d) == "local"
+        if local:
+            ready = await asyncio.to_thread(local_models.settings, local_models.asr_model(d))
+            available = ready.get("configured") and ready.get("realtime")
+        else:
+            available = await asyncio.to_thread(voice_model.configured)
+        if not available or not authorized():
+            await ws.close(code=1008)
+            return
+        await voice_match.serve(ws,d,read(d).get("source")=="simulation",authorized,local=local)
     except Exception:
         # This opt-in socket must not affect the main recorder or expose provider data.
         pass

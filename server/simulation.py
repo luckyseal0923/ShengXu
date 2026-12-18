@@ -62,7 +62,7 @@ def prepare(source, original, d, options):
     meeting = {"id": d.name, "source": "simulation", "mode": options.mode, "model_provider": options.provider, "origin": source.name,
                "original_title": title, "filename": "模擬 · " + title, "state": "simulating",
                "created_at": time.time(), "mime": original["mime"], "size": (source/"recording.original").stat().st_size,
-               "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match and not local,
+               "parts": {}, "stream": streaming, "auto_transcribe": streaming, "voice_match": options.voice_match and (not local or options.mode == "local_stream"),
                "auto_minutes": options.summarize, "position": 0, "checkpoint": 0}
     if local:
         meeting["asr_model"] = options.asr_model if options.asr_model is not None else local_models.asr_model()

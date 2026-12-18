@@ -4,7 +4,7 @@ import json
 import threading
 import time
 
-from server import gemini, local_models, transcription
+from server import gemini, local_models, transcription, voice_match
 from server.local_speakers import Tracker
 from server.local_speakers import unit
 from server.local_captions import Captions
@@ -42,6 +42,8 @@ async def relay(ws, directory, authorized, *, playback=None):
         nonlocal received
         if not pcm or len(pcm) > 16000 or len(pcm) % 2 or received + len(pcm) > MAX_BYTES:
             raise ValueError("Invalid PCM")
+        if not playback:
+            voice_match.observe(directory, received, pcm)
         received += len(pcm)
         pending.extend(pcm)
         while len(pending) >= TEXT_BYTES:

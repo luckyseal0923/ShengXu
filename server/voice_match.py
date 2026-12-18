@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 
 from server import marks, speakers, transcription, voice_model
 
@@ -76,9 +77,10 @@ def latest(data, t):
 
 
 class Session:
-    def __init__(self, d, simulation):
+    def __init__(self, d, simulation, *, local=False):
         self.d = d
         self.simulation = simulation
+        self.local = local
         self.frames = deque()
         self.guard = threading.Lock()
         self.samples = {}
@@ -214,7 +216,14 @@ class Session:
         pcm = self.clip(start,end)
         if len(pcm)<2*(end-start-RATE*.12):
             return "audio"
-        vector = voice_model.vector(pcm,1.2 if learn else .9)
+        minimum = 1.2 if learn else .9
+        if self.local:
+            # Bound the worker wait to less than the browser's socket timeout.
+            deadline = time.monotonic() + 20
+            vector = voice_model.vector(pcm, minimum, local_directory=self.d,
+                                        cancelled=lambda: self.closed or time.monotonic() >= deadline)
+        else:
+            vector = voice_model.vector(pcm, minimum)
         if vector is None:
             return "quiet"
         if learn:
@@ -258,11 +267,11 @@ class Session:
         return None
 
 
-async def serve(ws,d,simulation,authorized):
+async def serve(ws,d,simulation,authorized,*,local=False):
     if d in _active or len(_active)>=8:
         await ws.close(code=1013)
         return
-    session = Session(d,simulation)
+    session = Session(d,simulation,local=local)
     _active[d] = session
     try:
         await ws.send_json({"action":"ready"})

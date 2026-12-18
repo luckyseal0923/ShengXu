@@ -102,7 +102,7 @@ $("simSource").onchange = e=>chooseSaved(e.target.value);
 $("simPick").onclick = ()=>$("simFile").click();
 $("simStream").onchange = $("simReplay").onchange = updateSimControls;
 $("simCloud").onchange = $("simLocal").onchange = ()=>{ if(localSimulation()) void ensureLocalWarm("simAsr"); modelChoiceChanged(); };
-$("simAsr").onchange = ()=>{ if(localSimulation()) void ensureLocalWarm("simAsr"); updateSimControls(); };
+$("simAsr").onchange = ()=>{ if(localSimulation()) void ensureLocalWarm("simAsr"); updateSimControls(); updateSoundOption(); };
 $("simReloadModels").onclick = () => { if (!busy() && signedIn) void speechSettings(); };
 $("simFile").onchange = () => {
   const file = $("simFile").files[0];
@@ -410,7 +410,7 @@ $("simBegin").onclick = async () => {
   const provider = localSimulation() ? "local" : "cloud";
   const mode = provider === "local" ? "local_stream" : $("simReplay").checked ? "replay" : "stream";
   const summarize = $("simGemini").checked && (provider === "local" ? localModelSettings.summary : minutesReady);
-  const match = provider !== "local" && soundRequested();
+  const match = soundRequested();
   const terms = [
     match ? soundNotice : "",
     file ? "新音檔與檔名將保存在聲緒，不自動備份至 Drive。" : "",

@@ -610,7 +610,7 @@ $("start").onclick = async () => {
   const plan = preflightPlan();
   if (plan === false) return;
   const local=localRecording(), summarize=!local || !!localModelSettings.summary;
-  const match=!local && soundRequested();
+  const match=soundRequested();
   const notices = [
     local ? "錄音會保存在聲緒，音訊分段交由地端 Mac 同步辨識文字與講者，並以本場聲音特徵維持講者編號；結束後傳送完整音檔校正全稿。" +
       (summarize ? "會後由地端 Ollama 依逐字稿、會議資料、筆記及標記自動整理摘要。" : "地端摘要模型尚未就緒，這次只錄音和轉錄，不會改用雲端摘要。") :

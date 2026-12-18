@@ -47,14 +47,27 @@ test("matching follows eligible modes without a second checkbox",()=>{
   assert.match(home,/<summary>會前資料與文件上傳.*選填[\s\S]*?AI 在轉錄後整理會議摘要[\s\S]*?PDF、Word 和 PowerPoint[\s\S]*?<\/summary>/);
 });
 
-test("local simulation uses Pyannote without the separate CAM++ matching option",()=>{
+test("local live and local simulation offer per-meeting matching through the Mac without cloud keys",()=>{
   const {state,fields}=setup();
+  state.speechReady=state.minutesReady=false;
+  vm.runInContext("soundReady=false",state);
+  state.localRecording=()=>true;
+  state.localAsrState=field=>({configured:true,realtime:field==="liveAsr"});
+  state.updateSoundOption();
+  assert.equal(state.soundRequested(),true);
+  assert.equal(fields.soundSetup.hidden,false);
+  assert.match(fields.soundInfo.textContent,/Mac.*3 段/);
   fields.livePanel.hidden=true;
   fields.simPanel.hidden=false;
   state.localSimulation=()=>true;
   state.updateSoundOption();
   assert.equal(state.soundRequested(),false);
-  assert.equal(fields.soundSetup.hidden,true);
+  assert.equal(fields.soundSetup.hidden,false);
+  assert.equal(fields.soundBadge.textContent,"暫不可用");
+  state.localAsrState=field=>({configured:true,realtime:field==="simAsr"});
+  state.updateSoundOption();
+  assert.equal(state.soundRequested(),true);
+  assert.equal(fields.soundBadge.textContent,"自動啟用");
 });
 
 test("replay works without Deepgram, uploads and unavailable models stay off",()=>{

@@ -54,6 +54,17 @@ class LocalLive(unittest.TestCase):
         for _ in range(seconds * 2):
             ws.send_bytes(bytes(16000))
 
+    def test_local_matching_uses_local_readiness_and_needs_consent(self):
+        self.assertFalse(self.meeting["voice_match"])
+        m = self.client.post("/api/meetings?provider=local&transcribe=true&stream=true&match=true").json()
+        self.assertTrue(m["voice_match"])
+        with patch.object(self.app.voice_model, "configured", return_value=False):
+            with self.client.websocket_connect("/api/meetings/"+m["id"]+"/voice-match", headers=self.origin) as ws:
+                ws.send_text(self.tab)
+                self.assertEqual(ws.receive_json()["action"], "ready")
+                ws.send_text("stop")
+        self.cloud.assert_not_called()
+
     def test_local_summary_waits_for_full_transcript_even_after_stream_disconnect(self):
         response = self.client.post("/api/meetings?provider=local&transcribe=true&summarize=true")
         response.raise_for_status()
@@ -208,11 +219,13 @@ class LocalLive(unittest.TestCase):
             self.client.post(self.base + "/finish", json={"expected": 1}).raise_for_status()
             transcription._local_pool.submit(lambda: None).result(8)
         with patch.object(local_models, "start") as prepare:
-            result = self.client.post(self.base + "/simulate", json={"provider": "local", "mode": "local_stream"})
+            result = self.client.post(self.base + "/simulate", json={"provider": "local", "mode": "local_stream",
+                                                                     "voice_match": True})
             self.assertEqual(result.status_code, 201, result.text)
             meeting = result.json()["meeting"]
             self.assertIsNone(result.json()["seed"])
             self.assertTrue(meeting["stream"])
+            self.assertTrue(meeting["voice_match"])
             prepare.assert_not_called()
         with patch.object(transcription, "enqueue") as final:
             response = self.client.post("/api/meetings/" + meeting["id"] + "/simulate/progress",

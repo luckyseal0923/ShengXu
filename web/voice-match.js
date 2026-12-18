@@ -3,25 +3,33 @@
 // Only turn references travel over this socket. Audio stays in the existing
 // live relay or the original simulation file. No embeddings enter the browser.
 let soundReady=false, soundSession=null;
+// Local live and simulations use the selected Mac's speaker model. The cloud
+// recorder has its own service requirements. Neither can enable the other.
+function soundAvailability() {
+  const live=!$("livePanel").hidden, sim=!$("simPanel").hidden;
+  const local=(live && typeof localRecording==="function" && localRecording()) ||
+    (sim && typeof localSimulation==="function" && localSimulation());
+  if (local) {
+    const ready=localAsrState(live ? "liveAsr" : "simAsr");
+    return {local, available:!!(ready.configured && ready.realtime)};
+  }
+  return {local:false, available:soundReady && (sim || (live && speechReady && minutesReady))};
+}
 function updateSoundOption() {
-  const live=!$("livePanel").hidden;
-  const local=(!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation()) ||
-    (live && typeof localRecording === "function" && localRecording());
-  $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy() || local;
-  const waiting = live && (!speechReady || !minutesReady);
-  $("soundBadge").textContent=!soundReady || waiting ? "暫不可用" : "自動啟用";
-  $("soundInfo").textContent=!soundReady ? "聲音模型尚未就緒，仍可手動校正講者。" :
-    waiting ? "智慧錄音尚未就緒。已有逐字稿的模擬仍可比對。" :
-    "手動校正後自動取樣，每位講者滿 3 段有效樣本後會自動校正高相似發言。請先取得同意，會中可停用並清除樣本。";
+  const {local,available}=soundAvailability();
+  $("soundSetup").hidden=!signedIn || !$("filePanel").hidden || busy() ||
+    ($("livePanel").hidden && $("simPanel").hidden);
+  $("soundBadge").textContent=available ? "自動啟用" : "暫不可用";
+  const description="手動校正講者後，自動擷取該段聲音。每人累積 3 段有效樣本後，自動校正後續高相似發言。請先取得與會者同意，會中可停用並清除樣本。";
+  $("soundInfo").textContent=local ?
+    (available ? "由地端 Mac 比對。" : "地端 Mac 尚未就緒，以下功能暫不可用。") + description :
+    available ? description : !soundReady ? "聲音模型尚未就緒，仍可手動校正講者。" :
+    "智慧錄音尚未就緒。已有逐字稿的模擬仍可比對。";
 }
-// Matching follows the selected mode. It must never enable a paid service.
 function soundRequested() {
-  if (!$("livePanel").hidden && typeof localRecording === "function" && localRecording()) return false;
-  if (!$("simPanel").hidden && typeof localSimulation === "function" && localSimulation()) return false;
-  return signedIn && !signingIn && !busy() && soundReady && $("filePanel").hidden &&
-    (!$("simPanel").hidden || (!$("livePanel").hidden && speechReady && minutesReady));
+  return signedIn && !signingIn && !busy() && $("filePanel").hidden && soundAvailability().available;
 }
-const soundNotice="本場聲音比對已開啟。每次最多 8 秒的聲音片段會經 HTTPS 傳至管理者 Mac mini 的 LocalGate 處理。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
+const soundNotice="確認後啟用本場聲音比對。聲緒會將每段最多 8 秒的聲音交由管理者的 Mac 工作站透過 LocalGate 比對。手動指定講者或接受聲音建議後會自動取樣。每人滿 3 段有效樣本後，系統會自動校正後續高相似發言，可撤銷或改為只提示。待核對建議隨會議保存。結束後清除聲音特徵，保留原錄音、逐字稿及校正紀錄。";
 function soundStatus(text) {
   $("soundStatus").textContent=text;
 }
