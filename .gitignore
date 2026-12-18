@@ -6,3 +6,13 @@ data/
 /API KEY.txt
 .env
 .env.*
+
+# Native iOS build output and local signing state
+ios/**/.build/
+ios/**/.swiftpm/
+ios/**/xcuserdata/
+ios/build/
+*.xcuserstate
+*.ipa
+*.xcarchive/
+ios/**/AppIcon.appiconset/AppIcon.png

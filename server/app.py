@@ -395,6 +395,28 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
            plan: marks.Plan | None = None, match: bool = False, provider: Literal["cloud", "local"] = "cloud",
            asr_model: str | None = Query(default=None, min_length=1, max_length=160)):
     owner = auth(request)
+    native_id = request.headers.get("x-shengxu-recording", "")
+    if native_id and not re.fullmatch(r"[0-9a-f]{32}", native_id):
+        raise HTTPException(400, "原生錄音識別碼無效。")
+    fingerprint = hashlib.sha256(json.dumps({"transcribe": transcribe, "summarize": summarize,
+        "stream": stream, "match": match, "provider": provider, "asr_model": asr_model,
+        "plan": plan.model_dump() if plan else None}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def existing_native():
+        d = recording_root(owner) / native_id
+        if not d.exists():
+            return None
+        if (d / "meeting.json").is_file():
+            previous = read(d)
+            if previous.get("native_creation") == fingerprint:
+                return previous
+        raise HTTPException(409, "此錄音識別碼已有不同設定，請保留原音並核對。")
+
+    if native_id:
+        with lock:
+            previous = existing_native()
+            if previous is not None:
+                return previous
     if summarize and not transcribe:
         raise HTTPException(400, "自動摘要需要同時啟用轉錄。")
     local = provider == "local"
@@ -412,20 +434,27 @@ def create(request: Incoming, transcribe: bool = False, summarize: bool = False,
         raise HTTPException(503, "智慧錄音尚未設定 Deepgram，請聯絡管理者。")
     with storage.guard(owner):
         storage.require(recording_root(owner), sessions.quota(owner), 1)
-    d = recording_root(owner) / uuid.uuid4().hex
-    d.mkdir(); (d / "parts").mkdir()
-    m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
-         "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
-         "auto_minutes": summarize, "stream": transcribe and stream, "model_provider": provider,
-         "voice_match": match and transcribe and stream}
-    if local:
-        m["asr_model"] = asr_model if asr_model is not None else local_models.asr_model()
-    label = recording_names.request_label(request)
-    if label:
-        m["drive_label"] = label
-    if plan:
-        marks.set_plan(d, plan)
-    write(d, m); return m
+    with lock:
+        if native_id:
+            previous = existing_native()
+            if previous is not None:
+                return previous
+        d = recording_root(owner) / (native_id or uuid.uuid4().hex)
+        d.mkdir(); (d / "parts").mkdir()
+        m = {"id": d.name, "state": "recording", "parts": {}, "expected": None, "mime": "", "error": "",
+             "source": "live", "created_at": time.time(), "auto_transcribe": transcribe,
+             "auto_minutes": summarize, "stream": transcribe and stream, "model_provider": provider,
+             "voice_match": match and transcribe and stream}
+        if native_id:
+            m["native_creation"] = fingerprint
+        if local:
+            m["asr_model"] = asr_model if asr_model is not None else local_models.asr_model()
+        label = recording_names.request_label(request)
+        if label:
+            m["drive_label"] = label
+        if plan:
+            marks.set_plan(d, plan)
+        write(d, m); return m
 
 
 @app.put("/api/uploads/{key}")
@@ -615,7 +644,7 @@ def turn_audio(meeting: str, ref: int, start: int, end: int, request: Incoming):
 @app.get("/api/transcription")
 def transcription_settings(request: Incoming):
     owner = auth(request)
-    return {"configured": transcription.configured(), "gemini": gemini.configured(),
+    return {"configured": transcription.configured(), "gemini": gemini.configured(), "native_recording": True,
             "voice_match":voice_model.configured(), "local": local_models.settings()}
 
 
