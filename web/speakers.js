@@ -72,7 +72,7 @@ function resetVoicePanel() {
   $("checkRows").replaceChildren();
   delete $("checkRows").dataset.stamp;
   $("currentPlan").open = false;
-  $("voiceCount").replaceChildren();
+  $("voiceStatus").hidden = true;
   $("voiceWarning").hidden = true;
   $("planMessage").textContent = "";
   showPlan("current");
@@ -205,13 +205,11 @@ function renderVoicePanel() {
   }
   globalThis.meetingMaterials?.sync();
   renderVoiceChecks();
-  const {used,waiting} = directory;
-  const counts = [];
-  if (plan.attendees) counts.push("出席 "+plan.attendees+" 人");
-  const fragmented = currentSpeech.turns.some(t=>t.part);
-  counts.push(fragmented ? "分段講者待整場核對" : "目前 "+used.size+" 個講者標籤");
-  if (waiting.size) counts.push("聲音比對中…");
-  $("voiceCount").textContent = counts.join("　·　");
+  const status = [];
+  if (currentSpeech.turns.some(t=>t.part)) status.push("分段講者待整場核對");
+  if (directory.waiting.size) status.push("聲音比對中…");
+  $("voiceStatus").textContent = status.join("　·　");
+  $("voiceStatus").hidden = !status.length;
   const warnings = [];
   if (currentSpeech.review?.length) warnings.push(currentSpeech.review.length+" 筆講者校正需核對，請展開紀錄者標記。");
   $("voiceWarning").hidden = !warnings.length;

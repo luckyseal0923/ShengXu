@@ -186,7 +186,7 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
 #quickFlag {background:#fff2d8;color:#764a0e}
 
 /* File-based meeting practice */
-.modes {grid-template-columns:repeat(3,minmax(0,1fr))}
+.modes {grid-template-columns:repeat(4,minmax(0,1fr))}
 .modes button {font-size:15px;line-height:1.4}
 #simPanel {scroll-margin-top:16px}
 #simPanel .top {flex-wrap:wrap;gap:8px}
@@ -235,7 +235,11 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
   .meeting-basics,.meeting-refs {grid-template-columns:minmax(0,1fr);gap:0}
 }
 .voice-plan .hint {margin:4px 0;color:#49665e}
-.voice-count {font-size:14px;font-weight:650;line-height:1.75;color:#245c53}
+#speechPanel .speech-status {align-items:center;margin-bottom:10px}
+#speechState {margin:0;flex:1 1 180px}
+#helpToggle {margin-left:auto}
+#voiceStatus {font-size:14px;font-weight:650;line-height:1.75;color:#245c53}
+#voiceBox:not(:has(> :not([hidden]))) {display:none}
 #voiceBox {border-block:1px solid #dfebe5;padding:10px 0;margin-bottom:10px}
 #currentPlan {margin:0}
 #voiceWarning {margin:4px 0}
@@ -384,7 +388,7 @@ main:has(#signedIn[hidden]) > .card:not(.access) {display:none}
   #speechPanel:has(#speakerRail:not([hidden])) {grid-template-columns:minmax(0,1fr) clamp(282px,22vw,326px);gap:20px}
   #speechPanel:has(#speakerRail.folded:not([hidden])) {grid-template-columns:minmax(0,1fr) 50px}
   #speakerToggle {flex-direction:column;padding:12px 6px;width:50px}
-  main:has(#speechPanel:not([hidden]) #speakerRail:not([hidden])) {max-width:1700px}
+  main:has(#meetingResult:not([hidden]) #speechPanel:not([hidden]) #speakerRail:not([hidden])) {max-width:1700px}
 }
 @media(min-width:1080px) and (max-width:1540px) {
   #speechPanel:has(#speakerRail:not([hidden],.folded)) .inline-tags {grid-template-columns:repeat(4,minmax(0,1fr))}

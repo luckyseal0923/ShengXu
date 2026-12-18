@@ -71,7 +71,8 @@ function nameHeader() {
 
 function updateModes() {
   namingControls();
-  $("simMode").disabled = busy();
+  $("simMode").disabled = $("libraryMode").disabled = busy();
+  syncResult();
   $("liveMode").disabled = !!sending || !!simulationRun || starting;
   $("fileMode").disabled = starting || !!timer || !!simulationRun;
   updateSimControls();
@@ -83,22 +84,76 @@ function updateModes() {
   else if (signedIn && !selected && !sending && !$("fileStatus").className) fileMessage("");
 }
 
-function switchMode(file, sim = false) {
-  if (busy()) return;
-  $("liveMode").setAttribute("aria-pressed", String(!file && !sim));
-  $("fileMode").setAttribute("aria-pressed", String(file));
-  $("livePanel").hidden = file || sim;
-  $("simMode").setAttribute("aria-pressed", String(sim));
-  $("simPanel").hidden = !sim;
-  $("filePanel").hidden = !file;
-  resetDriveLabel();
+// Only recordings started in this tab belong to the live and simulation views.
+// Opening a saved recording never replaces either of those selections.
+const workspaceMeetings = {live:null, sim:null, library:null};
+let workspaceMode = "live", workspaceRevision = 0;
+
+function syncResult() {
+  const selectedMeeting = workspaceMeetings[workspaceMode];
+  const visible = !!selectedMeeting && selectedMeeting.id === speechId;
+  const detail = workspaceMode === "library" && visible;
+  $("meetingResult").hidden = !visible;
+  $("library").hidden = workspaceMode !== "library" || detail;
+  $("libraryDetail").hidden = !detail;
+  $("recordingTitle").textContent = detail ? $("speechTitle").textContent : "";
+
+  // Keep live terminology changes available in setup, away from the transcript.
+  const editingLive = visible && !!currentSpeech &&
+    ((workspaceMode === "live" && !!timer) ||
+     (workspaceMode === "sim" && simulationRun?.meeting?.id === speechId));
+  const editor = $("currentPlan");
+  const parent = editingLive ? $("setupColumn") : $("libraryPanel");
+  if (editor.parentElement !== parent) {
+    editor.open = false;
+    if (editingLive) $("prePlan").after(editor);
+    else parent.append(editor);
+  }
+  $("prePlan").hidden = editingLive;
+  editor.hidden = !editingLive && !(detail && currentSpeech);
+}
+
+function displayMode(mode) {
+  workspaceMode = mode;
+  for (const name of ["live","file","sim","library"]) {
+    $(name+"Mode").setAttribute("aria-pressed", String(name === mode));
+    $(name+"Panel").hidden = name !== mode;
+  }
+  $("setupColumn").hidden = mode === "library";
+  $("sharedStatus").hidden = true;
+  syncResult();
+}
+
+async function switchMode(mode) {
+  if (busy() || !signedIn) return false;
+  const change = ++workspaceRevision;
+  if (meetingNote.dirty() && !await meetingNote.flush()) {
+    if (change === workspaceRevision) message("請先儲存會議筆記，再切換頁籤。");
+    return false;
+  }
+  if (change !== workspaceRevision || busy() || !signedIn) return false;
+  stopTurnAudio(false);
+  if (mode !== "file") $("preview").pause();
+  if (mode !== workspaceMode && mode !== "library" && workspaceMode !== "library") resetDriveLabel();
+  workspaceMeetings.library = null;
+  displayMode(mode);
   namingControls();
   updateSoundOption();
-  $("sharedStatus").hidden = true;
-  if (!file) $("preview").pause();
+  if (mode === "library") {
+    // Rebuild actions that were disabled when the last list arrived during recording.
+    library.redraw();
+  } else if (mode === "sim") updateSimControls();
+  const target = workspaceMeetings[mode];
+  if (target) $("speechPanel").after($("notesPanel"));
+  if (target && (target.id !== speechId || !speechVersion)) void watchSpeech(target, false);
+  return true;
 }
-$("liveMode").onclick = () => switchMode(false);
-$("fileMode").onclick = () => switchMode(true);
+for (const mode of ["live","file","sim","library"]) {
+  $(mode+"Mode").onclick = () => switchMode(mode);
+}
+$("allRecordings").onclick = async () => {
+  if (await switchMode("library")) library.jump("libraryTitle");
+};
 
 function fileMessage(text, kind = "") {
   $("fileStatus").textContent = text;
@@ -209,7 +264,7 @@ $("uploadFile").onclick = async () => {
       if (plan) await putPlan(key,plan,0);
       resetPrePlan();
       fileMessage("上傳完成，已加入錄音清單。可在清單查看備份狀態。", "success");
-    } catch { fileMessage("音檔已上傳，會議資料未儲存。請在逐字稿中編輯。","error"); }
+    } catch { fileMessage("音檔已上傳，會議資料未儲存。請從錄音清單開啟該場錄音補填。","error"); }
     try { await refresh(); }
     catch { if (controller === sending) fileMessage("上傳完成。清單更新失敗，請按「重新整理」。", "success"); }
   } catch (error) {
@@ -298,6 +353,9 @@ function resetLogin(text = "") {
   $("driveConnect").textContent = "連接 Google Drive";
   $("driveStatus").textContent = "";
   $("driveOptions").open = false;
+  workspaceRevision++;
+  workspaceMeetings.live = workspaceMeetings.sim = workspaceMeetings.library = null;
+  displayMode("live");
   library.clear();
   $("meetings").textContent = "登入後顯示紀錄";
   resetReplacement();
@@ -656,7 +714,7 @@ $("start").onclick = async () => {
   $("start").disabled=true;
   $("stop").disabled=false;
   message("錄音中，請保持頁面開啟。約每 5 分鐘保存片段。");
-  void watchSpeech(m, false);
+  void watchSpeech(m, false, "live");
   void startStreaming(m, stream, audio);
   withRecordingQuality("start",stream,audio);
   withRecordingProtection("start",current,stream,()=>checkLiveRecording(m.id,stream,current));
@@ -795,6 +853,10 @@ async function refresh(rechecks = 5) {
   if (!signedIn || version !== listVersion) return;
   loadSimList(list);
   library.update(list);
+  for (const mode of ["live","sim","library"]) {
+    const previous = workspaceMeetings[mode];
+    if (previous) workspaceMeetings[mode] = list.find(m => m.id === previous.id) || previous;
+  }
   const shown = list.find(m => m.id === speechId);
   if (shown && speechVersion !== speechStamp(shown) && (!simulationRun || simulationRun.meeting?.id === shown.id)) void watchSpeech(shown, false);
   if ((shown?.stream && shown.state === "recording" && !isStreaming(shown.id) && Date.now()/1000 - shown.created_at < 28800) ||
@@ -964,13 +1026,13 @@ function speechRow(m, row, tools) {
   if (notesStatus === "failed") status.textContent += " · 紀錄待重試";
   status.className=state==="failed" || notesStatus==="failed" ? "needs-attention" : "transcript-status";
   row.append(status);
-  if (m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
+  if (finished || m.speech?.has_text || m.speech?.marks_version || state === "complete" || state === "working") {
     const view = document.createElement("button");
     view.className = "recording-open";
-    view.textContent = !m.speech?.has_text && m.speech?.marks_version ? "查看會議資料與標記" :
+    view.textContent = !m.speech?.has_text && !["complete","working"].includes(state) ? "查看會議資料與標記" :
       notesStatus && notesStatus !== "idle" ? (state === "complete" ? "查看會議紀錄與逐字稿" : "查看暫定摘要與逐字稿") :
       (minutesReady && m.speech?.has_text && state === "complete" ? "查看逐字稿／產生會議紀錄" : "查看逐字稿");
-    view.onclick = () => watchSpeech(m, true);
+    view.onclick = () => watchSpeech(m, true, "library");
     tools.insertBefore(view,tools.lastChild);
   }
   const local = m.model_provider === "local";
@@ -980,6 +1042,7 @@ function speechRow(m, row, tools) {
     start.textContent = (state === "failed" ? "重試" : "") + (summarize ? "轉錄並產生會議紀錄" : "轉錄整場錄音");
     if (!summarize) start.className = "small";
     start.onclick = async () => {
+      const change = workspaceRevision, generation = epoch;
       const purpose = local ? "完整音訊交給 Mac 地端模型校正" + (summarize ? "，再交由地端 Ollama 整理摘要" : "") :
         "完整音訊和篩選後的本場術語送 Deepgram 轉錄" +
         (summarize ? "，再把逐字稿、會議筆記、會前資料、文件文字、術語及已對應的標記、校正、備註送 Google Gemini 摘要" : "");
@@ -988,8 +1051,8 @@ function speechRow(m, row, tools) {
       try {
         if (meetingNote.dirty() && !await meetingNote.flush()) throw Error("請先儲存會議筆記。");
         const speech = await (await api(speechPath(m.id) + "?summarize=" + summarize, {method:"POST"})).json();
-        if (!signedIn) return;
-        await watchSpeech({...m, speech}, true);
+        if (!signedIn || generation !== epoch) return;
+        if (change === workspaceRevision && !workspaceMeetings.library) await watchSpeech({...m, speech}, true, "library");
         await refresh();
       } catch (err) { status.textContent = err.message; }
       finally { start.disabled = false; }
@@ -1000,7 +1063,9 @@ function speechRow(m, row, tools) {
   offer(false);
 }
 
-async function watchSpeech(m, scroll) {
+async function watchSpeech(m, scroll, source = null) {
+  if (source && source !== workspaceMode) return;
+  const change = workspaceRevision;
   if (simulationRun && simulationRun.meeting?.id !== m.id) return;
   const request = ++speechRequest;
   const same = speechId === m.id;
@@ -1009,7 +1074,7 @@ async function watchSpeech(m, scroll) {
       if (request === speechRequest) $("speechState").textContent = "請先儲存會議筆記，再切換會議。";
       return;
     }
-    if (request !== speechRequest || !signedIn) return;
+    if (request !== speechRequest || !signedIn || change !== workspaceRevision) return;
     meetingNote.reset();
     clearPeople();
     clearMinutes();
@@ -1020,11 +1085,14 @@ async function watchSpeech(m, scroll) {
     $("speechActions").hidden = true;
     $("nameFields").replaceChildren();
   }
+  if (source) workspaceMeetings[source] = m;
   speechId = m.id;
   speechVersion = speechStamp(m);
   $("speechPanel").hidden = false;
   $("speechTitle").textContent = m.filename || (m.created_at ? new Date(m.created_at * 1000).toLocaleString("zh-TW") : m.id);
   $("speechState").textContent = "正在讀取逐字稿…";
+  syncResult();
+  if (scroll) library.jump("recorderHome");
 
   try {
     const data = await (await api(speechPath(m.id))).json();
@@ -1046,10 +1114,8 @@ async function watchSpeech(m, scroll) {
     meetingNote.sync(markData);
     if (planOf().topic) $("speechTitle").textContent=planOf().topic;
     renderMinutes(data.minutes, m);
-    if (scroll && !busy()) {
-      $("speechPanel").before($("notesPanel"));
-      library.jump($("notesPanel").hidden ? "speechPanel" : "notesPanel");
-    } else if (scroll) library.jump("speechPanel");
+    syncResult();
+    if (scroll && change === workspaceRevision && !busy()) $("speechPanel").before($("notesPanel"));
     $("speechState").textContent = (speechLabels[data.status] || "") + " · " +
       (data.status !== "working" && data.message ? data.message : data.final
         ? (data.turns.length ? "點講者代號可命名，請核對發言內容。" : "未辨識到語音。")
@@ -1062,7 +1128,7 @@ async function watchSpeech(m, scroll) {
     if (request === speechRequest) {
       speechVersion = "";
       $("speechState").textContent = "讀取失敗，請重新整理。" + err.message;
-      if (scroll) library.jump("speechPanel");
+      if (scroll && change === workspaceRevision) library.jump("speechPanel");
     }
   }
 }

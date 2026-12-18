@@ -105,7 +105,6 @@ async function startStreaming(meeting, stream, audio) {
   $("quickLive").hidden = $("captureTools").hidden = false;
   const local=meeting.model_provider === "local";
   $("streamStatus").textContent = local ? "連接地端即時轉錄中…" : "連接 Deepgram 即時轉錄中…";
-  $("livePanel").closest("section").after($("speechPanel"));
   $("speechPanel").after($("notesPanel"));
   const fallback = () => {
     if (capture !== c || !c.running) return;

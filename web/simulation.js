@@ -81,9 +81,11 @@ function resetSimClock() {
   $("simLength").textContent = "--:--:--";
   $("simProgress").value = 0;
 }
-function chooseSaved(id) {
+async function chooseSaved(id) {
   if (busy()) return;
-  switchMode(false,true);
+  if (workspaceMode !== "sim" && !await switchMode("sim")) return;
+  workspaceMeetings.sim = null;
+  syncResult();
   simPicked = null;
   $("simFile").value = "";
   $("simSource").value = id;
@@ -96,7 +98,6 @@ function chooseSaved(id) {
   updateSimControls();
   $("simPanel").scrollIntoView({block:"start"});
 }
-$("simMode").onclick = () => { switchMode(false,true); updateSimControls(); };
 $("simSource").onchange = e=>chooseSaved(e.target.value);
 $("simPick").onclick = ()=>$("simFile").click();
 $("simStream").onchange = $("simReplay").onchange = updateSimControls;
@@ -110,6 +111,8 @@ $("simFile").onchange = () => {
   if (!/\.(m4a|mp3|wav|aac|flac|ogg|opus|webm)$/i.test(file.name) || !file.size || file.size>MAX_FILE) {
     return simMessage("請選擇可播放的錄音檔，容量上限為 1 GB。",true);
   }
+  workspaceMeetings.sim = null;
+  syncResult();
   simPicked = {file, key:newKey(), offset:0};
   $("simSource").value = "";
   $("simStream").checked = true;
@@ -467,12 +470,11 @@ $("simBegin").onclick = async () => {
     simPicked = null;
     capture = {meeting:run.meeting, running:true, tail:"", ready:false};
     startSoundMatch(run.meeting);
-    $("simPanel").closest("section").after($("speechPanel"));
     $("speechPanel").after($("notesPanel"));
     $("jumpToStop").textContent = "回播放控制 ↑";
     $("simNow").textContent = run.meeting.filename;
     $("simSetup").hidden = $("simBegin").hidden = true;
-    await watchSpeech(run.meeting,false);
+    await watchSpeech(run.meeting,false,"sim");
     simCheck(run);
     if (!currentSpeech || speechId !== run.meeting.id) throw Error("無法讀取模擬逐字稿。");
     if (["stream","local_stream"].includes(mode)) {

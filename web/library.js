@@ -67,6 +67,7 @@ const library=(()=>{
   }
   document.querySelectorAll("[data-jump]").forEach(b=>b.onclick=()=>jump(b.dataset.jump));
   return {
+    redraw:draw,
     clear(){recordings=[];reset()},
     update(list){recordings=list;draw()},
     jump
