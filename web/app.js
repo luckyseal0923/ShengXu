@@ -915,7 +915,8 @@ function updateLiveControls(blocked) {
     (ready.summary ? "會後自動校正逐字稿並整理摘要。" : ready.configured ?
       "地端摘要模型尚未就緒，可先錄音和轉錄，稍後再手動產生摘要。" : "地端錄音與轉錄使用 Mac 工作站。") :
     "即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。";
-  $("smartNotice").textContent=local ? "請保持 Mac 工作站與網路連線。地端模式不會自動切換至雲端模型。" :
+  $("smartNotice").hidden=local;
+  $("smartNotice").textContent=local ? "" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
   if (local) $("smartStatus").textContent=isLocalWarming("liveAsr") ? "正在暖機地端模型，完成後即可開始錄音…" : localWarmState("liveAsr")?.message || (ready.configured && ready.realtime===false ? (ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : ready.message || "正在讀取地端模型狀態…");
   else {
