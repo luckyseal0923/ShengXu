@@ -15,6 +15,31 @@ function localAsrState(field) {
   return {...data, configured, realtime, asr_model:model,
     message:configured ? "所選地端模型已就緒。" : "所選辨識模型或講者服務尚未就緒，請重新讀取狀態或聯絡管理者。"};
 }
+function updateAsrStatus(field, ready) {
+  const status=$(field+"Status");
+  const warm=localWarmState(field);
+  let kind="pending", message="讀取中…";
+  if (!ready.configured) {
+    if (ready.message || ready.online===false) {
+      kind="unavailable";
+      message=ready.online===false ? "Mac 工作站未連線" : ready.message;
+    }
+  } else if (ready.realtime===false) {
+    kind="unavailable";
+    message=ready.streaming_ready===false ? "即時辨識尚未就緒，請確認 Mac 工作站與講者模型。" :
+      ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。";
+  } else if (isLocalWarming(field)) {
+    message="暖機中…";
+  } else if (warm?.ready===false) {
+    kind="unavailable";
+    message=warm.message || "暖機未完成，請重試。";
+  } else {
+    kind="ready";
+    message="已就緒";
+  }
+  status.className="asr-status "+kind;
+  if (status.textContent!==message) status.textContent=message;
+}
 function updateAsrSelect(field, local, blocked) {
   $(field+"Field").hidden=!local;
   $(field).disabled=!signedIn || blocked || signingIn;

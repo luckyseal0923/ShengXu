@@ -931,8 +931,10 @@ function updateLiveControls(blocked) {
   $("smartNotice").hidden=local;
   $("smartNotice").textContent=local ? "" :
     "請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。";
-  if (local) $("smartStatus").textContent=isLocalWarming("liveAsr") ? "正在暖機地端模型，完成後即可開始錄音…" : localWarmState("liveAsr")?.message || (ready.configured && ready.realtime===false ? (ready.message || "請先更新 Mac 工作站以啟用即時逐字稿。") : ready.message || "正在讀取地端模型狀態…");
-  else {
+  if (local) {
+    $("smartStatus").textContent="";
+    updateAsrStatus("liveAsr",ready);
+  } else {
     const missing=[!speechReady && "Deepgram 轉錄",!minutesReady && "Gemini 摘要"].filter(Boolean);
     $("smartStatus").textContent=missing.length ? "智慧錄音暫時無法開始，請聯絡管理者設定"+missing.join("及")+"。" : "";
   }
@@ -982,7 +984,10 @@ async function speechSettings() {
     $("smartStatus").textContent = missing.length
       ? "智慧錄音暫時無法開始，請聯絡管理者設定" + missing.join("及") + "。" : "";
   } catch {
-    if (generation === epoch) $("smartStatus").textContent = "無法讀取智慧錄音設定，請檢查網路後重試。";
+    if (generation === epoch) {
+      localModelSettings.message="無法讀取模型狀態，請檢查網路後重試。";
+      $("smartStatus").textContent = "無法讀取智慧錄音設定，請檢查網路後重試。";
+    }
   } finally {
     if (generation === epoch) {
       $("retrySettings").hidden = speechReady && minutesReady;

@@ -18,6 +18,8 @@ test("local recording automatically offers a summary when available and allows t
   assert.equal(ctx.recordingReady(),true);
   ctx.updateLiveControls(false);
   assert.match($("smartSummary").textContent,/會後自動.*摘要/);
+  assert.equal($("liveAsrStatus").textContent,"已就緒");
+  assert.equal($("smartStatus").textContent,"");
   assert.match($("liveModelDescription").textContent,/Qwen3-ASR.*Pyannote.*CAM\+\+.*Ollama/);
   ctx.localModelSettings.summary=false;
   assert.equal(ctx.recordingReady(),true);
@@ -47,7 +49,7 @@ test("an outdated worker cannot start local live; cloud still requires both serv
   ctx.localModelSettings.message="請先更新 Mac 工作站以啟用即時講者辨識。";
   assert.equal(ctx.recordingReady(),false);
   ctx.updateLiveControls(false);
-  assert.match($("smartStatus").textContent,/更新 Mac 工作站/);
+  assert.match($("liveAsrStatus").textContent,/更新 Mac 工作站/);
   $("liveLocal").checked=false;
   assert.equal(ctx.recordingReady(),false);
   ctx.speechReady=ctx.minutesReady=true;
@@ -62,7 +64,7 @@ test('local mode waits for deduplicated warmup, then allows recording',async()=>
   assert.equal(calls,1);
   assert.equal(ctx.recordingReady(),false);
   ctx.updateLiveControls(false);
-  assert.match($('smartStatus').textContent,/暖機/);
+  assert.match($('liveAsrStatus').textContent,/暖機/);
   release({});
   assert.equal(await first,true);
   await second;

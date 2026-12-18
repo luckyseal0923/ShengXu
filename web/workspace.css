@@ -37,6 +37,13 @@ footer a {font-size:14px;color:#376157}
 #prePlan .plan-formats {font-size:13px;color:#48685f;margin-top:3px}
 #setupColumn #preFields {padding:10px 14px 14px;background:white;border-top:1px solid #dce9e2;border-radius:0 0 12px 12px}
 #liveModelDescription {overflow-wrap:anywhere}
+.asr-heading {display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:14px 0 5px}
+.asr-heading label {margin:0;font-size:14px}
+.asr-status {display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:4px 10px;border-radius:12px;font-size:13px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.asr-status::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.asr-status.ready {background:#e3f3e9;color:#146244}
+.asr-status.pending {background:#fff3d5;color:#79500c}
+.asr-status.unavailable {background:#ffede8;color:#913c27}
 #liveAsr {width:100%;min-width:0;max-width:100%;margin-top:5px;padding:9px 10px;border:1px solid #c8ddd5;border-radius:9px;background:white;color:#234841;font-size:16px}
 #setupColumn #soundSetup {margin:0}
 #setupColumn #soundInfo {font-size:14px}

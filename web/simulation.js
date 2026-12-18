@@ -57,8 +57,8 @@ function updateSimControls() {
     $("simReplay").checked ? canReplay : speechReady && !!(simPicked || saved);
   $("simBegin").disabled = blocked || !valid;
   $("simSummaryLabel").textContent = local ? "用地端 " + (localModelSettings.summary_model || "qwen3:14b") + " 整理這次模擬" : "用 Gemini 整理這次模擬";
-  $("simModelStatus").textContent = local ? (isLocalWarming("simAsr") ? "正在暖機所選地端模型…" : localWarmState("simAsr")?.message || ready.message || "正在讀取地端模型狀態…") +
-    " 播放時同步顯示文字與講者，同一講者沿用編號，結束後校正全稿。" :
+  if (local) updateAsrStatus("simAsr",ready);
+  $("simModelStatus").textContent = local ? "播放時同步顯示文字與講者，同一講者沿用編號，結束後校正全稿。" :
     "雲端版可使用真實串流，或直接重播已有逐字稿。";
   $("simGemHint").textContent = local ?
     (worker ? "音檔先儲存在聲緒，播放到的音訊以 HTTPS 分段傳到 Mac mini 的 LocalGate 辨識；工作完成後移除 Mac 的工作音檔暫存。會後可由 Ollama 整理完整內容與標記。" :

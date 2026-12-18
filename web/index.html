@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-06"><link rel="stylesheet" href="/static/portal.css?v=SX-261219-06"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-07"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-06"><link rel="stylesheet" href="/static/portal.css?v=SX-261219-06"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-12"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -175,8 +175,8 @@
         <span><strong>地端即時逐字稿</strong><small id="liveModelDescription">地端語音辨識，Pyannote 與 CAM++ 區分講者，Ollama 整理摘要。</small></span>
       </label>
     </fieldset>
-    <div id="liveAsrField" hidden><label for="liveAsr">地端語音辨識模型</label>
-      <select id="liveAsr" aria-describedby="liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+    <div id="liveAsrField" hidden><div class="asr-heading"><label for="liveAsr">地端語音辨識模型</label><span id="liveAsrStatus" role="status" aria-atomic="true"></span></div>
+      <select id="liveAsr" aria-describedby="liveAsrStatus liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
       <p id="liveAsrHint" class="hint"></p></div>
     <div class="record-clock"><div id="timer">00:00</div></div>
     <div id="recordingProtection" class="recording-protection" aria-label="錄音防休眠" hidden>
@@ -244,8 +244,8 @@
           <span><strong>地端版模型</strong><small>新發言先出文字與暫定講者，持續補完整句，跨段沿用編號；會後校正全稿。</small></span>
         </label>
       </fieldset>
-      <div id="simAsrField" hidden><label for="simAsr">地端語音辨識模型</label>
-        <select id="simAsr" aria-describedby="simAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+      <div id="simAsrField" hidden><div class="asr-heading"><label for="simAsr">地端語音辨識模型</label><span id="simAsrStatus" role="status" aria-atomic="true"></span></div>
+        <select id="simAsr" aria-describedby="simAsrStatus simAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
         <p id="simAsrHint" class="hint"></p></div>
       <p id="simModelStatus" class="hint" role="status"></p>
       <button id="simReloadModels" class="small" type="button">重新讀取模型狀態</button>
@@ -510,10 +510,10 @@
   <p id="stopRecordingHint">目前仍持續錄音。確定結束後會儲存原音，並接續會後處理。</p>
   <div class="row"><button type="button" id="keepRecording" autofocus>繼續錄音</button><button type="button" id="confirmStopRecording" class="stop">確定結束</button></div>
 </dialog>
-<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-11</span>
+<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-12</span>
     <nav aria-label="網站資訊">
       <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-11"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-03"></script><script src="/static/speakers.js?v=SX-261219-06"></script><script src="/static/inline.js?v=SX-261219-03"></script><script src="/static/voice-match.js?v=SX-261219-11"></script><script src="/static/speaker-panel.js?v=SX-261219-03"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=SX-261219-06"></script><script src="/static/minutes-history.js?v=SX-261219-08"></script><script src="/static/simulation.js?v=SX-261219-11"></script></body></html>
+</main><script src="/static/local-models.js?v=SX-261219-12"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-12"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-03"></script><script src="/static/speakers.js?v=SX-261219-06"></script><script src="/static/inline.js?v=SX-261219-03"></script><script src="/static/voice-match.js?v=SX-261219-11"></script><script src="/static/speaker-panel.js?v=SX-261219-03"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=SX-261219-06"></script><script src="/static/minutes-history.js?v=SX-261219-08"></script><script src="/static/simulation.js?v=SX-261219-12"></script></body></html>
