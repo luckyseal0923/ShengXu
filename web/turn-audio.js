@@ -47,6 +47,7 @@ function stopTurnAudio(resume=true) {
   if (!p) return;
   turnPlayback=null;
   p.abort.abort();
+  try {p.qualityReference?.();} catch {}
   if (p.source) {
     p.source.onended=null;
     p.source.stop();
@@ -102,6 +103,7 @@ async function playTurnAudio(t,index) {
     const source=p.audio.createBufferSource();
     source.buffer=clip;
     source.connect(p.audio.destination);
+    if(typeof withRecordingQuality==="function") p.qualityReference=withRecordingQuality("reference",source,p.audio);
     source.onended=()=>{if (turnPlayback===p) stopTurnAudio();};
     source.start();
     p.source=source;

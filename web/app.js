@@ -267,6 +267,7 @@ function resetLogin(text = "") {
   soundReady=false;
   clearSimulation();
   resetPrePlan();
+  withRecordingQuality("stop");
   stopStreaming();
   pendingMarks.clear();
   resetSpeech();
@@ -565,6 +566,10 @@ function warnWhileRecording(event) {
   event.returnValue="";
 }
 
+function withRecordingQuality(method,...args) {
+  try {if(typeof recordingQuality!=="undefined") return recordingQuality[method](...args);} catch {}
+}
+
 $("start").onclick = async () => {
   if (!signedIn || signingIn || busy() || $("livePanel").hidden || !recordingReady()) return;
   const plan = preflightPlan();
@@ -611,6 +616,7 @@ $("start").onclick = async () => {
   };
   current.onerror=e=>message("錄音發生錯誤，請檢查麥克風。"+(e.error?.message||"未知原因"));
   current.onstop=async()=>{
+    withRecordingQuality("stop");
     stopStreaming();
     stream.getTracks().forEach(t=>t.stop());
     clearInterval(timer);
@@ -644,7 +650,8 @@ $("start").onclick = async () => {
   message("錄音中，請保持頁面開啟。約每 5 分鐘保存片段。");
   void watchSpeech(m, false);
   void startStreaming(m, stream, audio);
-  } catch(e){if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
+  withRecordingQuality("start",stream,audio);
+  } catch(e){withRecordingQuality("stop");if (audio) void audio.close();stream?.getTracks().forEach(t=>t.stop());message("無法開始："+e.message)}
   finally {starting = false; controls();}
 };
 $("stop").onclick=()=>{if(recorder&&recorder.state!=="inactive"){ $("stop").disabled=true;recorder.stop();message("正在儲存最後片段…") }};

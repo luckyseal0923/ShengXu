@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
 <meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
-<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261218-local-live2"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"></head><body data-screen="login"><main>
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=20261218-local-live2"><link rel="stylesheet" href="/static/portal.css?v=20261217-portal1"><link rel="stylesheet" href="/static/workspace.css?v=20261217-refs1"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"></head><body data-screen="login"><main>
 <header class="site-intro">
   <span class="mark" aria-hidden="true">聲</span>
   <div>
@@ -180,9 +180,20 @@
       <select id="liveAsr" aria-describedby="liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
       <p id="liveAsrHint" class="hint"></p></div>
     <label id="liveSummaryOption" class="remember" hidden><input id="liveSummary" type="checkbox"><span>會後用地端 Ollama 整理摘要</span></label>
-    <div class="record-clock"><div id="timer">00:00</div>
-      <svg viewBox="0 0 184 48" aria-hidden="true" focusable="false"><path d="M2 22v4m8-8v12m8-9v6m8-16v26m8-20v14m8-24v34m8-27v20m8-25v30m8-20v10m8-14v18m8-13v8m8-18v28m8-35v42m8-33v24m8-18v12m8-10v8m8-17v26m8-30v34m8-24v14m8-19v24m8-18v12m8-8v4m8-6v8"/></svg>
-    </div>
+    <div class="record-clock"><div id="timer">00:00</div></div>
+    <section id="recordingQuality" class="recording-quality" aria-labelledby="qualityTitle" hidden>
+      <div class="quality-heading"><strong id="qualityTitle">錄音品質</strong><span>收音參考</span></div>
+      <div class="quality-volume">
+        <span>音量</span><strong id="qualityLevel" data-kind="neutral">正在讀取</strong>
+        <div id="qualityMeter" class="quality-meter" role="meter" aria-label="麥克風音量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="正在讀取"><span id="qualityMeterFill"></span></div>
+      </div>
+      <div class="quality-indicators">
+        <div><span>背景噪音</span><strong id="qualityNoise" data-kind="neutral">等待安靜片段</strong></div>
+        <div><span>疑似回音</span><strong id="qualityEcho" data-kind="neutral">未判定</strong></div>
+      </div>
+      <p id="qualityHint" role="status" aria-live="polite">正在觀察收音；請自然說話，不需要等待檢測完成。</p>
+      <details><summary>提示怎麼判斷？</summary><p>只在此裝置分析，不另傳送音檔或品質指標，也不改動錄音。噪音是依安靜片段與穩定背景聲估計；多人交談可能無法區分。回音只比對本頁取得的回聽播放聲，無播放參考時顯示「未判定」；無法可靠確認房間殘響或其他 App 的聲音。請搭配回聽核對。</p></details>
+    </section>
     <p id="smartSummary">即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。</p>
     <p class="hint" id="smartNotice">請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。</p>
     <p id="smartStatus" role="status">正在讀取智慧錄音設定…</p>
@@ -454,10 +465,10 @@
     <button class="small" id="nextRecordings">下一頁</button>
   </div>
 </section>
-<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261218-01</span>
+<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261218-02</span>
     <nav aria-label="網站資訊">
       <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
       <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
     </nav>
 </footer>
-</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/app.js?v=20261218-adaptive3"></script><script src="/static/turn-audio.js?v=20261216-brief1"></script><script src="/static/live.js?v=20261218-adaptive3"></script><script src="/static/speakers.js?v=20261218-adaptive3"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=20261218-adaptive3"></script></body></html>
+</main><script src="/static/local-models.js?v=20261218-adaptive3"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/app.js?v=SX-261218-02"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=20261218-adaptive3"></script><script src="/static/speakers.js?v=20261218-adaptive3"></script><script src="/static/inline.js?v=20261216-batch2"></script><script src="/static/voice-match.js?v=20261218-local-live1"></script><script src="/static/speaker-panel.js?v=20261217-review1"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=20261217-review1"></script><script src="/static/meeting-note.js?v=20261217-refs1"></script><script src="/static/materials.js?v=20261218-local-live1"></script><script src="/static/simulation.js?v=20261218-adaptive3"></script></body></html>
