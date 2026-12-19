@@ -1,0 +1,5 @@
+# Mac queue client; all model inference is owned by LocalGate.
+fastapi>=0.115,<1
+requests>=2.32,<3
+av>=18.1.1,<19
+opencc-python-reimplemented>=0.1.7,<0.2

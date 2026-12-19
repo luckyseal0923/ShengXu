@@ -1,1 +1,537 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒｜語音會議紀錄</title><link rel="stylesheet" href="/static/style.css"></head><body><main><header><span class="mark">聲</span><div><h1>聲緒</h1><p>把討論留下，讓想法有脈絡。</p></div></header><section class="card"><h2>連線設定</h2><label>存取密碼<input id="token" type="password" autocomplete="off" placeholder="輸入 Mac 設定的密碼"></label><button id="connect" class="secondary">連線並讀取紀錄</button><p class="hint">密碼只保存在目前分頁；請使用 HTTPS 或本機連線。</p></section><section class="card"><div class="top"><h2>會議錄音</h2><span id="badge" class="badge">尚未開始</span></div><div id="timer">00:00</div><p id="state">準備好後，開始記錄你的討論。</p><div class="row"><button id="start">● 開始錄音</button><button id="stop" class="stop" disabled>■ 結束錄音</button></div><button id="retry" class="secondary">重試待上傳片段</button><p class="hint">每約 5 分鐘保存一次。Safari 鎖屏或切換 App 可能中斷錄音，正式使用前請先測試。</p></section><section class="card"><div class="top"><h2>錄音清單</h2><button id="refresh" class="small">重新整理</button></div><div id="meetings" class="hint">連線後顯示紀錄</div></section><section class="card"><h2>本機 AI 整理</h2><p class="hint">預留 Ollama 本機介面。第一版請先貼上逐字稿；自動轉錄和發言者辨識尚未接入。</p><label>會議編號<input id="meetingId" placeholder="選取下方錄音或貼上編號"></label><label>Ollama 模型<input id="model" value="qwen3.5:9b"></label><label>逐字稿<textarea id="transcript" rows="7" placeholder="在此貼上逐字稿"></textarea></label><button id="summarize">整理會議內容</button><label>整理結果<textarea id="summary" rows="8" placeholder="整理結果會顯示在這裡"></textarea></label></section><footer>聲緒 · 本機優先的會議紀錄</footer></main><script src="/static/app.js"></script></body></html>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#163d3a"><title>聲緒 ShengXu｜語音會議紀錄</title>
+<meta name="description" content="聲緒 ShengXu 支援即時錄音、上傳錄音檔、下載與 Google Drive 自動備份。">
+<link rel="canonical" href="https://shengxu.wfhai.org/"><link rel="stylesheet" href="/static/style.css?v=SX-261219-06"><link rel="stylesheet" href="/static/portal.css?v=SX-261219-06"><link rel="stylesheet" href="/static/workspace.css?v=SX-261219-14"><link rel="stylesheet" href="/static/recording-quality.css?v=SX-261218-02"><link rel="stylesheet" href="/static/recording-protection.css?v=SX-261218-03"></head><body data-screen="login"><main>
+<header class="site-intro">
+  <span class="mark" aria-hidden="true">聲</span>
+  <div>
+    <h1>聲緒 <span>ShengXu</span></h1>
+
+
+  </div>
+  <a id="openAdmin" class="portal-link" href="/admin" hidden>管理後台 <span id="pendingCount"></span></a>
+  <a id="exitAdmin" class="portal-link" href="/" hidden>← 返回錄音工作區</a>
+  <details id="signedIn" hidden>
+    <summary>帳號設定</summary>
+    <div class="device-tools">
+      <strong id="accountName"></strong>
+      <details id="upgrade" hidden>
+        <summary>改為永久登入</summary>
+        <form id="keepSignedIn" autocomplete="off" method="post">
+          <p class="hint">請再輸入密碼確認。僅限私人裝置。</p>
+          <label>確認密碼<input id="confirmToken" type="password" autocomplete="current-password" required></label>
+          <button id="keep" type="submit" class="secondary">永久登入此裝置</button>
+        </form>
+      </details>
+      <section id="personalBackup" hidden>
+        <h2>雲端自動備份</h2>
+        <p class="hint">新錄音和一般上傳的完整音檔將存入管理者的 Google Drive，以你的帳號分資料夾。<strong>管理者可讀取及下載備份音檔。</strong>請先取得與會者同意。</p>
+        <p class="hint">不回補舊檔，不含模擬與練習。關閉後會停止新備份，已開始的傳輸可能完成，既有備份會保留。</p>
+        <button type="button" id="chooseBackup" disabled>讀取中…</button>
+        <p class="hint" id="choiceStatus" role="status"></p>
+      </section>
+      <button type="button" class="small" id="logout">登出</button>
+    </div>
+  </details>
+</header>
+<section class="card access">
+  <div class="entry-art" aria-hidden="true">
+    <div class="entry-logo"><span>聲</span>聲緒 <b>ShengXu</b></div>
+    <div class="entry-title">會議錄音與整理</div>
+    <p>即時錄音，或上傳已有的音檔。<br>在同一處核對逐字稿、回聽發言與整理決議。</p>
+    <svg viewBox="0 0 460 222" fill="none" stroke-linecap="round">
+      <path stroke="#83bdb1" opacity=".32" d="M4 96H456 M4 202H456"/>
+      <path stroke="#93e1bf" stroke-width="3.2" d="M8 93v6 M14 92v8 M20 89v14 M26 85v22 M32 85v22 M38 77v38 M44 68v56 M50 71v50 M56 81v30 M62 84v24 M68 79v34 M74 74v44 M80 73v46 M86 73v46 M92 47v98 M98 29v134 M104 35v122 M110 62v68 M116 36v120 M122 29v134 M128 47v98 M134 72v48 M140 73v46 M146 74v44 M152 79v34 M158 84v24 M164 82v28 M170 70v52 M176 62v68 M182 65v62 M188 72v48 M194 58v76 M200 57v78 M206 67v58 M212 81v30 M218 69v54 M224 58v76 M230 54v84 M236 64v64 M242 46v100 M248 19v154 M254 15v162 M260 39v114 M266 44v104 M272 22v148 M278 28v136 M284 53v86 M290 72v48 M296 65v62 M302 69v54 M308 77v38 M314 85v22 M320 75v42 M326 62v68 M332 57v78 M338 68v56 M344 59v74 M350 48v96 M356 57v78 M362 75v42 M368 82v28 M374 83v26 M380 87v18 M386 90v12 M392 91v10 M398 85v22 M404 78v36 M410 75v42 M416 83v26 M422 76v40 M428 78v36 M434 85v22 M440 91v10 M446 92v8 M452 93v6"/>
+      <path stroke="#f3c675" stroke-width="2" d="M180 7V202"/>
+      <circle cx="180" cy="8" r="5" fill="#f3c675"/>
+      <path d="M6 211H455" stroke="#80b4a8" stroke-width="6" stroke-dasharray="0.5 17"/>
+    </svg>
+  </div>
+  <div class="entry-form">
+  <div class="entry-brand"><span>聲</span>聲緒 <b>ShengXu</b></div>
+  <form id="signIn" method="post" hidden>
+    <h2>登入聲緒</h2>
+    <p class="entry-note">登入後即可開始錄音或查看會議紀錄。</p>
+    <label>Email 帳號<input id="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="輸入 Email 或原有帳號"></label>
+    <label>密碼<input id="token" type="password" autocomplete="current-password" required placeholder="輸入密碼"></label>
+    <div id="replacePassword" hidden>
+      <p class="hint" id="replacementHint">首次登入請設定與暫時密碼不同的新密碼。至少含 6 個數字（0–9），不必連續，可加英文字母或符號。設定後暫時密碼就會失效。</p>
+      <label>新密碼<input id="replacement" type="password" minlength="6" maxlength="256" autocomplete="new-password" aria-describedby="replacementHint" placeholder="至少含 6 個數字"></label>
+      <label>確認新密碼<input id="repeatReplacement" type="password" maxlength="256" autocomplete="new-password"></label>
+    </div>
+    <label class="remember"><input type="checkbox" id="remember" aria-describedby="rememberHint">永久登入此裝置</label>
+    <p class="hint" id="rememberHint">僅限私人裝置。共用電腦請勿勾選，使用後請登出。</p>
+    <button id="connect" type="submit" disabled>登入</button>
+    <div class="register-invite">還沒有帳號？<button id="showRegister" type="button">註冊新帳號</button></div>
+  </form>
+  <form id="register" method="post" hidden>
+    <h2>註冊新帳號</h2>
+    <p class="hint">以下皆為必填。聯絡資料供管理者核對身分與聯繫，審核通過後才能登入。請勿填寫病人資料。</p>
+    <h3>聯絡與服務資料</h3>
+    <div class="registration">
+      <label>姓名<input name="fullName" required maxlength="60" autocomplete="name"></label>
+      <label>電話<input type="tel" name="phone" required maxlength="32" autocomplete="tel" placeholder="可包含區碼與分機"></label>
+      <label>Email（登入帳號）<input type="email" name="email" required maxlength="254" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="name@example.com"></label>
+      <label>職稱<input name="jobTitle" required maxlength="80" autocomplete="organization-title"></label>
+      <label>服務機構<input name="organization" required maxlength="120" autocomplete="organization" placeholder="例如 ○○醫院"></label>
+      <label>服務單位<input name="department" required maxlength="120" placeholder="例如 教學部"></label>
+    </div>
+    <h3>設定密碼</h3>
+    <p class="hint" id="passwordHint">至少含 6 個數字（0–9），不必連續。可加入英文字母或符號，最多 256 個字元。</p>
+    <div class="registration login-fields">
+      <label>密碼<input type="password" name="password" autocomplete="new-password" required minlength="6" maxlength="256" aria-describedby="passwordHint" placeholder="至少含 6 個數字"></label>
+      <label>再次輸入密碼<input type="password" name="repeat" autocomplete="new-password" required maxlength="256"></label>
+    </div>
+    <p class="hint"><strong>每個帳號預設 5 GB。</strong>自動備份預設關閉。你可在「帳號設定」同意將新錄音及一般上傳備份到管理者的 Google Drive。管理者可以查看備份。各帳號只能在聲緒查看自己的錄音。</p>
+    <p class="hint">送出前請閱讀<a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>。請自行保管密碼，管理者無法查看。</p>
+    <div class="row"><button id="backLogin" class="small" type="button">返回登入</button><button id="sendApplication" type="submit">送出申請</button></div>
+  </form>
+  <p role="status" class="hint" id="sessionMessage">正在讀取登入狀態…</p>
+  <noscript>請啟用 JavaScript 後再使用聲緒。</noscript>
+  <nav class="entry-links" aria-label="使用須知"><a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a><a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a></nav>
+  </div>
+</section>
+<details class="card" id="accountPanel" hidden>
+  <summary hidden>管理後台</summary>
+  <div class="admin-head">
+    <div><h2 id="adminHeading" tabindex="-1">管理後台</h2>
+    <p>審核帳號申請、調整錄音容量及管理 Google Drive 備份。</p></div>
+    <button class="small" id="reloadAccounts" type="button">重新整理名單</button>
+  </div>
+  <div class="admin-stats" aria-label="帳號統計">
+    <button type="button" data-filter="pending"><span>待審核</span><strong id="statPending">—</strong></button>
+    <button type="button" data-filter="active"><span>已開通</span><strong id="statActive">—</strong></button>
+    <button type="button" data-filter="disabled"><span>已停用</span><strong id="statDisabled">—</strong></button>
+    <div><span>錄音已用空間</span><strong id="statUsed">—</strong></div>
+  </div>
+  <section class="backup" id="backup" aria-labelledby="driveHeading" hidden>
+    <details id="driveOptions">
+      <summary id="driveHeading">Google Drive 備份與授權</summary>
+      <p class="drive-notice">聲緒會核對指定的 Google 帳號，只存取透過聲緒建立或選用的雲端硬碟檔案。<a href="/privacy#google" target="_blank" rel="noopener noreferrer">了解授權用途</a></p>
+      <p class="hint">僅備份管理者及已同意會員的新錄音與一般上傳，依帳號分開存放。伺服器保留原檔，模擬與練習音檔不自動備份。登出不會解除授權。</p>
+      <div class="drive-actions">
+        <button id="driveConnect" type="button" disabled>連接 Google Drive</button>
+        <button id="driveRefresh" type="button" class="small" disabled>更新連線狀態</button>
+      </div>
+    </details>
+    <p id="driveStatus" class="hint" role="status"></p>
+  </section>
+  <div class="member-toolbar">
+    <h3>帳號管理 <span id="resultCount"></span></h3>
+    <input id="accountSearch" type="search" aria-label="搜尋帳號" placeholder="搜尋帳號、姓名或單位" autocomplete="off">
+    <select id="accountFilter" aria-label="帳號狀態">
+      <option value="all">全部狀態</option>
+      <option value="pending">待審核</option>
+      <option value="active">已開通</option>
+      <option value="disabled">已停用</option>
+      <option value="rejected">未通過</option>
+    </select>
+  </div>
+  <p id="reviewInfo" role="status"></p>
+  <div class="admin-columns" aria-hidden="true"><span>姓名與帳號</span><span>服務單位</span><span>錄音空間</span><span>狀態</span><span></span></div>
+  <div id="accountRows"></div>
+  <p class="hint">核准前請核實申請資料，審核結果需另行通知。每人預設 5 GB。練習音檔計入用量，模擬重播及備份不重複計算。調低上限不會刪除錄音。</p>
+</details>
+<section class="card capture" id="recorderHome" tabindex="-1" aria-label="錄音工作區">
+  <div class="modes" role="group" aria-label="切換錄音工作區">
+    <button type="button" id="liveMode" aria-controls="livePanel" aria-pressed="true">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/></svg>
+      智慧錄音
+    </button>
+    <button type="button" id="fileMode" aria-controls="filePanel" aria-pressed="false">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+      上傳錄音檔
+    </button>
+    <button type="button" id="simMode" aria-controls="simPanel" aria-pressed="false">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4Z"/></svg>
+      模擬即時會議
+    </button>
+    <button type="button" id="libraryMode" aria-controls="libraryPanel" aria-pressed="false">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/></svg>
+      歷史錄音清單
+    </button>
+  </div>
+  <div id="setupColumn">
+  <details class="voice-plan" id="prePlan">
+    <summary>會前資料與文件上傳<span class="plan-optional">選填</span>
+      <span class="plan-note">填寫主題、議程或上傳文件，有助於 AI 在轉錄後整理會議摘要、決議與待辦事項。</span>
+      <span class="plan-formats">支援 PDF、Word 和 PowerPoint</span>
+    </summary>
+    <div id="preFields"></div>
+  </details>
+  <div id="soundSetup">
+    <strong>本場聲音比對</strong> <span class="badge" id="soundBadge">自動啟用</span>
+    <p class="hint" id="soundInfo">即時轉錄和模擬會議預設啟用，會中可停用。</p>
+  </div>
+  <div id="myStorage" class="storage-overview" role="status"></div>
+  </div>
+  <div id="livePanel">
+    <div class="top"><h2>智慧錄音</h2><span id="badge" class="badge">尚未開始</span></div>
+    <fieldset id="liveModels">
+      <legend>選擇模型</legend>
+      <label><input type="radio" name="liveProvider" id="liveCloud" value="cloud" checked>
+        <span><strong>雲端即時逐字稿</strong><small>Deepgram 語音辨識，Gemini 整理摘要。</small></span>
+      </label>
+      <label><input type="radio" name="liveProvider" id="liveLocal" value="local">
+        <span><strong>地端即時逐字稿</strong><small id="liveModelDescription">地端語音辨識，Pyannote 與 CAM++ 區分講者，Ollama 整理摘要。</small></span>
+      </label>
+    </fieldset>
+    <div id="liveAsrField" hidden><div class="asr-heading"><label for="liveAsr">地端語音辨識模型</label><span id="liveAsrStatus" role="status" aria-atomic="true"></span></div>
+      <select id="liveAsr" aria-describedby="liveAsrStatus liveAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+      <p id="liveAsrHint" class="hint"></p></div>
+    <div class="record-clock"><div id="timer">00:00</div></div>
+    <div id="recordingProtection" class="recording-protection" aria-label="錄音防休眠" hidden>
+      <div class="protection-heading"><span id="screenWakeStatus" role="status">正在啟用錄音時螢幕常亮…</span><button type="button" class="small" id="checkRecording">重新檢查</button></div>
+      <div id="recordingCheckResult" role="status" hidden><p id="recordingInputStatus"></p><p id="recordingConnectionStatus"></p></div>
+      <p class="protection-note">切回頁面會重新檢查收音與即時連線。</p>
+    </div>
+    <section id="recordingQuality" class="recording-quality" aria-labelledby="qualityTitle" hidden>
+      <div class="quality-heading"><strong id="qualityTitle">錄音品質</strong><span>收音參考</span></div>
+      <div class="quality-volume">
+        <span>音量</span><strong id="qualityLevel" data-kind="neutral">正在讀取</strong>
+        <div id="qualityMeter" class="quality-meter" role="meter" aria-label="麥克風音量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="正在讀取"><span id="qualityMeterFill"></span></div>
+      </div>
+      <div class="quality-indicators">
+        <div><span>背景噪音</span><strong id="qualityNoise" data-kind="neutral">等待安靜片段</strong></div>
+        <div><span>疑似回音</span><strong id="qualityEcho" data-kind="neutral">未判定</strong></div>
+      </div>
+      <p id="qualityHint" role="status" aria-live="polite">正在觀察收音；請自然說話，不需要等待檢測完成。</p>
+      <details><summary>提示怎麼判斷？</summary><p>只在此裝置分析，不另傳送音檔或品質指標，也不改動錄音。噪音是依安靜片段與穩定背景聲估計；多人交談可能無法區分。回音只比對本頁取得的回聽播放聲，無播放參考時顯示「未判定」；無法可靠確認房間殘響或其他 App 的聲音。請搭配回聽核對。</p></details>
+    </section>
+    <p id="smartSummary">即時轉錄，約每 5 分鐘更新摘要，會後整理完整紀錄。</p>
+    <p class="hint" id="smartNotice">請先取得與會者同意。轉錄與摘要會使用雲端額度，開啟備份後管理者可讀取音檔。</p>
+    <p id="smartStatus" role="status">正在讀取智慧錄音設定…</p>
+    <button type="button" class="small" id="retrySettings" hidden>重新讀取設定</button>
+    <p id="state" role="status"></p>
+    <div class="row"><button type="button" disabled id="start" aria-describedby="smartSummary smartNotice smartStatus">● 開始錄音</button><button type="button" id="stop" class="stop" disabled>■ 結束錄音</button></div>
+    <div id="captureTools" hidden>
+      <button id="lastFifteen" type="button">★ 標記剛才 15 秒</button>
+      <button id="backLive" class="small" type="button">回到即時文字 ↓</button>
+      <p class="hint" id="streamStatus" role="status"></p>
+    </div>
+    <div class="recorder-help"><span>手動鎖屏或切換 App 仍可能中斷錄音。</span>
+      <button type="button" hidden disabled id="retry" class="small">重試待上傳片段</button></div>
+  </div>
+  <div id="filePanel" hidden>
+    <input type="file" id="audioFile" accept=".m4a,.mp3,.wav,.aac,.flac,.ogg,.opus,.webm,audio/mp4,audio/mpeg,audio/wav,audio/aac,audio/flac,audio/ogg,audio/webm" hidden>
+    <button type="button" id="pickFile" aria-describedby="formats" disabled>
+      <svg aria-hidden="true" viewBox="0 0 32 32"><path d="M7 27V14m6 16V8m6 17V4m6 19V12M1 23v-5m30 0v-2"/></svg>
+      <span>選擇錄音檔</span>
+      <span class="hint">從手機或電腦選擇，也可以拖曳至此</span>
+    </button>
+    <p id="formats" class="hint">支援 M4A、MP3、WAV、AAC、FLAC、OGG、OPUS、WebM。單檔上限 1 GB。</p>
+    <div id="chosen" hidden>
+      <div class="top">
+        <div><strong id="fileName"></strong><div id="fileSize" class="hint"></div></div>
+        <button id="removeFile" class="small" type="button">移除</button>
+      </div>
+      <audio id="preview" aria-label="試聽選取的錄音" controls preload="metadata"></audio>
+      <p id="previewHint" class="hint" hidden>此瀏覽器無法試聽。仍可上傳，由聲緒檢查音檔。</p>
+      <progress id="fileProgress" value="0" max="100" aria-label="上傳進度" hidden></progress>
+    </div>
+    <p id="fileStatus" role="status"></p>
+    <button type="button" id="uploadFile" disabled>開始上傳</button>
+    <p class="hint">按下「開始上傳」後才會傳送原檔與檔名。若已開啟備份，管理者可查看雲端音檔。請勿上傳病人資料或未經授權的錄音。</p>
+  </div>
+  <div id="simPanel" hidden>
+    <div class="top"><h2>模擬即時會議</h2><span class="badge">不用麥克風</span></div>
+    <div id="simSetup">
+      <fieldset id="simModels">
+        <legend>選擇模型</legend>
+        <label><input type="radio" name="simProvider" value="cloud" id="simCloud" checked>
+          <span><strong>雲端版模型</strong><small>Deepgram 語音辨識與講者分段，Gemini 摘要。</small></span>
+        </label>
+        <label><input type="radio" name="simProvider" value="local" id="simLocal">
+          <span><strong>地端版模型</strong><small>新發言先顯示文字，確認講者後依發言順序從 A 編號，會後校正全稿。</small></span>
+        </label>
+      </fieldset>
+      <div id="simAsrField" hidden><div class="asr-heading"><label for="simAsr">地端語音辨識模型</label><span id="simAsrStatus" role="status" aria-atomic="true"></span></div>
+        <select id="simAsr" aria-describedby="simAsrStatus simAsrHint"><option value="frozenlab/qwen3-asr:1.7b">Qwen3-ASR 1.7B（預設）</option></select>
+        <p id="simAsrHint" class="hint"></p></div>
+      <p id="simModelStatus" class="hint" role="status"></p>
+      <button id="simReloadModels" class="small" type="button">重新讀取模型狀態</button>
+      <label for="simSource">選擇已儲存的錄音</label>
+      <select id="simSource"><option value="">請選擇錄音</option></select>
+      <input type="file" id="simFile" accept=".m4a,.mp3,.wav,.aac,.flac,.ogg,.opus,.webm,audio/*" hidden>
+      <button id="simPick" class="secondary" type="button">或從裝置選擇音檔</button>
+      <p id="simName" class="hint"></p>
+      <fieldset id="simWays">
+        <legend>模擬方式</legend>
+        <label><input type="radio" name="practice" value="replay" id="simReplay" checked>
+          <span><strong>省額度重播</strong><small>逐句顯示已有的完整逐字稿，不呼叫 Deepgram。</small></span>
+        </label>
+        <label><input type="radio" name="practice" value="stream" id="simStream">
+          <span><strong>真實串流</strong><small>播放時送 Deepgram，結束時再轉錄整份原檔，兩次都會使用額度。</small></span>
+        </label>
+      </fieldset>
+      <label class="remember"><input id="simGemini" type="checkbox"><span id="simSummaryLabel">用 Gemini 整理這次模擬</span></label>
+      <p id="simGemHint" class="hint">依音檔時間每約 5 分鐘送出已播放的逐字稿、會議筆記、會前資料、參考文字、術語、標記、校正與備註，結束時再整理全稿。會使用 Google API 額度。</p>
+      <p class="hint">新音檔會儲存於聲緒，限 1 GB、8 小時以內。模擬另存紀錄，保留原會議，不自動備份至 Drive。請保持分頁開啟，僅使用已獲授權且不含病人或機密資料的音檔。</p>
+    </div>
+    <div id="simDeck">
+      <audio id="simPlayer" preload="metadata" playsinline></audio>
+      <strong id="simNow">尚未選擇音檔</strong>
+      <div class="sim-clock"><span id="simTime">00:00:00</span><span id="simLength">--:--:--</span></div>
+      <progress id="simProgress" value="0" max="1" aria-label="模擬播放進度"></progress>
+      <div class="speed" role="group" aria-label="播放速度">
+        <button type="button" data-rate="0.5" aria-pressed="false">0.5×</button>
+        <button type="button" data-rate="1" aria-pressed="true">1×</button>
+        <button type="button" data-rate="1.5" aria-pressed="false">1.5×</button>
+        <button type="button" data-rate="2" aria-pressed="false">2×</button>
+      </div>
+    </div>
+    <p id="simStatus" class="hint" role="status"></p>
+    <button type="button" id="simBegin" disabled>開始模擬</button>
+    <button type="button" id="simCancelPreparation" class="small" hidden>取消地端準備</button>
+    <div id="simRun" hidden>
+      <div class="row">
+        <button type="button" id="simToggle">暫停</button>
+        <button type="button" id="simEnd" class="stop">結束模擬</button>
+      </div>
+      <div id="simDecision" hidden>
+        <p class="hint" id="simEndHint"></p>
+        <div class="row">
+          <button type="button" id="simSave" class="small">只保留已播進度</button>
+          <button type="button" id="simFinish">完成整場核對</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="libraryPanel" hidden>
+    <section id="library" aria-labelledby="libraryTitle" hidden>
+      <div class="library-bar">
+        <h2 id="libraryTitle" tabindex="-1">歷史錄音清單</h2>
+        <div class="find-recordings">
+          <input type="search" id="recordingQuery" aria-label="搜尋錄音" placeholder="搜尋主題、檔名或日期" autocomplete="off">
+          <select id="recordingFilter" aria-label="篩選錄音">
+            <option value="all">全部錄音</option><option value="live">即時錄音</option>
+            <option value="upload">上傳錄音</option><option value="simulation">模擬與練習</option>
+            <option value="summary">已有紀錄</option><option value="attention">需要處理</option>
+          </select>
+          <button disabled id="refresh" class="small">重新整理</button>
+        </div>
+      </div>
+      <div class="library-info"><span id="libraryCount" role="status"></span></div>
+      <div id="meetings">登入後顯示紀錄</div>
+      <div id="libraryPages" hidden>
+        <button class="small" id="prevRecordings">上一頁</button><span id="libraryPage"></span>
+        <button class="small" id="nextRecordings">下一頁</button>
+      </div>
+    </section>
+    <div id="libraryDetail" hidden>
+      <button type="button" class="small" id="allRecordings">← 所有錄音</button>
+      <strong id="recordingTitle"></strong>
+    </div>
+    <details class="voice-plan" id="currentPlan" hidden>
+      <summary>編輯會議資料</summary>
+      <div id="currentFields"></div>
+      <button type="button" class="small" id="updatePlan">儲存設定</button>
+      <span id="planMessage" class="hint" role="status"></span>
+    </details>
+  </div>
+  <p class="hint" id="sharedStatus" role="status" hidden></p>
+</section>
+<div id="meetingResult" hidden>
+<section class="card" id="speechPanel" tabindex="-1" hidden>
+  <div id="transcriptColumn">
+  <div class="top"><h2>即時逐字稿</h2><span class="badge" id="speechProvider">Deepgram · Nova-3</span></div>
+  <p class="hint" id="speechTitle"></p>
+  <div class="top speech-status">
+    <p class="hint" id="speechState" role="status"></p>
+    <button class="small" type="button" id="helpToggle" aria-controls="transcriptHelp" aria-expanded="false">操作說明</button>
+  </div>
+  <div id="voiceBox">
+    <span id="voiceStatus" role="status" hidden></span>
+    <p id="liveTermStatus" class="hint" role="status" hidden></p>
+    <div id="transcriptHelp" hidden>
+      <p>直接按發言旁的標籤，再按一次可取消。展開「紀錄者標記」，點摘要就能跳到原句。只標關鍵句即可，Gemini 摘要會參考前後各 5 筆發言並追蹤同一議題。</p>
+      <p>點發言文字可選取或取消。選取兩段以上會顯示批次工具列，可一起標記、備註或指定講者。</p>
+      <p>點講者標題可命名，按講者代號可換人，按「⋯」可拆分講者。合併講者與 Gemini 建議在「講者管理」，建議經你確認後才套用。</p>
+      <p>「回聽」只播該段。現場錄音請戴耳機，避免再次錄入。</p>
+    </div>
+    <div id="soundPanel" hidden>
+      <div class="top"><strong id="soundTitle">本場聲音比對</strong><button class="small" type="button" id="soundStop">停用並清除樣本</button></div>
+      <label class="remember" id="soundAutoLabel"><input type="checkbox" id="soundAuto" checked>確認 3 段後自動校正高相似發言，疑似相符的句子集中待核對</label>
+      <p id="soundProgress" class="hint"></p>
+      <p id="soundStatus" class="hint" role="status"></p>
+    </div>
+    <details class="voice-plan" id="voiceChecks" hidden>
+      <summary id="checkCount">待核對講者</summary>
+      <p class="hint">先回聽，再接受建議或維持原判斷。點時間可跳到逐字稿，改選其他講者。</p>
+      <div id="checkRows"></div>
+    </details>
+    <p id="voiceWarning" class="mark-warn" hidden></p>
+    <div id="termReview" hidden>
+      <button type="button" class="small" id="reviewTerms">依資料校對逐字稿</button>
+      <span class="hint" id="reviewStatus" role="status"></span>
+      <div id="termResults"></div>
+    </div>
+  </div>
+  <div id="quickLive" hidden>
+    <button class="small" id="quickFlag" type="button">★ 標記剛才 15 秒</button>
+    <button class="small" id="jumpToStop" type="button">回錄音控制 ↑</button>
+  </div>
+  <div id="markTools" hidden>
+    <div id="batchTools" role="group" aria-label="批次操作" hidden>
+      <div class="mark-top">
+        <strong id="picked" aria-live="polite"></strong>
+        <button class="small" id="clearPick" type="button">取消選取</button>
+      </div>
+      <div class="mark-options" id="tagOptions">
+        <button type="button" id="assignBtn" class="small">指定講者</button>
+      </div>
+      <div id="markEdit" hidden>
+        <label>議題備註<textarea id="markText" maxlength="600" rows="2"></textarea></label>
+        <button class="small" id="saveMark" type="button">儲存</button>
+        <button class="small" id="cancelMark" type="button">取消</button>
+      </div>
+    </div>
+    <div id="voiceEditor" hidden>
+      <h3 id="voiceTitle"></h3>
+      <div id="cutBox" hidden>
+        <label>移動分隔線，將一句拆成兩人發言<input type="range" id="cutAt" min="1" step="1"></label>
+        <div id="cutPreview"></div>
+      </div>
+      <div class="voice-selects">
+        <label id="otherLabel"><span id="otherTitle"></span><select id="voiceOther"></select></label>
+        <label><span id="targetTitle"></span><select id="voiceTarget"></select></label>
+      </div>
+      <div id="addRoleBox" class="voice-selects">
+        <input type="text" id="extraRole" maxlength="40" aria-label="新講者稱呼" placeholder="輸入職稱或代號">
+        <button type="button" class="small" id="addRole">＋ 新增講者</button>
+      </div>
+      <p class="hint" id="voiceTip"></p>
+      <div class="row">
+        <button type="button" id="saveVoice">套用校正</button>
+        <button type="button" id="cancelVoice" class="small">取消</button>
+      </div>
+    </div>
+    <div id="voiceAdvice" hidden></div>
+    <p id="markStatus" role="status"></p>
+  </div>
+  <div id="turns" role="region" tabindex="0" aria-label="發言內容"></div>
+  <div id="partial" hidden></div>
+  <button id="followLive" class="small" type="button" hidden>跳到最新發言 ↓</button>
+  <div class="row" id="speechActions" hidden>
+    <button id="downloadText" hidden class="secondary" type="button">下載逐字稿</button>
+  </div>
+  </div>
+  <div id="transcriptSide">
+  <details id="meetingNotePanel" class="voice-plan" hidden>
+    <summary>會議筆記 <span id="meetingNoteBadge"></span></summary>
+    <p class="hint" id="meetingNoteHelp">筆記自動儲存。Gemini 會對照逐字稿整理分段摘要與會後紀錄。請勿輸入個資或機密。</p>
+    <textarea id="meetingNote" aria-label="本場會議筆記" aria-describedby="meetingNoteHelp" rows="5" maxlength="8000" placeholder="例如：PICC 團隊先在哪個病房試辦？留意後續決議、人力安排和追蹤日期。"></textarea>
+    <div class="note-actions">
+      <span class="hint" id="meetingNoteStatus" role="status"></span>
+      <button type="button" class="small" id="reloadMeetingNote" hidden>載入已儲存版本</button>
+      <button type="button" class="small" id="saveMeetingNote">儲存筆記</button>
+    </div>
+  </details>
+  <details id="markList" class="voice-plan" hidden>
+    <summary id="markCount">紀錄者標記 <span id="markTotal" class="badge"></span><span id="markReview" class="mark-warn" hidden></span></summary>
+    <div id="markRows" role="list" aria-label="標記事項"></div>
+  </details>
+  <aside id="speakerRail" aria-label="講者管理" hidden>
+    <button id="speakerToggle" type="button" aria-controls="speakerNames" aria-expanded="false" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2M16 5a3 3 0 0 1 0 6M18 14q4 1 4 6"/></svg>
+      <span>講者</span><span id="speakerTotal"></span>
+    </button>
+    <section id="speakerNames" aria-labelledby="peopleTitle" hidden>
+      <div class="people-top">
+        <h3 id="peopleTitle">講者管理</h3>
+        <span class="badge" id="peopleCount"></span>
+        <button class="small" id="savePeople" type="button">儲存</button>
+      </div>
+      <div class="people-help">儲存後，講者標籤會顯示姓名或職稱。清空可恢復代號。</div>
+      <div class="voice-actions">
+        <button type="button" id="mergeBtn" class="small">合併講者</button>
+        <button type="button" id="suggestBtn" class="small">Gemini 建議</button>
+      </div>
+      <form id="speakerNameForm" autocomplete="off"><div id="nameFields"></div></form>
+      <div class="name-footer">
+        <span id="namesStatus" role="status"></span>
+        <button id="retryNames" class="small" type="button" hidden>重試儲存</button>
+        <p id="unmappedNames" hidden></p>
+      </div>
+    </section>
+  </aside>
+  </div>
+</section>
+<section class="card" id="notesPanel" tabindex="-1" hidden aria-labelledby="notesTitle">
+  <div class="minutes-heading">
+    <div class="minutes-title-row">
+      <h2 id="notesTitle" tabindex="-1" aria-live="polite">會議紀錄</h2>
+      <button id="versionToggle" type="button" aria-expanded="false" aria-controls="versionPanel">
+        版本管理<span id="versionStatus" aria-live="polite"></span>
+      </button>
+    </div>
+    <p id="notesMeeting" class="hint"></p>
+  </div>
+  <aside id="versionPanel" aria-labelledby="versionHeading">
+    <div class="version-heading"><h3 id="versionHeading">版本管理</h3><span class="badge" id="notesProvider">Gemini</span></div>
+    <div id="minutesSummary"><span id="minutesStage" class="badge"></span><span id="minutesVersion"></span></div>
+    <p id="notesState" role="status" class="hint"></p>
+    <details id="minutesChanges" hidden>
+      <summary id="changesTitle">查看修改內容</summary>
+      <div id="changesBody"></div>
+    </details>
+    <div id="revisionControls" hidden>
+      <label for="revisionReason">修訂原因 <span class="hint">可修改建議內容，請勿填入個資</span></label>
+      <input id="revisionReason" type="text" maxlength="160" autocomplete="off" required>
+    </div>
+    <button type="button" id="makeNotes" hidden>產生會議紀錄</button>
+    <button type="button" id="approveMinutes" hidden>人工定稿</button>
+    <details id="minutesHistory" hidden>
+      <summary id="historyTitle">修訂歷程</summary>
+      <p id="historyStatus" role="status" class="hint"></p>
+      <div id="historyList"></div>
+      <p class="hint">每版保留當時的逐字稿、講者、標記、筆記與會議資料。修改或清空目前內容後，歷史版本仍會保留。</p>
+    </details>
+  </aside>
+  <div id="minutesMain">
+    <button type="button" id="latestMinutes" class="small" hidden>回到最新版</button>
+    <div id="minutesFormat" hidden>
+      <div class="minutes-switch" role="group" aria-label="會議紀錄顯示方式" aria-describedby="minutesHint">
+        <button type="button" id="minutesBrief" aria-controls="notesBody" aria-pressed="true">摘要版</button>
+        <button type="button" id="minutesFull" aria-controls="notesBody" aria-pressed="false">詳細版</button>
+      </div>
+      <p id="minutesHint" class="hint"></p>
+      <button type="button" id="editMinutes" hidden>編輯會議紀錄</button>
+    </div>
+    <form id="minutesEditor" hidden autocomplete="off">
+      <h3 id="editMinutesTitle"></h3>
+      <p class="hint">儲存後會新增未定稿版本，保留原版。新增或改寫的項目不附原文引用。</p>
+      <p class="hint" id="editSourceNotice" hidden>新版會採用目前的逐字稿與會議資料。若與原版不同，原版引用將不沿用，請在定稿前核對。</p>
+      <fieldset id="editMinutesFields"></fieldset>
+      <div class="edit-actions">
+        <p id="editMinutesStatus" role="status"></p>
+        <button type="button" id="cancelMinutesEdit" class="small">取消</button>
+        <button type="submit" id="saveMinutesEdit">儲存為新版</button>
+      </div>
+    </form>
+    <div id="notesBody"></div>
+    <details id="versionSource" hidden>
+      <summary>當時的逐字稿與會議資料</summary>
+      <div id="versionSourceText" class="history-text"></div>
+    </details>
+    <div class="row">
+      <button type="button" id="downloadNotes" class="small" hidden>下載會議紀錄 TXT</button>
+    </div>
+  </div>
+</section>
+</div>
+<dialog id="historyDialog" aria-labelledby="historyHeading">
+  <div class="top"><h2 id="historyHeading">修訂歷程</h2><button type="button" class="small" id="closeHistory">關閉</button></div>
+  <div id="historyContent"></div>
+</dialog>
+<dialog id="stopRecordingDialog" aria-labelledby="stopRecordingTitle" aria-describedby="stopRecordingHint">
+  <h2 id="stopRecordingTitle">結束本場錄音？</h2>
+  <p id="stopRecordingHint">目前仍持續錄音。確定結束後會儲存原音，並接續會後處理。</p>
+  <div class="row"><button type="button" id="keepRecording" autofocus>繼續錄音</button><button type="button" id="confirmStopRecording" class="stop">確定結束</button></div>
+</dialog>
+<footer>聲緒 ShengXu · 語音會議紀錄 · <span id="appVersion">SX-261219-15</span>
+    <nav aria-label="網站資訊">
+      <a href="/privacy" target="_blank" rel="noopener noreferrer">隱私權政策</a>
+      <a href="/terms" target="_blank" rel="noopener noreferrer">服務條款</a>
+    </nav>
+</footer>
+</main><script src="/static/local-models.js?v=SX-261219-12"></script><script src="/static/recording-quality.js?v=SX-261218-02"></script><script src="/static/recording-protection.js?v=SX-261218-03"></script><script src="/static/app.js?v=SX-261219-14"></script><script src="/static/turn-audio.js?v=SX-261218-02"></script><script src="/static/live.js?v=SX-261219-15"></script><script src="/static/speakers.js?v=SX-261219-15"></script><script src="/static/inline.js?v=SX-261219-15"></script><script src="/static/voice-match.js?v=SX-261219-11"></script><script src="/static/speaker-panel.js?v=SX-261219-15"></script><script src="/static/accounts.js?v=20261217-driveadmin1"></script><script src="/static/portal.js?v=20261217-portal1"></script><script src="/static/library.js?v=SX-261219-01"></script><script src="/static/meeting-note.js?v=SX-261219-03"></script><script src="/static/materials.js?v=SX-261219-06"></script><script src="/static/minutes-history.js?v=SX-261219-15"></script><script src="/static/simulation.js?v=SX-261219-12"></script></body></html>

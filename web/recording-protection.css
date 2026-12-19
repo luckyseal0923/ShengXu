@@ -1,0 +1,10 @@
+.recording-protection {margin:12px 0;padding:13px 15px;border:1px solid #d5e5dc;border-radius:13px;background:#f6faf7;font-size:14px;color:#345b4c;line-height:1.6}
+.recording-protection[hidden],.recording-protection [hidden] {display:none}
+.protection-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.protection-heading button {flex-shrink:0;min-height:36px;font-size:13px}
+.recording-protection [data-kind="good"] {color:#1c7050}
+.recording-protection [data-kind="warn"] {color:#865616}
+.recording-protection [data-kind="bad"] {color:#a03727}
+.recording-protection #recordingCheckResult {border-top:1px solid #e1ebe5;margin-top:9px;padding-top:6px}
+.recording-protection #recordingCheckResult p {font-size:13px;margin:4px 0}
+.recording-protection .protection-note {font-size:12px;color:#526e60;margin:7px 0 0}

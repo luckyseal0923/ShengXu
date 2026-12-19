@@ -3,3 +3,6 @@ __pycache__/
 data/
 *.pyc
 .local-cert/
+/API KEY.txt
+.env
+.env.*
