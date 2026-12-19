@@ -39,7 +39,7 @@ function setup(roles=["發言者 B"]) {
   const line=i=>state.voiceLines(speech.turns[i],i)[0].label;
   return {run,state,speech,sent,append,labels,line};
 }
-test("legacy manual B reserves B, sparse model IDs get A and C, silent roles do not count",()=>{
+test("manual roles follow their first speech, sparse model IDs are compact and silent roles do not count",()=>{
   const {append,labels,run,line,speech,state}=setup(["手動 B","主席"]);
   append(9);
   speech.voices[1]=[{who:"r0",text:"確認"}];
@@ -54,27 +54,47 @@ test("legacy manual B reserves B, sparse model IDs get A and C, silent roles do 
   assert.match(line(2),/發言者 C/);
   assert.equal(state.displayRole("手動 B"),"發言者 B");
 });
-test("a growing local caption reserves its speaker code until the sentence commits",()=>{
-  const {speech,state,labels,append}=setup([]);
-  speech.live_draft={speaker:9};
+test("uncommitted speaker guesses cannot reserve A, even when the committed ID changes",()=>{
+  const {speech,state,labels,append,run,line}=setup([]);
+  speech.model_provider="local";
   state.renderTurns();
-  assert.deepEqual(labels(),["A"]);
-  speech.live_draft=null;
-  append(9);
-  assert.deepEqual(labels(),["A"]);
-});
-test('tentative speaker guesses do not add a confirmed participant',()=>{
-  const {speech,state,labels,run}=setup([]);
-  speech.live_draft={speaker:9,tentative:true};
-  state.renderTurns();
+  assert.equal(state.partialSpeakerLabel(null),"講者辨識中");
+  assert.equal(state.partialSpeakerLabel(9),"講者辨識中");
   assert.deepEqual(labels(),[]);
-  assert.equal(run('directory.used.size'),0);
-  assert.match(state.voiceName('v9'),/發言者 A/);
-  speech.live_draft.tentative=false;
-  state.renderTurns();
-  assert.deepEqual(labels(),['A']);
+  append(1);
+  assert.match(line(0),/發言者 A/);
+  assert.match(state.partialSpeakerLabel(1),/發言者 A/);
+  assert.equal(state.partialSpeakerLabel(9),"講者辨識中");
+  assert.equal(run("directory.used.size"),1);
+  append(9);
+  assert.deepEqual(labels(),["A","B"]);
 });
-test("wait before numbering, high similarity reuses B, different speaker gets C, undo keeps C stable",()=>{
+test("all modes follow corrected speaking order, keeping split keys and names",()=>{
+  for (const provider of ["cloud","local"]) for (const source of ["recording","simulation"]) {
+    const {speech,state,append,line,run}=setup(["手動 A","發言者 F","主席"]);
+    Object.assign(speech,{model_provider:provider,source});
+    append(55);
+    append(9);
+    append(13);
+    speech.voices[0]=[{who:"r1",text:"先"},{who:"r2",text:"後"}];
+    speech.aliases={r1:"王主任"};
+    state.renderTurns();
+    assert.match(line(0),/王主任/);
+    assert.equal(run("directory.codes.get('r1')"),"A");
+    assert.equal(run("directory.codes.get('r2')"),"B");
+    assert.equal(state.voiceName("r2"),"主席");
+    assert.match(line(1),/發言者 B/);
+    assert.match(line(2),/發言者 D/);
+    speech.final=true;
+    speech.turns[2].at=-1;
+    state.renderTurns();
+    assert.match(line(2),/發言者 A/);
+    assert.match(line(0),/王主任/);
+    assert.equal(run("directory.codes.get('r1')"),"B");
+    assert.equal(run("directory.used.size"),4);
+  }
+});
+test("wait before numbering, high similarity reuses B, different speaker gets C, undo restores spoken order",()=>{
   const {run,state,speech,sent,append,labels,line}=setup();
   append(0);
   run("soundSession.refs=[1]");
@@ -95,7 +115,7 @@ test("wait before numbering, high similarity reuses B, different speaker gets C,
   assert.match(line(2),/發言者 C/);
   delete speech.voices[1];
   state.renderTurns();
-  assert.match(line(1),/發言者 D/);
+  assert.match(line(1),/發言者 B/);
   assert.match(line(2),/發言者 C/);
 });
 test("a suggestion is provisional, accepting it releases the unused number",()=>{
@@ -105,7 +125,7 @@ test("a suggestion is provisional, accepting it releases the unused number",()=>
   append(1);
   state.reply({action:"compare",ref:2,suggestion:"r0",reviewReason:"examples"});
   assert.match(run("soundSession.tips.get(2).reason"),/未滿 3 段/);
-  assert.match(line(1),/發言者 C · 待確認/);
+  assert.match(line(1),/講者辨識中 · 待確認/);
   speech.voices[1]=[{who:"r0",text:"確認",acceptedMatch:true}];
   state.renderTurns();
   assert.deepEqual(labels(),["A","B"]);
@@ -118,10 +138,10 @@ test("failed comparison, disabled matching and final projection do not leave wai
   run("soundSession.refs=[1]");
   append(0);
   state.reply({action:"compare",reason:"pending"});
-  assert.match(line(1),/發言者 C/);
+  assert.match(line(1),/發言者 B/);
   append(4);
   run("soundSession=null;renderTurns()");
-  assert.match(line(2),/發言者 D/);
+  assert.match(line(2),/發言者 C/);
   speech.final=true;
   speech.voices[1]=[{who:"r0",autoId:"x",text:"測試"}];
   state.renderTurns();
@@ -156,13 +176,13 @@ test("saved names replace codes on old and new rows without changing speaker key
   speech.aliases={v7:"林老師",r0:"主持人"};
   append(7);
   append(4);
-  assert.deepEqual(labels(),["林老師","主持人","C"]);
+  assert.deepEqual(labels(),["林老師","B","主持人"]);
   assert.equal(line(0),"00  林老師");
   assert.equal(line(1),"00  林老師");
   assert.equal(run("voiceLines(currentSpeech.turns[0],0)[0].key"),"v7");
   speech.names={7:"原姓名"};
   speech.aliases.v7="";
-  assert.deepEqual(labels(),["A","主持人","C"]);
+  assert.deepEqual(labels(),["A","B","主持人"]);
   delete speech.aliases.v7;
-  assert.deepEqual(labels(),["原姓名","主持人","C"]);
+  assert.deepEqual(labels(),["原姓名","B","主持人"]);
 });

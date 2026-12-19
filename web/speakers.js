@@ -81,73 +81,65 @@ function resetVoicePanel() {
 function voiceKey(t) {
   return t.speaker == null ? "" : (currentSpeech.final?"d":"v")+t.speaker+(t.part?"_"+t.part:"");
 }
-// Keep provider IDs for edits/undo, and number only the voices displayed in this
-// meeting. Roles keep their assigned slots even if more provider IDs arrive.
+// Stable provider/role keys carry names and corrections. Letters are only a
+// projection of the visible, corrected turns, never of speculative captions.
 let directory = null;
 function numberedRole(name) {
   return /^(?:(?:手動|發言者) )?([A-Z]|\d+)$/.exec(name)?.[1];
 }
+function roleTitle(key) {
+  if (!key.startsWith("r")) return "";
+  const role=planOf().roles[Number(key.slice(1))];
+  return role && !numberedRole(role) ? role : "";
+}
+function speakerCode(n) {
+  return n<26 ? String.fromCharCode(65+n) : String(n+1);
+}
+function spokenOrder(turns) {
+  // Keep references in the original index space even if a late segment arrived out of order.
+  const order=turns.map((_,i)=>i);
+  if (turns.some((t,i)=>i && t.at<turns[i-1].at)) order.sort((a,b)=>turns[a].at-turns[b].at);
+  return order;
+}
 function buildDirectory() {
   const scope=speechId+"/"+currentSpeech.final;
-  const previous=directory?.scope===scope ? directory.codes : new Map();
-  const codes=new Map(), taken=new Set(), providers=new Set(), used=new Set(), waiting=new Set();
-  const roles=planOf().roles.map((role,i)=>{
-    const key="r"+i, code=numberedRole(role);
-    if (code && !taken.has(code)) {
-      codes.set(key,code);
-      taken.add(code);
-    }
-    return key;
-  });
-  const pending=soundSession?.id===speechId && !currentSpeech.final ? soundSession.pending : null;
+  const used=new Set(), waiting=new Set(), originals=new Set();
+  const roles=planOf().roles.map((_,i)=>"r"+i);
+  const active=soundSession?.id===speechId && !currentSpeech.final ? soundSession : null;
   const checks=new Map((currentSpeech.checks || []).filter(c=>c.ref && !currentSpeech.voices?.[c.ref-1]).map(c=>[c.ref,c]));
-  currentSpeech.turns.forEach((t,i)=>{
-    if (checks.has(i+1)) return;
-    const key=voiceKey(t), row=pieces(t,i);
-    // A matched turn must not leave a phantom provider in the picker.
-    if (pending?.has(i+1) && !currentSpeech.voices?.[i] && !previous.has(key) && !providers.has(key) && key) {
-      waiting.add(key);
-      return;
+  const turns=currentSpeech.turns;
+  for (const i of spokenOrder(turns)) {
+    const t=turns[i], key=voiceKey(t), corrected=currentSpeech.voices?.[i];
+    if (checks.has(i+1)) continue;
+    if (!corrected && !used.has(key) && active?.pending?.has(i+1)) {
+      if (key) waiting.add(key);
+      continue;
     }
-    if (key && !row[0]?.autoId && !row[0]?.acceptedMatch && !waiting.has(key)) providers.add(key);
-    for (const p of row) {
-      if (!p.who || (waiting.has(p.who) && !currentSpeech.voices?.[i])) continue;
+    if (!corrected && (waiting.has(key) || active?.tips?.has(i+1))) continue;
+    // The two parts of a manually split sentence are already in spoken order.
+    for (const p of pieces(t,i)) {
+      if (!p.who || !p.text?.trim()) continue;
+      if (currentSpeech.final && p.who.startsWith("v")) continue;
       used.add(p.who);
-      if (!p.who.startsWith("r")) providers.add(p.who);
     }
-  });
-  if (currentSpeech.live_draft?.speaker != null && !currentSpeech.final) {
-    const key=voiceKey(currentSpeech.live_draft);
-    providers.add(key);
-    if (!currentSpeech.live_draft.tentative) used.add(key);
+    if (key && corrected && !corrected[0]?.autoId && !corrected[0]?.acceptedMatch) originals.add(key);
   }
-  for (const key of providers) {
-    waiting.delete(key);
-    const old=previous.get(key);
-    if (old && !taken.has(old)) {
-      codes.set(key,old);
-      taken.add(old);
-    }
+  for (const key of used) waiting.delete(key);
+  // Unused roles and displaced IDs stay selectable for corrections, after all actual speakers.
+  const available=new Set([...used,...roles,...originals]);
+  for (const key of waiting) available.delete(key);
+  const codes=new Map();
+  for (const key of available) {
+    if (!used.has(key) && roleTitle(key)) continue;
+    codes.set(key,speakerCode(codes.size));
   }
-  let next=0;
-  for (const key of [...roles,...providers]) {
-    if (codes.has(key) || (key.startsWith("r") && !numberedRole(planOf().roles[Number(key.slice(1))]))) continue;
-    let code;
-    do {
-      code=next<26 ? String.fromCharCode(65+next) : String(next+1);
-      next++;
-    } while (taken.has(code));
-    codes.set(key,code);
-    taken.add(code);
-  }
-  function rank(key) {
-    const code=codes.get(key);
-    if (!code) return Infinity;
-    return /^\d+$/.test(code) ? Number(code) : code.charCodeAt(0)-64;
-  }
-  const guess=currentSpeech.live_draft?.tentative ? voiceKey(currentSpeech.live_draft) : "";
-  const available=new Set([...providers,...roles].filter(key=>key!==guess || used.has(key)).sort((a,b)=>rank(a)-rank(b)));
   directory={scope,codes,used,available,waiting,checks};
+}
+function partialSpeakerLabel(speaker) {
+  if (speaker==null || !currentSpeech || directory?.scope!==speechId+"/"+currentSpeech.final)
+    return "講者辨識中";
+  const key=voiceKey({speaker});
+  return directory.used.has(key) ? voiceName(key)+" · 辨識中" : "講者辨識中";
 }
 function personName(key) {
   if (!currentSpeech) return "";
@@ -157,13 +149,13 @@ function personName(key) {
   return currentSpeech.names?.[key.slice(1).split("_")[0]] || "";
 }
 function voiceName(key) {
-  if (!key) return currentSpeech?.model_provider === "local" && !currentSpeech.final ? "講者待確認" : "未區分";
+  if (!key) return currentSpeech?.final ? "未區分" : "講者辨識中";
   if (key==="new") return "新講者";
   if (directory?.waiting.has(key)) return "聲音比對中…";
   const code=directory?.codes.get(key);
   const name=personName(key);
   if (name) return name;
-  if (key.startsWith("r")) return code ? "發言者 "+code : planOf().roles[Number(key.slice(1))] || "待核對角色";
+  if (key.startsWith("r")) return roleTitle(key) || (code ? "發言者 "+code : "待核對角色");
   const part = key.split("_")[1];
   const provisional = key.startsWith("v") && currentSpeech?.final;
   return (provisional?"暫稿 ":"")+(part?"第 "+part+" 段 ":"")+
@@ -178,7 +170,8 @@ function voiceLines(t,index) {
     const key=voiceKey(t);
     const tentative=soundSession?.id===speechId && !currentSpeech.final && soundSession.tips.has(index+1);
     const check=directory.checks.has(index+1);
-    const label=check && !directory.codes.has(key) ? "講者待核對" :
+    const label=check && !directory.used.has(key) ? "講者待核對" :
+      tentative && !directory.used.has(key) ? "講者辨識中 · 待確認" :
       voiceName(key)+(check?" · 待核對":tentative?" · 待確認":"");
     return [{key,label:displayClock(t.at)+"  "+label,text:t.text}];
   }

@@ -478,8 +478,23 @@ function archivedText(entry) {
 
 function archivedSource(source) {
   if (!source) return "此舊版本未保存當時的逐字稿。";
-  const label = key => source.aliases[key] || (key.startsWith("r") ? source.plan.roles?.[Number(key.slice(1))]
-    : source.names[key.slice(1)]) || key;
+  const rows=source.turns.map((turn,i)=>source.voices?.[i] || [{
+    who:turn.speaker==null ? "" : "d"+turn.speaker+(turn.part?"_"+turn.part:""),text:turn.text
+  }]);
+  const codes=new Map();
+  for (const i of spokenOrder(source.turns)) {
+    for (const {who,text} of rows[i]) {
+      if (who && !who.startsWith("v") && text?.trim() && !codes.has(who)) codes.set(who,speakerCode(codes.size));
+    }
+  }
+  function label(key) {
+    if (!key) return "未辨識";
+    const role=key.startsWith("r") ? source.plan.roles?.[Number(key.slice(1))] : "";
+    const name=source.aliases?.[key] ?? (key.startsWith("d") ? source.names?.[key.slice(1).split("_")[0]] : "");
+    if (name) return name;
+    if (role && !numberedRole(role)) return role;
+    return codes.has(key) ? "發言者 "+codes.get(key) : "講者待核對";
+  }
   const lines = [];
   for (const [key,title] of [["topic","主題"],["attendees","出席人數"],["agenda","議程"],["previous_minutes","上次紀錄"],
       ["reference_text","參考文件"],["reference_terms","術語"]]) {
@@ -493,8 +508,7 @@ function archivedSource(source) {
   }
   lines.push("","逐字稿與講者");
   source.turns.forEach((turn,i)=>{
-    const raw = turn.speaker==null ? "未辨識" : "d"+turn.speaker+(turn.part?"_"+turn.part:"");
-    for (const part of source.voices[i] || [{who:raw,text:turn.text}])
+    for (const part of rows[i])
       lines.push(displayClock(turn.at)+"　"+label(part.who)+"　"+part.text);
   });
   return lines.join("\n");

@@ -20,7 +20,7 @@ function inlineOptions() {
   const keys = [...available].sort((a,b)=>Number(!codes.has(a) && !used.has(a))-Number(!codes.has(b) && !used.has(b)));
   const options = keys.map(key=>{
     const name = voiceName(key);
-    const short = personName(key) || codes.get(key) || name;
+    const short = personName(key) || roleTitle(key) || codes.get(key) || name;
     return {key,name,short,manual:key.startsWith("r") && codes.has(key)};
   });
   return {options,stamp:JSON.stringify([speechId,currentSpeech.final,options.map(o=>[o.key,o.manual,codes.get(o.key)])])};

@@ -67,14 +67,8 @@ function stopStreaming() {
 function showPartial() {
   const tail = isStreaming(speechId) && capture.tail;
   const local = capture?.meeting.model_provider === "local" && currentSpeech && !currentSpeech.final;
-  let label = "辨識中";
-  if (local) {
-    currentSpeech.live_draft = tail ? {speaker:capture.tailSpeaker ?? capture.tailHint,
-      tentative:capture.tailSpeaker == null && capture.tailHint != null} : null;
-    buildDirectory();
-    if (tail) label = voiceName(voiceKey(currentSpeech.live_draft)) +
-      (capture.tailSpeaker == null && capture.tailHint != null ? "（暫定）" : "") + " · 辨識中";
-  }
+  // A provisional hint never claims a letter or enters the speaker picker.
+  const label = local && tail ? partialSpeakerLabel(capture.tailSpeaker) : "講者辨識中";
   $("partial").hidden = !tail;
   $("partial").textContent = tail ? label + "　" + tail : "";
 }
@@ -82,7 +76,6 @@ function showPartial() {
 function receivePartial(c, data) {
   c.tail = data.text;
   c.tailSpeaker = data.speaker;
-  c.tailHint = data.hint;
   showPartial();
 }
 
@@ -365,6 +358,7 @@ function renderTurns(append = false) {
   box.classList.toggle("is-live",!!liveFeed());
   queueSoundComparisons();
   buildDirectory();
+  if (capture?.tail && isStreaming(speechId)) showPartial();
   renderPeople();
   const opts = inlineOptions();
   syncInlineNames(opts);

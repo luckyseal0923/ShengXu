@@ -177,7 +177,7 @@ function createPerson(key,role) {
   const card=element("div","","person-card");
   const chip=element("span","","person-code");
   const input=document.createElement("input");
-  Object.assign(input,{maxLength:40,placeholder:"姓名或職稱",autocomplete:"off",type:"text",inputMode:"text",enterKeyHint:"done"});
+  Object.assign(input,{maxLength:40,placeholder:(role && roleTitle(key)) || "姓名或職稱",autocomplete:"off",type:"text",inputMode:"text",enterKeyHint:"done"});
   const info=element("span","","person-info");
   const listen=smallButton("▶ 回聽",()=>{
     if (p.index!=null) void playTurnAudio(currentSpeech.turns[p.index],p.index);
@@ -244,8 +244,12 @@ function renderPeople() {
     if (who) counts.set(who,(counts.get(who)||0)+1);
   }
   const clips=representativeTurns(currentSpeech,refs,directory.checks);
-  const keys=[...directory.available].filter(k=>!isPreviewKey(k) &&
-    (directory.codes.has(k) || directory.used.has(k)));
+  const keys=[...directory.used].filter(k=>!isPreviewKey(k));
+  const count=keys.length;
+  // Do not discard a name being edited while a late correction changes the roster.
+  for (const [key,p] of people) {
+    if (!directory.used.has(key) && (p.dirty || p.writing || p.composing)) keys.push(key);
+  }
   for (const [key,p] of people) {
     if (keys.includes(key) && (!key.startsWith("r") || planOf().roles[Number(key.slice(1))]===p.role)) continue;
     clearTimeout(p.timer);
@@ -254,12 +258,12 @@ function renderPeople() {
   }
   // Keep speaker tools reachable during an unassigned or pending turn.
   rail.hidden=!keys.length && !currentSpeech.turns.length;
-  $("speakerTotal").textContent=String(keys.length);
-  $("peopleCount").textContent=keys.length+" 位";
+  $("speakerTotal").textContent=String(count);
+  $("peopleCount").textContent=count+" 位";
   keys.forEach((key,i)=>{
     const role=key.startsWith("r") ? planOf().roles[Number(key.slice(1))] : undefined;
     if (!people.has(key)) people.set(key,createPerson(key,role));
-    const p=people.get(key), code=directory.codes.get(key) || role, clip=clips.get(key);
+    const p=people.get(key), code=directory.codes.get(key) || role || "待核對", clip=clips.get(key);
     colorSpeaker(p.card,key);
     p.card.style.order=i;
     p.chip.textContent=code;
