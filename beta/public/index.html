@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>聲緒 2.0 Beta · 即時串流轉錄</title>
+<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><nav>
+  <div class="brand"><img src="/mark.svg" alt="" width="39" height="39">聲緒 <small>ShengXu</small><b>2.0 BETA</b></div>
+  <button class="light" id="help"><i data-icon="info"></i>試用說明</button>
+</nav></header>
+<main>
+  <section class="intro"><div><h1>即時串流轉錄</h1><p>中英雙語辨識 · 繁體中文逐字稿</p></div>
+    <div class="status" id="health" role="status">確認地端連線中</div>
+  </section>
+  <div class="workspace">
+    <section class="left">
+      <div class="studio">
+        <div class="center"><span id="mode">準備錄音</span><time id="timer">00:00:00</time></div>
+        <canvas id="wave" height="160" width="720" aria-hidden="true"></canvas>
+        <div class="controls">
+          <button id="record" class="primary"><i data-icon="mic"></i>開始錄音</button>
+          <button id="pause" hidden>暫停</button>
+        </div>
+        <div id="recordHint">開始後請保持頁面開啟</div>
+      </div>
+      <div class="settings">
+        <label for="source"><i data-icon="mic"></i>音訊來源</label>
+        <select id="source"><option value="">預設麥克風</option></select>
+        <label class="check"><input type="checkbox" id="asr" checked>啟用地端即時字幕</label>
+        <div id="access"><label for="code">Beta 試用碼</label>
+        <input id="code" type="password" autocomplete="off" placeholder="輸入專屬試用碼" maxlength="100"></div>
+        <p id="privacy">音訊經 Beta 站轉送至 Mac mini 辨識。原音僅暫存在此分頁。</p>
+      </div>
+    </section>
+    <section class="document">
+      <div class="tabs">
+        <button class="selected" id="showText" aria-pressed="true"><i data-icon="file"></i>逐字稿</button>
+        <button id="showSummary" aria-pressed="false"><i data-icon="star"></i>會議摘要</button>
+        <span id="count">0 字</span>
+      </div>
+      <div id="alert" hidden role="alert"></div>
+      <div id="textPanel" class="panel">
+        <div class="empty" id="empty">
+          <svg viewBox="0 0 180 132" width="176" aria-hidden="true">
+            <ellipse cx="90" cy="66" rx="84" ry="46" fill="#eef7f3" transform="rotate(-18 90 66)"/>
+            <path d="M24 35h11m-5-5v11m113 54h10m-5-5v10" stroke="#70a997" stroke-width="2" stroke-linecap="round"/>
+            <g transform="rotate(-9 90 68)"><rect x="57" y="21" rx="9" width="72" height="94" fill="#c6e5d9"/><rect x="52" y="16" width="72" height="94" rx="9" fill="white" stroke="#62a795" stroke-width="2"/>
+            <path d="M67 37h29M67 48h44M67 59h34M67 70h21" stroke="#a6cfc1" stroke-width="4" stroke-linecap="round"/></g>
+            <circle cx="119" cy="85" r="24" fill="#177869"/><path d="M105 82v6m7-12v18m7-22v26m7-19v12m7-9v6" stroke="white" stroke-width="3" stroke-linecap="round"/>
+          </svg>
+          <h2 id="emptyTitle">準備好聽你說話</h2><p id="emptyHint">開始錄音後，即時字幕會顯示在這裡。</p>
+        </div>
+        <div id="live" hidden><div id="final"></div><span id="partial"></span></div>
+        <textarea id="editor" hidden aria-label="編輯逐字稿" placeholder="可以在此校對逐字稿"></textarea>
+      </div>
+      <div id="summaryPanel" class="panel" hidden>
+        <div class="empty" id="summaryInfo"><i data-icon="star"></i><h2 id="job" role="status">錄音後產生摘要</h2>
+          <p id="jobHint">結束辨識並校對逐字稿後，即可交由地端模型整理。</p>
+          <button id="generate" class="primary" disabled>產生會議摘要</button>
+        </div>
+        <div id="answer" hidden></div>
+      </div>
+      <div class="bottom">
+        <div id="listen" hidden><audio controls id="audio"></audio><a id="save" download><i data-icon="download"></i>原音</a></div>
+        <div class="tools"><span id="state">等待錄音</span>
+          <button id="copy" disabled><i data-icon="copy"></i>複製</button>
+          <button id="export" disabled><i data-icon="download"></i>匯出 TXT</button>
+        </div>
+      </div>
+    </section>
+  </div>
+  <footer><i data-icon="shield"></i>獨立試用站 · 請使用模擬資料，勿錄入病人個資。關閉前請下載原音與文字。</footer>
+</main>
+<dialog id="guide"><h2>聲緒 2.0 Beta 試用說明</h2>
+<p>1. 輸入 Beta 試用碼，按「開始錄音」並允許麥克風。取消勾選即時字幕，可只在本機錄音。</p>
+<p>2. 保持頁面在前景，手機請勿鎖定螢幕。綠色文字是暫時結果，停頓後會更新為定稿。字幕斷線時請看錄音計時與音量波形，確認收音狀態。</p>
+<p>3. 結束後先下載原音，再校對逐字稿。完成即時辨識後 30 分鐘內可產生摘要，每次最多 4,000 字。摘要可能有誤，請對照原音核實。</p>
+<p>本頁不讀取正式站帳號或錄音，不會自動備份。重新整理、分頁關閉或裝置中斷都有可能讓未下載的資料消失。</p>
+<form method="dialog"><button class="primary">知道了</button></form></dialog>
+</body></html>
