@@ -48,10 +48,13 @@ function update(){
   const content=output().trim();
   $('count').textContent=Array.from(content).length+' 字';
   $('export').disabled=$('copy').disabled=!content;
-  const n=$('editor').value.trim().length;
-  $('generate').disabled=!current?.done || !current?.online || current.busy || !n || n>4000;
+  const n=Array.from($('editor').value.trim()).length;
+  const exhausted=current?.jobs>=3;
+  $('generate').disabled=!current?.done || !current?.online || current.busy || !n || n>8000 || exhausted;
   if(current?.done && !current.busy && current.online){
-    $('jobHint').textContent= n>4000 ? '超過 4,000 字，請先匯出全文，再縮短逐字稿。' :
+    $('jobHint').textContent=exhausted?'本場三次摘要已用完，請匯出文字。':
+      n>8000 ? '超過 8,000 字，請先匯出全文，再縮短逐字稿。' :
+      n>4000 ? '將依逐字稿順序分段整理，請保持此頁開啟。' :
       n ? '以目前校對的文字產生摘要，請保持此頁開啟。' : '請先在逐字稿輸入內容。';
   }
 }
@@ -91,7 +94,8 @@ function edit(s){
   if(current!==s || s.editing) return;
   s.editing=true;
   clearTimeout(s.timeout);
-  $('editor').value=$('final').textContent + $('partial').textContent;
+  $('editor').value=$('final').textContent + $('partial').textContent +
+    (s.lostAt ? '\n【'+s.lostAt+' 字幕中斷，請對照原音補記】' : '');
   $('empty').hidden=$('live').hidden=true;
   $('editor').hidden=false;
   $('state').textContent=s.done?'可校對逐字稿':'可手動補記';
@@ -103,6 +107,10 @@ function offline(s){
   if(!s.online || current!==s) return;
   s.online=false;
   s.socket.close();
+  if(!s.done){
+    if(!s.stopping) tick(s);
+    s.lostAt=$('timer').textContent;
+  }
   if(s.stopping && !s.done) edit(s);
   if(s.done){
     $('job').textContent='摘要連線已結束';
@@ -111,7 +119,10 @@ function offline(s){
     if(!$('answer').textContent) alertUser('與地端的連線已結束。可下載原音與逐字稿。');
   }else{
     $('state').textContent='字幕中斷';
-    alertUser(s.stopping?'字幕未完整定稿，請下載原音核對。':'字幕已斷線，原音仍在本機錄製。結束後請下載保存。');
+    const hint=s.stopping?'字幕未完整定稿，請下載原音核對。':
+      s.paused?'字幕已斷線，錄音目前暫停。繼續後只錄原音。':'字幕已斷線，原音仍在本機錄製。結束後請下載保存。';
+    alertUser(s.lostAt+' '+hint);
+    $('recordHint').textContent=hint;
   }
   update();
 }
@@ -129,8 +140,11 @@ function event(s,msg){
       $('live').scrollTop=$('live').scrollHeight;
       break;
     case 'done': s.done=true; edit(s); break;
-    case 'queued': $('job').textContent='等待中'; break;
-    case 'running': $('job').textContent='處理中'; break;
+    case 'queued':
+    case 'running':
+      $('job').textContent=(msg.type==='queued'?'等待中':'處理中')+
+        (msg.total>1?' · 第 '+msg.part+' / '+msg.total+' 段':'');
+      break;
     case 'completed':
     case 'failed':
       s.busy=false;
@@ -163,7 +177,11 @@ function connect(s){
     ws.onclose=e=>{
       clearTimeout(timer);
       if(s.online) offline(s);
-      else reject(new Error(({4403:'試用碼不正確。',4429:'即時字幕額滿。',4503:'地端模型目前離線。'})[e.code] || '無法連上即時字幕。'));
+      else {
+        const error=new Error(({4403:'試用碼不正確。',4409:'此試用碼已有一場即時字幕。',4429:'即時字幕額滿。',4503:'地端模型目前離線。'})[e.code] || '無法連上即時字幕。');
+        error.offerLocal=true;
+        reject(error);
+      }
     };
   });
 }
@@ -184,15 +202,16 @@ async function devices(){
   }
   if([...source.options].some(o=>o.value===prev)) source.value=prev;
 }
-async function start(){
+async function start(onlyLocal=false){
   alertUser();
-  const asr=$('asr').checked;
+  const asr=!onlyLocal && $('asr').checked;
   if(asr && !$('code').value.trim()){
     alertUser('請輸入試用碼。只想錄音時可取消勾選即時字幕。');
     $('code').focus(); return;
   }
   if(dirty && !confirm('開始新錄音將清除此頁上一場的原音和文字。已下載保存，確定繼續？')) return;
-  const s={parts:[],elapsed:0,online:false};
+  $('localOnly').hidden=true;
+  const s={parts:[],elapsed:0,online:false,jobs:0};
   $('record').disabled=true;
   lock(true);
   try{
@@ -240,7 +259,11 @@ async function start(){
     s.stream?.getTracks().forEach(t=>t.stop());
     s.ctx?.close();
     enableNew();
-    alertUser(e.name==='Error'?e.message+' 可取消勾選即時字幕後只錄原音。':'無法啟動錄音，請確認麥克風權限及瀏覽器支援。');
+    if(e.offerLocal){
+      $('localOnly').hidden=false;
+      $('recordHint').textContent=e.message+' 尚未開始錄音。';
+      alertUser(e.message+' 可改為只錄原音，結束後請下載。');
+    }else alertUser('無法啟動錄音，請確認麥克風權限及瀏覽器支援。');
   }
 }
 function stop(s){
@@ -260,7 +283,11 @@ function stop(s){
     $('state').textContent='正在定稿';
     s.pcm.port.postMessage('finish');
     s.timeout=setTimeout(()=>{offline(s);if(s.ctx.state!=='closed') s.ctx.close();},12000);
-  }else{ s.ctx.close(); edit(s); }
+  }else{
+    s.ctx.close();
+    edit(s);
+    if(s.lostAt) alertUser(s.lostAt+' 字幕中斷，錄音已結束。請下載原音核對。');
+  }
 }
 function archive(s){
   if(s!==current) return;
@@ -274,6 +301,7 @@ function archive(s){
   $('listen').hidden=false;
 }
 $('record').onclick=()=>current&&!current.stopping?stop(current):start();
+$('localOnly').onclick=()=>start(true);
 $('pause').onclick=()=>{
   const s=current;
   if(s.paused){s.rec.resume();s.started=performance.now();}
@@ -295,6 +323,7 @@ $('editor').oninput=()=>{
 $('generate').onclick=()=>{
   if(current.socket.readyState!==WebSocket.OPEN) return offline(current);
   current.busy=true;
+  current.jobs++;
   $('editor').readOnly=true;
   $('record').disabled=true;
   $('job').textContent='等待中';
@@ -317,6 +346,8 @@ $('export').onclick=()=>{
 };
 $('help').onclick=()=>$('guide').showModal();
 $('asr').onchange=()=>{
+  $('localOnly').hidden=true;
+  if(!current) $('recordHint').textContent='開始後請保持頁面開啟';
   $('access').hidden=!$('asr').checked;
   $('privacy').textContent=$('asr').checked?'音訊經 Beta 站轉送至 Mac mini 辨識。原音僅暫存在此分頁。':'只在本機錄音，沒有即時字幕及摘要。';
   if(!current) alertUser();

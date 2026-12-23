@@ -42,6 +42,8 @@ canvas{width:100%;height:74px;display:block;margin:5px auto 17px}
 #pause{color:white;border:1px solid #84aea8}
 #pause:hover{background:#ffffff18}
 #recordHint{font-size:13px;color:#cbe0db;margin-top:11px}
+#localOnly{background:white;color:#126b60;margin-top:10px}
+#localOnly:hover{background:#dcf8ec}
 .settings{padding:22px 25px 24px}
 label{gap:7px;font-size:14px;font-weight:600}
 select,input[type=password]{border:1px solid #cfdedb;background:white;font-size:15px;width:100%;border-radius:9px;margin-top:7px;height:43px;padding:0 11px}

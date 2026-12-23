@@ -10,6 +10,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from anyio import CancelScope
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
@@ -19,7 +20,16 @@ origin = os.getenv("BETA_ORIGIN", "https://beta.shengxu.wfhai.org")
 digests = os.getenv("BETA_DIGESTS", "").split(",")
 worker = None
 clients = {}
-limit = min(2, max(1, int(os.getenv("BETA_STREAMS", "1"))))
+
+
+def stream_limit():
+    try:
+        return min(5, max(1, int(os.getenv("BETA_STREAMS", "1"))))
+    except ValueError:
+        return 1
+
+
+limit = stream_limit()
 errors = (ValueError, WebSocketDisconnect, RuntimeError, TimeoutError, OSError)
 
 
@@ -51,14 +61,31 @@ def authorized(key, allowed):
     return any(hmac.compare_digest(digest, expected.strip()) for expected in allowed)
 
 
+def summary_chunks(text):
+    """Keep the existing worker contract. Prefer complete utterances."""
+    parts = []
+    while len(text) > 4000:
+        cut = text.rfind("\n", 2000, 4000) + 1
+        if not cut:
+            cut = max(text.rfind(c, 2000, 4000) for c in "。！？.?!") + 1
+        cut = cut or 4000
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    return [part for part in parts if part.strip()]
+
+
 class Room:
-    def __init__(self, ws, peer):
+    def __init__(self, ws, peer, pilot):
         self.ws = ws
         self.peer = peer
+        self.pilot = pilot
         self.id = secrets.token_hex(16)
         self.state = "live"
         self.queue = asyncio.Queue(maxsize=24)
         self.summaries = 0
+        self.parts = []
+        self.answers = []
 
     async def forward(self, kind, **fields):
         if self.peer is not worker:
@@ -92,11 +119,12 @@ class Room:
                 await self.forward("end")
             elif obj.get("type") == "summary" and self.state == "done":
                 text = obj.get("text")
-                if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000 or self.summaries >= 3:
+                if not isinstance(text, str) or not text.strip() or len(text) > 8000 or self.summaries >= 3:
                     return
                 self.summaries += 1
                 self.state = "queued"
-                await self.forward("summary", text=text)
+                self.parts = summary_chunks(text)
+                await self.forward("summary", text=self.parts[0])
             else:
                 return
 
@@ -106,6 +134,21 @@ class Room:
             if obj is None:
                 return
             kind = obj["type"]
+            if kind in ("queued", "running", "completed", "failed"):
+                if self.state != "queued" or not self.parts:
+                    continue
+                obj.update(part=len(self.answers)+1, total=len(self.parts))
+                if kind == "completed":
+                    self.answers.append(obj["text"])
+                    if len(self.answers) < len(self.parts):
+                        await self.forward("summary", text=self.parts[len(self.answers)])
+                        continue
+                    if len(self.answers) > 1:
+                        obj["text"] = "\n\n".join(
+                            f"【第 {i} 段】\n{answer}" for i, answer in enumerate(self.answers, 1))
+                if kind in ("completed", "failed"):
+                    self.parts.clear()
+                    self.answers.clear()
             if kind in ("done", "completed", "failed"):
                 self.state = "done"
             await asyncio.wait_for(self.ws.send_json(obj), 4)
@@ -157,11 +200,16 @@ async def live(ws: WebSocket):
         if not authorized(key, digests[1:]):
             await ws.close(4403)
             return
-        active = sum(r.state in ("live", "ending") for r in clients.values())
-        if not worker or active >= limit or len(clients) >= 12:
+        pilot = hashlib.sha256(key.encode()).digest()
+        del key
+        active = [r for r in clients.values() if r.state in ("live", "ending")]
+        if not worker or len(active) >= limit or len(clients) >= 12:
             await ws.close(4429 if worker else 4503)
             return
-        room = Room(ws, worker)
+        if any(r.pilot == pilot for r in active):
+            await ws.close(4409)
+            return
+        room = Room(ws, worker, pilot)
         clients[room.id] = room
         await room.forward("start")
         tasks = [asyncio.create_task(coro) for coro in (room.receive(), room.emit())]
@@ -169,15 +217,18 @@ async def live(ws: WebSocket):
     except errors:
         pass
     finally:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
         if room:
             clients.pop(room.id, None)
+        for task in tasks:
+            task.cancel()
+        # Finish teardown even if the browser leaves while the peer is writing.
+        with CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
+            if room:
+                with suppress(*errors):
+                    await room.forward("cancel")
             with suppress(*errors):
-                await room.forward("cancel")
-        with suppress(*errors):
-            await ws.close()
+                await ws.close()
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).with_name("public"), html=True))

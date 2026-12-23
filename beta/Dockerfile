@@ -7,4 +7,4 @@ COPY public public
 USER 10001:10001
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=5s CMD ["python","-c","import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/health')"]
-CMD ["uvicorn","relay:app","--host","0.0.0.0","--port","8765","--workers","1","--ws-max-size","32768","--ws-max-queue","8","--ws-per-message-deflate","false","--no-access-log"]
+CMD ["uvicorn","relay:app","--host","0.0.0.0","--port","8765","--workers","1","--ws-max-size","65536","--ws-max-queue","8","--ws-per-message-deflate","false","--no-access-log"]
