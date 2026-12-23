@@ -58,6 +58,20 @@ class WorkerHeartbeat(WorkerIdentity):
     lease: str = Field(default="", max_length=100)
 
 
+@app.websocket("/api/local-worker/audio-stream")
+async def worker_audio_stream(ws: WebSocket):
+    from server.stream_link import worker_socket
+    await worker_socket(ws)
+
+
+@app.get("/api/local-worker/stream-status")
+async def worker_stream_status(request: Incoming):
+    from server import stream_link
+    worker_queue.authorize(request)
+    return {"enabled": stream_link.enabled(), "connected": stream_link.available(),
+            "busy": bool(local_live._sessions)}
+
+
 @app.post("/api/local-worker/heartbeat")
 def local_worker_heartbeat(body: WorkerHeartbeat, request: Incoming):
     worker_queue.authorize(request)

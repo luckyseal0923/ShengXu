@@ -655,7 +655,7 @@ $("start").onclick = async () => {
     closeStopRecording();
     withRecordingProtection("stop");
     withRecordingQuality("stop");
-    stopStreaming();
+    const finishing = stopStreaming(true);
     stream.getTracks().forEach(t=>t.stop());
     clearInterval(timer);
     // Rendering the result card must never interrupt persistence of the last audio chunk.
@@ -671,6 +671,7 @@ $("start").onclick = async () => {
       await writes;
       if (saveError) throw saveError;
       if (!sequence) throw Error("沒有收到音訊片段");
+      if (finishing) await finishing;
       await put("sessions",{id,finished:true,expected:sequence,mime:current.mimeType},recordingQueue);
       if (generation===epoch) await drain();
       if (generation===epoch) await refresh();

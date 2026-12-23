@@ -3,13 +3,59 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import wave
 
 from server import audio_slice, gemini, localgate, local_runner, voice_model
 
 
 class LocalGateClient(unittest.TestCase):
+    def audio_response(self, status, detail="", retry=None):
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = status
+        response.headers = {} if retry is None else {"Retry-After": retry}
+        response.json.return_value = {"detail": detail} if status != 200 else {"text": "恢復辨識"}
+        return response
+
+    def test_minute_limit_replays_same_audio_after_brief_pause(self):
+        limited = self.audio_response(429, "此金鑰每分鐘最多 120 次請求。")
+        with patch.object(localgate, "configuration", return_value=("http://localhost", {})), \
+                patch.object(localgate._http, "request", side_effect=[limited] * 3 + [self.audio_response(200)]) as post, \
+                patch.object(localgate.time, "sleep") as pause:
+            self.assertEqual(local_runner.recognize(bytes(32000), "test"), "恢復辨識")
+        self.assertEqual([c.args[0] for c in pause.call_args_list], [1, 2, 3])
+        self.assertEqual(len(post.call_args_list), 4)
+        for c in post.call_args_list:
+            self.assertEqual(c.args, ("POST", "http://localhost/v1/audio/transcriptions"))
+            self.assertEqual(c.kwargs["data"], localgate.wav(bytes(32000)))
+
+    def test_busy_diarization_rewinds_file_and_caps_total_wait(self):
+        audio = io.BytesIO(b"offset" + b"test-wav")
+        audio.seek(6)
+        def busy(*args, **kwargs):
+            self.assertEqual(kwargs["data"].read(), b"test-wav")
+            return self.audio_response(429, retry="3")
+        with patch.object(localgate, "configuration", return_value=("http://localhost", {})), \
+                patch.object(localgate._http, "request", side_effect=busy) as post, \
+                patch.object(localgate.time, "sleep") as pause:
+            with self.assertRaises(localgate.AudioBusy):
+                localgate.audio("diarizations", localgate.PYANNOTE, audio)
+        self.assertEqual(post.call_count, 3)
+        self.assertEqual([c.args[0] for c in pause.call_args_list], [3, 3])
+
+    def test_no_retry_for_quota_unknown_failure_or_long_backoff(self):
+        for response in (self.audio_response(429, "今日額度已用完，台北時間午夜重置。"),
+                         self.audio_response(429, "unknown"), self.audio_response(429, retry="60"),
+                         self.audio_response(403), self.audio_response(503), localgate.requests.Timeout()):
+            with patch.object(localgate, "configuration", return_value=("http://localhost", {})), \
+                    patch.object(localgate._http, "request", side_effect=[response]) as post, \
+                    patch.object(localgate.time, "sleep") as pause:
+                with self.assertRaises(gemini.Problem):
+                    localgate.audio("transcriptions", "test", b"audio")
+                post.assert_called_once()
+                pause.assert_not_called()
+
     def test_scan_returns_new_voice_text_with_features_in_one_worker_round_trip(self):
         calls = []
         def audio(route, model, data, **params):

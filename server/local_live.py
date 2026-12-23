@@ -1,5 +1,6 @@
 """Bounded local PCM with continuous speaker tracking and labeled text updates."""
 import asyncio
+from contextlib import AsyncExitStack
 import json
 import threading
 import time
@@ -8,6 +9,7 @@ from server import gemini, local_models, transcription, voice_match
 from server.local_speakers import Tracker
 from server.local_speakers import unit
 from server.local_captions import Captions
+from server import stream_link, stream_session
 
 RATE = 16000
 TEXT_BYTES = RATE * 2
@@ -18,6 +20,10 @@ _sessions = set()
 
 
 async def relay(ws, directory, authorized, *, playback=None):
+    # Reserve synchronously on the site's event loop, before any model call.
+    if stream_link.enabled() and (_sessions or not stream_link.available()):
+        await ws.send_json({"kind": "stream_busy" if _sessions else "stream_offline"})
+        return
     if len(_sessions) >= 4:
         raise local_models.Problem("地端即時工作繁忙，請稍後再試。")
     _sessions.add(directory)
@@ -37,6 +43,10 @@ async def relay(ws, directory, authorized, *, playback=None):
             return not authorized()
         except (OSError, ValueError):
             return True
+
+    def remember_partial(row):
+        nonlocal last_partial
+        last_partial = row
 
     async def accept(pcm):
         nonlocal received
@@ -223,10 +233,22 @@ async def relay(ws, directory, authorized, *, playback=None):
                 await ws.send_json({"kind": "status", "text": "地端辨識稍有延遲，正在依序補上文字與講者；原音持續保存。"})
 
     jobs = []
+    links = AsyncExitStack()
     try:
+        continuous = stream_link.enabled()
+        if continuous:
+            socket = await links.enter_async_context(stream_link.session(local_models.asr_model(directory)))
+            if cancelled():
+                return
         await ws.send_json({"kind": "ready", "provider": "local", "health_check": not playback, "text_seconds": 1,
+                            "continuous": continuous,
                             "speaker_seconds": 1, "stream_speakers": True, "sentence_stream": True, "adaptive_stream": True})
-        jobs = [asyncio.create_task(function()) for function in (warm, upload, recognize)]
+        jobs = [asyncio.create_task(upload())]
+        if continuous:
+            jobs.append(asyncio.create_task(stream_session.consume(
+                socket, queue, ws, directory, cancelled, remember_partial)))
+        else:
+            jobs.extend(asyncio.create_task(function()) for function in (warm, recognize))
         done, _ = await asyncio.wait(jobs, return_when=asyncio.FIRST_EXCEPTION)
         for job in done:
             job.result()
@@ -236,7 +258,8 @@ async def relay(ws, directory, authorized, *, playback=None):
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
         try:
-            if last_partial and last_partial['text'].strip():
+            await links.aclose()
+            if last_partial and last_partial['text'].strip() and (not continuous or authorized()):
                 await asyncio.to_thread(transcription.commit_stream, directory, [last_partial])
         finally:
             tracker.close()

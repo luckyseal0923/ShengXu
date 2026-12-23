@@ -1,6 +1,7 @@
 """Authenticated LocalGate client. No direct model or cloud fallback."""
 import io
 import os
+import time
 from urllib.parse import urlsplit
 import wave
 
@@ -12,6 +13,14 @@ PYANNOTE = "pyannote/speaker-diarization-community-1"
 CAMPPLUS = "3dspeaker/campplus-zh-cn-16k"
 _http = requests.Session()
 _http.trust_env = False
+
+
+class AudioBusy(gemini.Problem):
+    """LocalGate rejected the audio before inference began."""
+
+    def __init__(self, retry_after):
+        super().__init__("地端語音服務暫時忙碌，請稍後再試。")
+        self.retry_after = retry_after
 
 
 def configuration(base=None, key=None):
@@ -33,6 +42,17 @@ def call(method, path, *, timeout=180, **kwargs):
     try:
         with _http.request(method, base + path, headers=headers, timeout=(5, timeout),
                            allow_redirects=False, **kwargs) as response:
+            if response.status_code == 429 and path in ("/v1/audio/diarizations", "/v1/audio/transcriptions"):
+                retry = response.headers.get("Retry-After", "")
+                # LocalGate also uses 429 for daily quota exhaustion. Never
+                # replay that case or expose an upstream error body.
+                if retry:
+                    if retry.isascii() and retry.isdigit() and len(retry) <= 2:
+                        raise AudioBusy(max(1, int(retry)))
+                else:
+                    body = response.json()
+                    if isinstance(body, dict) and str(body.get("detail", "")).startswith("此金鑰每分鐘最多"):
+                        raise AudioBusy(None)
             if not 200 <= response.status_code < 300:
                 raise requests.HTTPError()
             return response.json()
@@ -57,8 +77,22 @@ def audio(path, model, data, *, minimum=None, streaming=False):
         params["minimum"] = minimum
     if streaming:
         params["streaming"] = "true"
-    return call("POST", "/v1/audio/" + path, params=params, data=data,
-                headers={"Content-Type": "audio/wav"}, timeout=45 if streaming else 7210 if path == "diarizations" else 190)
+    # Only retry explicit rejections. A timeout may mean the job already ran.
+    # Leave room in the live queue (10 one-second packets) while waiting.
+    position = data.tell() if hasattr(data, "seekable") and data.seekable() else None
+    remaining = 6
+    for delay in (1, 2, 3, None):
+        try:
+            return call("POST", "/v1/audio/" + path, params=params, data=data,
+                        headers={"Content-Type": "audio/wav"}, timeout=45 if streaming else 7210 if path == "diarizations" else 190)
+        except AudioBusy as exc:
+            wait = exc.retry_after or delay
+            if delay is None or wait > remaining or (position is None and not isinstance(data, bytes)):
+                raise
+            if position is not None:
+                data.seek(position)
+            remaining -= wait
+            time.sleep(wait)
 
 
 def wav(pcm):

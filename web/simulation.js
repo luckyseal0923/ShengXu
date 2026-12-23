@@ -188,7 +188,8 @@ function simSocket(run) {
       c.running = false;
       showTermStatus();
       simAudio.pause();
-      if (!c.ready) reject(Error(run.meeting.model_provider === "local" ? "無法建立地端串流，請確認 Mac 工作站與網路。" : "無法建立 Deepgram 串流，請確認連線。"));
+      if (!c.ready) reject(Error(c.busy ? "地端即時字幕名額已滿，請稍後再試。" :
+        run.meeting.model_provider === "local" ? "無法建立地端串流，請確認 Mac 工作站與網路。" : "無法建立 Deepgram 串流，請確認連線。"));
       else {
         run.lost = true;
         endOptions();
@@ -201,8 +202,10 @@ function simSocket(run) {
     ws.onmessage = event => {
       if (run !== simulationRun || !c.running || run.closing) return;
       const data = JSON.parse(event.data);
+      if (data.kind === "stream_busy") { c.busy = true; return fail(); }
       if (data.kind === "ready") {
         clearTimeout(c.timeout);
+        c.continuous = run.continuous = data.continuous === true;
         c.ready = true;
         resolve();
       } else if (data.kind === "keyterms") receiveTermStatus(c,data);
@@ -341,6 +344,11 @@ async function finishRun(action) {
   try {
     if (meetingNote.dirty()) await meetingNote.flush();
     simCheck(run);
+    if (run.continuous && !run.lost) {
+      run.lost = true;
+      await finishContinuous(capture, simAudio.currentTime);
+      simCheck(run);
+    }
     const m = await savePlayback(run,action);
     simCheck(run);
     run.finished = true;
@@ -378,7 +386,8 @@ async function playSim(run) {
     simCheck(run);
     $("simToggle").textContent = "暫停";
     simMessage(run.seed ? (run.meeting.model_provider === "local" ? "地端模型模擬中" : "省額度重播中") +
-      " · 依原始時間顯示發言。" : run.meeting.model_provider === "local" ?
+      " · 依原始時間顯示發言。" : run.continuous ? "地端持續串流中 · 隨播放進度更新文字與講者。" :
+      run.meeting.model_provider === "local" ?
       "地端即時辨識中 · 文字與講者一起更新；辨識速度取決於 Mac、網路與播放速度。" : "真實串流中 · 辨識速度會隨網路與播放速度而變化。");
   } catch {
     if (simulationRun === run) {

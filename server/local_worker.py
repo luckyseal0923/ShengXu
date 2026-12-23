@@ -315,9 +315,16 @@ def main():
             worker.stopping = True
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
+        bridge = None
         try:
+            if worker.config.get("audio_stream_slots", 0):
+                from server import stream_link
+                bridge = stream_link.start(worker)
             worker.run()
         finally:
+            worker.stopping = True
+            if bridge:
+                bridge.join(timeout=5)
             worker.stop_fast()
             worker.http.close()
             worker._file_lock.close()

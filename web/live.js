@@ -33,7 +33,31 @@ function receiveTermStatus(c, data) {
   showTermStatus();
 }
 
-function closeRelay(c) {
+// End the model stream while the meeting still accepts the last sentence.
+// Detach first so a normal close cannot trigger the connection-loss path.
+function finishContinuous(c, position) {
+  if (!c?.continuous || c.ws?.readyState !== WebSocket.OPEN) return;
+  const socket = c.ws;
+  c.running = false;
+  c.ws = null;
+  socket.onmessage = null;
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      socket.onclose = socket.onerror = null;
+      socket.close();
+      resolve();
+    };
+    const timer = setTimeout(finish, 6000);
+    socket.onclose = socket.onerror = finish;
+    try {
+      if (Number.isFinite(position)) socket.send(position.toFixed(3));
+      socket.send("stop");
+    } catch { finish(); }
+  });
+}
+
+function closeRelay(c, flush = false) {
   stopTurnAudio(false);
   c.recentAudio=null;
   stopSoundMatch();
@@ -48,6 +72,7 @@ function closeRelay(c) {
   }
   c.source?.disconnect();
   if (c.audio && c.audio.state !== "closed") void c.audio.close().catch(() => {});
+  const finishing = flush && finishContinuous(c);
   if (c.ws) {
     c.ws.onclose = c.ws.onmessage = c.ws.onerror = null;
     if (c.ws.readyState === WebSocket.OPEN) c.ws.send("stop");
@@ -55,13 +80,15 @@ function closeRelay(c) {
   }
   c.tail = "";
   showPartial();
+  return finishing;
 }
 
-function stopStreaming() {
-  if (capture) closeRelay(capture);
+function stopStreaming(flush = false) {
+  const finishing = capture && closeRelay(capture, flush);
   capture = null;
   $("quickLive").hidden = $("captureTools").hidden = $("partial").hidden = $("followLive").hidden = true;
   $("partial").textContent = "";
+  return finishing;
 }
 
 function showPartial() {
@@ -99,10 +126,12 @@ async function startStreaming(meeting, stream, audio) {
   const local=meeting.model_provider === "local";
   $("streamStatus").textContent = local ? "連接地端即時轉錄中…" : "連接 Deepgram 即時轉錄中…";
   $("speechPanel").after($("notesPanel"));
-  const fallback = () => {
+  const fallback = (reason) => {
     if (capture !== c || !c.running) return;
     closeRelay(c);
-    $("streamStatus").textContent = local ? "地端即時連線已中斷，原始錄音持續保存，後續分段及會後仍交由地端模型處理。" :
+    $("streamStatus").textContent = local && reason === "stream_busy" ? "地端即時字幕名額已滿。錄音繼續保存，將由地端分段及會後轉錄。" :
+      local && reason === "stream_offline" ? "地端即時字幕暫時無法連線。錄音繼續保存，將由地端分段及會後轉錄。" :
+      local ? "地端即時連線已中斷，原始錄音持續保存，後續分段及會後仍交由地端模型處理。" :
       "即時轉錄無法連線，已切換為每約 5 分鐘分段轉錄。原始錄音繼續保存。";
     void refresh().catch(() => {});
   };
@@ -129,12 +158,15 @@ async function startStreaming(meeting, stream, audio) {
     ws.onmessage = event => {
       if (!c.running) return;
       const data = JSON.parse(event.data);
+      if (local && (data.kind === "stream_busy" || data.kind === "stream_offline")) return fallback(data.kind);
       if (data.kind === "ready") {
         c.ready = true;
+        c.continuous = local && data.continuous === true;
         c.canCheck=data.health_check===true;
         for (const frame of waiting) ws.send(frame);
         waiting.length = 0;
-        $("streamStatus").textContent = local ? "地端即時轉錄中 · 文字與講者一起更新，同一講者沿用編號；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
+        $("streamStatus").textContent = local && data.continuous ? "地端持續串流中 · 即時更新文字與講者，會後校正全稿。" :
+          local ? "地端即時轉錄中 · 文字與講者一起更新，同一講者沿用編號；會後校正全稿。" : "即時轉錄中 · 灰字仍在辨識，分段後即可標記。";
       } else if (data.kind === "health") {c.lastHealthy=Date.now();c.health?.finish(true);}
       else if (data.kind === "keyterms") receiveTermStatus(c,data);
       else if (data.kind === "turns") receiveTurns(c, data);
