@@ -151,6 +151,38 @@ class TestSite(unittest.TestCase):
                 self.assertEqual(mac.receive_json()["type"],"start")
             self.assertEqual(ws.receive()["type"],"websocket.close")
 
+    def test_replay_same_pilot_after_link_loss(self):
+        with self.mac() as mac:
+            with self.browser() as a:
+                a.send_text(self.pilot)
+                sid=mac.receive_json()["id"]
+                a.send_bytes(bytes(3200))
+                self.assertEqual(mac.receive_json()["type"],"audio")
+            self.assertEqual(mac.receive_json(),dict(id=sid,type="cancel"))
+            with self.browser() as b:
+                b.send_text(self.pilot)
+                new=mac.receive_json()["id"]
+                self.assertNotEqual(new,sid)
+                b.send_json(dict(type="catchup"))
+                b.send_bytes(bytes(6400))
+                self.assertEqual(mac.receive_json()["id"],new)
+                mac.send_json(dict(id=sid,type="final",text="前一條連線"))
+                mac.send_json(dict(id=new,type="final",text="新稿"))
+                self.assertEqual(b.receive_json()["text"],"新稿")
+                b.send_json(dict(type="end"))
+                self.assertEqual(mac.receive_json()["type"],"end")
+                mac.send_json(dict(id=new,type="done"))
+                self.assertEqual(b.receive_json()["type"],"done")
+
+    def test_replay_cannot_switch_modes_mid_stream(self):
+        with self.mac() as mac, self.browser() as ws:
+            ws.send_text(self.pilot)
+            self.assertEqual(mac.receive_json()["type"],"start")
+            ws.send_bytes(bytes(3200))
+            self.assertEqual(mac.receive_json()["type"],"audio")
+            ws.send_json(dict(type="catchup"))
+            self.assertEqual(ws.receive()["type"],"websocket.close")
+
 
 if __name__ == "__main__":
     unittest.main()

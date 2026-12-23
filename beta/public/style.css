@@ -84,3 +84,28 @@ time{font-size:28px;margin:0}canvas{height:38px;margin:2px 0 11px}.settings{padd
 .active .settings{display:none}.active .panel{min-height:36vh}.active .intro{display:none}.active .workspace{margin-top:12px}
 footer{align-items:flex-start}.empty svg{width:120px;height:auto}.light{padding:7px}
 }
+.navTools,#session,#repair,.row,#unlock,.entry{display:flex;align-items:center;gap:9px}
+#session,#repair,.entry{flex-wrap:wrap}
+#session{background:#e2f2ea;border-radius:14px;padding:8px 16px;margin-bottom:16px}
+#session strong,.entry strong{overflow-wrap:anywhere}
+#saved,#progress,.detail{color:var(--green);font-size:13px}
+#saved,#progress,.entry div{margin-right:auto}
+#saved.warn,#libraryStatus.warn,.remove{color:#a03d21}
+#repair{background:#eef6f4;padding:8px 18px}
+#library{width:min(620px,94%);max-height:85dvh}
+.row{justify-content:space-between}
+#unlock input{margin:0;flex:1;min-width:0}
+#search{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px;width:100%;margin-top:14px}
+.entry{padding:14px 0;border-top:1px solid var(--line)}
+.entry div{flex:1;min-width:130px}
+.entry button,.navTools button{white-space:nowrap}
+#library p{font-size:14px}
+@media(max-width:600px){
+  #session{padding:8px 12px;gap:3px 8px}
+  #session strong{width:100%}
+  #session button{padding:4px}
+  .navTools{gap:5px}.navTools button{padding:7px 5px;font-size:13px}
+  .navTools i{display:none}
+  #library{padding:16px}.entry{gap:5px}.entry button{padding:8px}
+}
+@media(max-width:365px){.brand img{display:none}}

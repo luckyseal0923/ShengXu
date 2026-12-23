@@ -95,6 +95,7 @@ class Room:
     async def receive(self):
         # Limit accumulated audio credit even after long silences.
         credit, last = 64000, time.monotonic()
+        rate, started = 33600, False
         while True:
             timeout = 40 if self.state == "live" else 1800
             msg = await asyncio.wait_for(self.ws.receive(), timeout)
@@ -103,7 +104,8 @@ class Room:
             data = msg.get("bytes")
             if data and self.state == "live":
                 now = time.monotonic()
-                credit = min(64000, credit + (now-last)*33600) - len(data)
+                started = True
+                credit = min(64000, credit + (now-last)*rate) - len(data)
                 last = now
                 if credit < 0 or len(data) > 6400 or len(data) % 2:
                     return
@@ -112,6 +114,11 @@ class Room:
             obj = json.loads(msg.get("text") or "{}")
             if not isinstance(obj, dict):
                 return
+            # A fresh stream can replay saved 16 kHz mono PCM at up to 3x.
+            # It uses the same authentication, slot and worker as live capture.
+            if obj.get("type") == "catchup" and not started and self.state == "live":
+                rate, started = 96000, True
+                continue
             if obj.get("type") == "paused" and self.state == "live":
                 continue
             if obj.get("type") == "end" and self.state == "live":

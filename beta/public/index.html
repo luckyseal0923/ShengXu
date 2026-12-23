@@ -9,12 +9,20 @@
 <body>
 <header><nav>
   <div class="brand"><img src="/mark.svg" alt="" width="39" height="39">聲緒 <small>ShengXu</small><b>2.0 BETA</b></div>
-  <button class="light" id="help"><i data-icon="info"></i>試用說明</button>
+  <div class="navTools"><button class="light" id="history">歷史紀錄</button>
+  <button class="light" id="help"><i data-icon="info"></i>試用說明</button></div>
 </nav></header>
 <main>
   <section class="intro"><div><h1>即時串流轉錄</h1><p>中英雙語辨識 · 繁體中文逐字稿</p></div>
     <div class="status" id="health" role="status">確認地端連線中</div>
   </section>
+  <div id="session" hidden>
+    <strong id="sessionName"></strong>
+    <span role="status" id="saved"></span>
+    <button id="rename">重新命名</button>
+    <button id="prior" hidden>匯出補轉前原稿</button>
+    <button id="leave">關閉並鎖定</button>
+  </div>
   <div class="workspace">
     <section class="left">
       <div class="studio">
@@ -33,7 +41,9 @@
         <label class="check"><input type="checkbox" id="asr" checked>啟用地端即時字幕</label>
         <div id="access"><label for="code">Beta 試用碼</label>
         <input id="code" type="password" autocomplete="off" placeholder="輸入專屬試用碼" maxlength="100"></div>
-        <p id="privacy">音訊經 Beta 站轉送至 Mac mini 辨識。原音僅暫存在此分頁。</p>
+        <div id="privateAccess" hidden><label for="pass">本機密碼</label>
+        <input id="pass" type="password" autocomplete="off" placeholder="自行設定至少 8 字，請妥善保存" maxlength="100"></div>
+        <p id="privacy">用試用碼加密保存在此瀏覽器。音訊經 Beta 站轉送到 Mac mini，斷線後自動重連補轉。</p>
       </div>
     </section>
     <section class="document">
@@ -43,6 +53,8 @@
         <span id="count">0 字</span>
       </div>
       <div id="alert" hidden role="alert"></div>
+      <div id="repair" hidden><span id="progress"></span><button id="retry">補轉錄音</button>
+        <button id="cancel" hidden>停止補轉</button></div>
       <div id="textPanel" class="panel">
         <div class="empty" id="empty">
           <svg viewBox="0 0 180 132" width="176" aria-hidden="true">
@@ -73,13 +85,32 @@
       </div>
     </section>
   </div>
-  <footer><i data-icon="shield"></i>獨立試用站 · 請使用模擬資料，勿錄入病人個資。關閉前請下載原音與文字。</footer>
+  <footer><i data-icon="shield"></i>僅供模擬資料試用。請勿錄入病人個資。清除瀏覽器資料會移除歷史紀錄，重要錄音請另行下載。</footer>
 </main>
+<dialog id="library">
+  <div class="row"><h2>歷史紀錄</h2><button id="closeLibrary">關閉</button></div>
+  <p>限這台裝置及目前瀏覽器。使用錄音時的試用碼或本機密碼解鎖，遺失後無法復原。</p>
+  <form id="unlock"><input id="secret" type="password" autocomplete="off" aria-label="解鎖密碼" placeholder="試用碼或本機密碼" maxlength="100" required>
+    <button class="primary">解鎖</button></form>
+  <input id="search" type="search" aria-label="搜尋紀錄" placeholder="搜尋名稱或逐字稿" hidden>
+  <p id="libraryStatus" role="status"></p>
+  <div id="items"></div>
+</dialog>
+<dialog id="consent">
+  <h2>補轉這場錄音</h2>
+  <p>會將已保存的音訊經 Beta 站轉送至 Mac mini 重新辨識。完成後可匯出補轉前原稿。請保持本頁開啟。</p>
+  <form id="authorize">
+    <label for="pilot">Beta 試用碼</label>
+    <input type="password" autocomplete="off" required maxlength="100" id="pilot">
+    <div class="row"><button type="button" id="decline">取消</button><button class="primary">開始補轉</button></div>
+  </form>
+</dialog>
 <dialog id="guide"><h2>聲緒 2.0 Beta 試用說明</h2>
-<p>1. 輸入 Beta 試用碼，按「開始錄音」並允許麥克風。取消勾選即時字幕，可只在本機錄音。</p>
+<p>1. 輸入 Beta 試用碼，按「開始錄音」並允許麥克風。只錄原音可自訂本機密碼，密碼不傳給伺服器。請保存好試用碼或密碼。</p>
 <p>2. 保持頁面在前景，手機請勿鎖定螢幕。綠色文字是暫時結果，停頓後會更新為定稿。字幕斷線時請看錄音計時與音量波形，確認收音狀態。</p>
 <p>3. 一個試用碼同時可開一場即時字幕。額滿時，按「改為只錄原音」才會開始本機錄音。若錄音中途字幕中斷，頁面會標出中斷時間。</p>
 <p>4. 結束後先下載原音，再校對逐字稿。完成即時辨識後 30 分鐘內可產生摘要，每場最多三次，每次最多 8,000 字。超過 4,000 字會分段整理。摘要可能有誤，請對照原音核實。</p>
-<p>本頁不讀取正式站帳號或錄音，不會自動備份。重新整理、分頁關閉或裝置中斷都有可能讓未下載的資料消失。</p>
+<p>5. 本機約每秒加密保存。意外關頁後，回到同一瀏覽器的「歷史紀錄」解鎖，開啟未完成錄音。只能找回已寫入的片段，無法補回未錄到的聲音。錄音會保留到你刪除或瀏覽器清理資料為止。</p>
+<p>6. 即時字幕斷線時自動從頭補轉，完成前保留原稿。關頁後可手動重試。只錄原音的場次不會自動送出。這裡不讀取 1.0 帳號或錄音。</p>
 <form method="dialog"><button class="primary">知道了</button></form></dialog>
 </body></html>
